@@ -1,0 +1,212 @@
+import { describe, expect, it } from 'vitest';
+import type { ApiNode, FlowDefinition, MessageNode } from '../types';
+import { buildBody, buildPath, fillTemplate, renderNode, stepFlow, validateFlow } from './engine';
+
+const position = { x: 0, y: 0 };
+const message = (flow: FlowDefinition, id: string) => flow.nodes[id] as MessageNode;
+const definition = (): FlowDefinition => ({
+  start: 'inicio',
+  nodes: {
+    inicio: {
+      message: 'Hola',
+      options: [
+        { label: 'Horarios', next: 'horarios' },
+        { label: 'Contacto', next: 'contacto' },
+      ],
+      position,
+    },
+    horarios: { message: 'De 9 a 18', options: [], position },
+    contacto: { message: 'Escribinos', options: [], position },
+  },
+});
+
+describe('validateFlow', () => {
+  it('acepta un flujo completo', () => {
+    expect(validateFlow(definition())).toEqual([]);
+  });
+
+  it('exige que el inicio exista', () => {
+    expect(validateFlow({ ...definition(), start: 'nada' })).toHaveLength(1);
+  });
+
+  it('exige al menos una opción en el inicio', () => {
+    const flow = definition();
+    message(flow, 'inicio').options = [];
+    const nodes = validateFlow(flow).map((issue) => issue.message);
+    expect(nodes).toContain('The start message needs at least one option.');
+  });
+
+  it('detecta opciones sin texto o sin respuesta', () => {
+    const flow = definition();
+    message(flow, 'inicio').options[0] = { label: ' ', next: null };
+    const messages = validateFlow(flow).map((issue) => issue.message);
+    expect(messages).toContain('Option 1 has no text.');
+    expect(messages).toContain('Option 1 has no connected reply.');
+  });
+
+  it('detecta mensajes que no se pueden alcanzar', () => {
+    const flow = definition();
+    message(flow, 'inicio').options.pop();
+    expect(validateFlow(flow)).toEqual([
+      { nodeId: 'contacto', message: "This step can't be reached from the start." },
+    ]);
+  });
+
+  it('detecta mensajes demasiado largos', () => {
+    const flow = definition();
+    message(flow, 'horarios').message = 'x'.repeat(4001);
+    expect(validateFlow(flow)[0].nodeId).toBe('horarios');
+  });
+});
+
+describe('stepFlow', () => {
+  it('sin estado envía el mensaje de inicio con opciones numeradas', () => {
+    const result = stepFlow(definition(), { nodeId: null }, 'hola');
+    expect(result.state.nodeId).toBe('inicio');
+    expect(result.replies[0]).toBe('Hola\n\n1. Horarios\n2. Contacto');
+  });
+
+  it('avanza por número o por texto, sin distinguir mayúsculas', () => {
+    expect(stepFlow(definition(), { nodeId: 'inicio' }, '2').state.nodeId).toBe('contacto');
+    expect(stepFlow(definition(), { nodeId: 'inicio' }, ' HORARIOS ').state.nodeId).toBe('horarios');
+  });
+
+  it('repite el nodo si no reconoce la respuesta', () => {
+    const result = stepFlow(definition(), { nodeId: 'inicio' }, 'quiero pizza');
+    expect(result.state.nodeId).toBe('inicio');
+    expect(result.replies[0]).toContain('1. Horarios');
+    expect(stepFlow(definition(), { nodeId: 'inicio' }, '9').state.nodeId).toBe('inicio');
+  });
+
+  it('después de un nodo final vuelve al inicio', () => {
+    expect(stepFlow(definition(), { nodeId: 'horarios' }, 'gracias').state.nodeId).toBe('inicio');
+  });
+
+  it('si el nodo actual ya no existe vuelve al inicio', () => {
+    expect(stepFlow(definition(), { nodeId: 'borrado' }, '1').state.nodeId).toBe('inicio');
+  });
+
+  it('un nodo final se muestra sin lista', () => {
+    expect(renderNode(message(definition(), 'horarios'))).toBe('De 9 a 18');
+  });
+});
+
+const search: ApiNode = {
+  kind: 'api',
+  connectionId: 'api-1',
+  method: 'GET',
+  path: '/items?zone={{zone}}',
+  body: '',
+  saveAs: 'found',
+  listPath: 'items',
+  itemTemplate: '{{title}}',
+  maxItems: 2,
+  sampleResponse: JSON.stringify({ items: [{ title: 'A' }, { title: 'B' }, { title: 'C' }], secret: { key: 'x' } }),
+  onSuccess: 'ok',
+  onEmpty: 'none',
+  onError: 'fail',
+  position,
+};
+
+const apiFlow = (changes: Partial<ApiNode> = {}): FlowDefinition => ({
+  start: 'start',
+  nodes: {
+    start: { message: 'Hola', saveAs: 'kind', options: [{ label: 'Alquilar', value: 'rent', next: 'zone' }], position },
+    zone: { message: '¿Zona?', options: [], saveAs: 'zone', freeText: { next: 'search' }, position },
+    search: { ...search, ...changes },
+    ok: { message: '{{found.count}} en {{zone}} ({{kind}}):\n{{found.list}}', options: [], position },
+    none: { message: 'Nada en {{zone}}', options: [], position },
+    fail: { message: 'Falló', options: [], handoff: true, position },
+  },
+});
+
+const run = (flow: FlowDefinition, mode: 'sample' | 'empty' | 'error' = 'sample') => {
+  const first = stepFlow(flow, { nodeId: null }, 'hola', mode);
+  const second = stepFlow(flow, first.state, '1', mode);
+  return stepFlow(flow, second.state, 'Palermo', mode);
+};
+
+describe('llamadas a APIs', () => {
+  it('un flujo completo es válido', () => {
+    expect(validateFlow(apiFlow())).toEqual([]);
+  });
+
+  it('guarda la respuesta, el valor de la opción y muestra la lista con su tope', () => {
+    const result = run(apiFlow());
+    expect(result.replies[0]).toBe('3 en Palermo (rent):\nA\n\nB');
+    expect(result.trace[0]).toContain('GET /items?zone=Palermo');
+    expect(result.handoff).toBe(false);
+  });
+
+  it('una lista vacía va a "sin resultados" y un fallo a su salida', () => {
+    expect(run(apiFlow(), 'empty').replies[0]).toBe('Nada en Palermo');
+    const failed = run(apiFlow(), 'error');
+    expect(failed.replies[0]).toBe('Falló');
+    expect(failed.handoff).toBe(true);
+  });
+
+  it('también vacía una lista anidada', () => {
+    expect(run(apiFlow({ listPath: 'data.items' }), 'empty').replies[0]).toBe('Nada en Palermo');
+  });
+
+  it('una respuesta con otra forma es un fallo, no una lista vacía', () => {
+    expect(run(apiFlow({ sampleResponse: '{"items":"x"}' })).replies[0]).toBe('Falló');
+  });
+
+  it('los valores del contacto no pueden cambiar la ruta', () => {
+    expect(buildPath('/items/{{zone}}?a={{zone}}', { zone: '../admin?x=1&y' })).toBe(
+      '/items/..%2Fadmin%3Fx%3D1%26y?a=..%2Fadmin%3Fx%3D1%26y',
+    );
+  });
+
+  it('los valores del contacto no pueden cambiar el JSON', () => {
+    const body = buildBody('{"zone":"{{zone}}"}', { zone: 'x","admin":"true' });
+    expect(JSON.parse(body)).toEqual({ zone: 'x","admin":"true' });
+  });
+
+  it('un dato con {{...}} no se vuelve a expandir ni lee propiedades heredadas', () => {
+    expect(fillTemplate('{{a}}', { a: '{{b}}', b: 'secreto' })).toBe('{{b}}');
+    expect(fillTemplate('[{{a.constructor}}][{{__proto__}}]', { a: {} })).toBe('[][]');
+  });
+
+  it('recorta un mensaje que supera el límite', () => {
+    const flow = apiFlow({ sampleResponse: JSON.stringify({ items: [{ title: 'x'.repeat(5000) }] }) });
+    expect(run(flow).replies[0].length).toBe(4000);
+  });
+
+  it('valida la ruta, las variables, la respuesta de ejemplo y las salidas', () => {
+    const messages = (changes: Partial<ApiNode>) => validateFlow(apiFlow(changes)).map((issue) => issue.message);
+    expect(messages({ path: 'https://evil.example.com' }).join()).toContain('must start with /');
+    expect(messages({ path: '//evil.example.com' }).join()).toContain('must start with /');
+    expect(messages({ path: '/a/../b' }).join()).toContain('must start with /');
+    expect(messages({ path: '/x?a={{nada}}' }).join()).toContain('“nada”');
+    expect(messages({ sampleResponse: '{mal' }).join()).toContain('valid JSON');
+    expect(messages({ connectionId: '' }).join()).toContain('connection');
+    expect(messages({ onError: null }).join()).toContain('“Failed”');
+  });
+
+  it('rechaza llamadas en ciclo', () => {
+    const flow = apiFlow({ onError: 'search' });
+    expect(validateFlow(flow).map((issue) => issue.message).join()).toContain('API calls');
+  });
+
+  it('no se cuelga con un flujo que empieza en una llamada', () => {
+    const flow = apiFlow({ onSuccess: 'search', onEmpty: 'search', onError: 'search' });
+    flow.start = 'search';
+    expect(stepFlow(flow, { nodeId: null }, 'hola').replies).toEqual([]);
+  });
+
+  it('una respuesta libre requiere variable y siguiente paso', () => {
+    const flow = apiFlow();
+    message(flow, 'zone').saveAs = undefined;
+    message(flow, 'zone').freeText = { next: null };
+    const text = validateFlow(flow).map((issue) => issue.message).join();
+    expect(text).toContain('variable');
+    expect(text).toContain('next step');
+  });
+
+  it('un nodo final con derivación vuelve a empezar al devolverla', () => {
+    const flow = apiFlow();
+    expect(stepFlow(flow, { nodeId: 'fail', variables: { zone: 'x' } }, 'hola').state).toEqual({ nodeId: 'start', variables: {} });
+  });
+});

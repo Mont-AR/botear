@@ -1,0 +1,574 @@
+<script lang="ts">
+  import { SvelteFlowProvider } from '@xyflow/svelte';
+  import { api, MAX_MESSAGE_LENGTH, validateFlow } from '../lib/api';
+  import ChatTester from '../lib/components/ChatTester.svelte';
+  import FlowCanvas from '../lib/components/FlowCanvas.svelte';
+  import Modal from '../lib/components/Modal.svelte';
+  import MoreMenu from '../lib/components/MoreMenu.svelte';
+  import { connectPort, flowPorts, newApiNode } from '../lib/flow';
+  import { router } from '../lib/router.svelte';
+  import { store } from '../lib/store.svelte';
+  import type { ApiNode, Flow, FlowDefinition, FlowNode, MessageNode } from '../lib/types';
+
+  let { flowId }: { flowId: string } = $props();
+
+  // El editor trabaja sobre una copia, que recién se guarda con "Guardar".
+  const source = [...store.data.flows, ...store.data.examples].find((flow) => flow.id === flowId) ?? null;
+
+  let flow = $state.raw<Flow | null>(source);
+  let definition = $state.raw<FlowDefinition>(source?.definition ?? { start: '', nodes: {} });
+  let name = $state(source?.name ?? '');
+  let savedSnapshot = $state(JSON.stringify([source?.name, source?.definition]));
+
+  let selectedId = $state<string | null>(null);
+  let activeId = $state<string | null>(null);
+  let tab = $state<'node' | 'chat'>('chat');
+  let confirmingDelete = $state(false);
+
+  const isExample = $derived(!!flow?.isExample);
+  const readonly = $derived(isExample || !store.can('flows.edit'));
+  const canDuplicate = $derived(store.can('flows.create'));
+  const canDelete = $derived(!isExample && store.can('flows.delete'));
+  const issues = $derived(validateFlow(definition));
+  const dirty = $derived(JSON.stringify([name, definition]) !== savedSnapshot);
+  const selected = $derived(selectedId ? (definition.nodes[selectedId] ?? null) : null);
+  const botUsing = $derived(store.data.bots.find((bot) => bot.flowId === flowId));
+  const nodeIds = $derived(Object.keys(definition.nodes));
+
+  const connections = $derived(store.data.apiConnections);
+
+  const summary = (id: string) => {
+    const node = definition.nodes[id];
+    if (node?.kind === 'api') return `API call: ${node.method} ${node.path}`;
+    const text = node?.message.trim() || 'No message';
+    const label = text.length > 42 ? `${text.slice(0, 42)}…` : text;
+    return id === definition.start ? `Start: ${label}` : label;
+  };
+
+  type AfterMessage = 'options' | 'text' | 'handoff' | 'end';
+  const afterOf = (node: MessageNode): AfterMessage =>
+    node.handoff ? 'handoff' : node.freeText ? 'text' : node.options.length > 0 ? 'options' : 'end';
+
+  function setNode(id: string, node: FlowNode) {
+    definition = { ...definition, nodes: { ...definition.nodes, [id]: node } };
+  }
+
+  function updateMessage(id: string, changes: Partial<MessageNode>) {
+    setNode(id, { ...(definition.nodes[id] as MessageNode), ...changes });
+  }
+
+  function updateApi(id: string, changes: Partial<ApiNode>) {
+    setNode(id, { ...(definition.nodes[id] as ApiNode), ...changes });
+  }
+
+  function updateOption(id: string, index: number, changes: { label?: string; value?: string }) {
+    const node = definition.nodes[id] as MessageNode;
+    updateMessage(id, { options: node.options.map((option, i) => (i === index ? { ...option, ...changes } : option)) });
+  }
+
+  function setAfter(id: string, after: AfterMessage) {
+    const node = definition.nodes[id] as MessageNode;
+    updateMessage(id, {
+      options: after === 'options' ? (node.options.length > 0 ? node.options : [{ label: '', next: null }]) : [],
+      freeText: after === 'text' ? { next: node.freeText?.next ?? null } : undefined,
+      handoff: after === 'handoff' ? true : undefined,
+      saveAs: after === 'handoff' || after === 'end' ? undefined : node.saveAs,
+    });
+  }
+
+  function connect(id: string, portId: string, target: string | null) {
+    setNode(id, connectPort(definition.nodes[id], portId, target));
+  }
+
+  function addNode(kind: 'message' | 'api', from?: { nodeId: string; portId: string }): string {
+    const id = `n-${crypto.randomUUID().slice(0, 8)}`;
+    const origin = from ? definition.nodes[from.nodeId] : null;
+    const portIndex = origin ? flowPorts(origin).findIndex((port) => port.id === from!.portId) : 0;
+    const positions = Object.values(definition.nodes).map((node) => node.position);
+    const position = origin
+      ? { x: origin.position.x + 340, y: origin.position.y + portIndex * 150 }
+      : { x: Math.max(0, ...positions.map((p) => p.x)) + 80, y: Math.max(0, ...positions.map((p) => p.y)) + 170 };
+    const node: FlowNode = kind === 'api' ? newApiNode(position) : { message: '', options: [], position };
+    definition = { ...definition, nodes: { ...definition.nodes, [id]: node } };
+    if (from) connect(from.nodeId, from.portId, id);
+    selectedId = id;
+    tab = 'node';
+    return id;
+  }
+
+  function removeItems(nodeIds: string[], edges: { nodeId: string; portId: string }[]) {
+    const removed = new Set(nodeIds.filter((id) => id !== definition.start));
+    const nodes: FlowDefinition['nodes'] = {};
+    for (const [id, source] of Object.entries(definition.nodes)) {
+      if (removed.has(id)) continue;
+      let node = source;
+      for (const port of flowPorts(source)) {
+        const edgeRemoved = edges.some((edge) => edge.nodeId === id && edge.portId === port.id);
+        if (edgeRemoved || (port.next && removed.has(port.next))) node = connectPort(node, port.id, null);
+      }
+      nodes[id] = node;
+    }
+    definition = { ...definition, nodes };
+    if (selectedId && removed.has(selectedId)) selectedId = null;
+  }
+
+  function selectNode(id: string | null) {
+    selectedId = id;
+    if (id) tab = 'node';
+  }
+
+  async function save() {
+    const saved = await store.run(() => api.saveFlow(flowId, { name, definition }), 'Flow saved.');
+    if (saved) {
+      flow = saved;
+      savedSnapshot = JSON.stringify([saved.name, saved.definition]);
+    }
+  }
+
+  async function duplicate() {
+    const copy = await store.run(() => api.duplicateFlow(flowId), 'Editable copy created.');
+    if (copy) router.go(`/flows/${copy.id}`);
+  }
+
+  async function remove() {
+    const before = store.data.flows.length;
+    await store.run(() => api.deleteFlow(flowId));
+    confirmingDelete = false;
+    if (store.data.flows.length !== before) {
+      store.notify('Flow deleted.');
+      router.go('/flows');
+    }
+  }
+</script>
+
+{#snippet nextSelect(id: string, portId: string, value: string | null, label: string)}
+  <select
+    {value}
+    disabled={readonly}
+    aria-label={label}
+    onchange={(event) => {
+      const target = event.currentTarget.value;
+      if (target === '__new') addNode('message', { nodeId: id, portId });
+      else if (target === '__api') addNode('api', { nodeId: id, portId });
+      else connect(id, portId, target || null);
+    }}
+  >
+    <option value="">Choose the next step…</option>
+    {#each nodeIds as target (target)}
+      <option value={target}>{summary(target)}</option>
+    {/each}
+    <option value="__new">+ Create new message</option>
+    <option value="__api">+ Create new API call</option>
+  </select>
+{/snippet}
+
+{#if !flow}
+  <div class="page empty">
+    <h2>We couldn't find this flow</h2>
+    <p>It may no longer exist, or you may not have permission to view it.</p>
+    <a class="btn" href="#/flows">Back to flows</a>
+  </div>
+{:else}
+  <div class="editor">
+    <header>
+      {#if readonly}
+        <h1>{flow.name}</h1>
+        {#if isExample}<span class="badge">Read-only example</span>{:else}<span class="badge">Read-only</span>{/if}
+      {:else}
+        <input class="title" bind:value={name} aria-label="Flow name" />
+        {#if dirty}<span class="badge warn">Unsaved</span>{:else}<span class="badge ok">Saved</span>{/if}
+      {/if}
+      <div class="actions">
+        {#if canDuplicate}
+          <button class="btn" onclick={duplicate}>{isExample ? 'Copy to my flows' : 'Duplicate'}</button>
+        {/if}
+        {#if !readonly}
+          <button class="btn primary" disabled={!dirty || issues.length > 0 || !name.trim()} onclick={save}>Save</button>
+        {/if}
+        {#if canDelete}
+          <MoreMenu><button onclick={() => (confirmingDelete = true)}>Delete flow</button></MoreMenu>
+        {/if}
+      </div>
+    </header>
+
+    <div class="workspace">
+      <div class="canvas">
+        {#if !readonly}
+          <div class="add">
+            <button class="btn" onclick={() => addNode('message')}>+ Add message</button>
+            <button class="btn" onclick={() => addNode('api')}>+ Add API call</button>
+          </div>
+        {/if}
+        <SvelteFlowProvider>
+          <FlowCanvas
+            {definition}
+            {issues}
+            {readonly}
+            {selectedId}
+            {activeId}
+            {connections}
+            onselect={selectNode}
+            onmove={(id, position) => setNode(id, { ...definition.nodes[id], position })}
+            onconnectport={connect}
+            ondeleteitems={removeItems}
+          />
+        </SvelteFlowProvider>
+      </div>
+
+      <aside>
+        <div class="tabs" role="tablist">
+          <button role="tab" aria-selected={tab === 'chat'} class:on={tab === 'chat'} onclick={() => (tab = 'chat')}>Test</button>
+          <button role="tab" aria-selected={tab === 'node'} class:on={tab === 'node'} onclick={() => (tab = 'node')}>
+            Step
+            {#if issues.length > 0}<span class="badge danger">{issues.length}</span>{/if}
+          </button>
+        </div>
+
+        <!-- El chat sigue montado al cambiar de pestaña para no perder la conversación. -->
+        <div class="pane" hidden={tab !== 'chat'}>
+          <ChatTester {definition} blocked={issues.length > 0} onactive={(id) => (activeId = id)} />
+        </div>
+
+        <div class="pane scroll" hidden={tab !== 'node'}>
+          {#if selected?.kind === 'api' && selectedId}
+            {@const id = selectedId}
+            <div class="inspector">
+              <label class="field">
+                API connection
+                <select
+                  value={selected.connectionId}
+                  disabled={readonly}
+                  onchange={(event) => updateApi(id, { connectionId: event.currentTarget.value })}
+                >
+                  <option value="">Choose a connection…</option>
+                  {#each connections as connection (connection.id)}
+                    <option value={connection.id}>{connection.name}</option>
+                  {/each}
+                </select>
+                {#if connections.length === 0}
+                  <span class="hint">The owner adds connections in Organization &gt; API connections.</span>
+                {:else}
+                  {@const connection = connections.find((item) => item.id === selected.connectionId)}
+                  {#if connection}<span class="hint">{connection.baseUrl}</span>{/if}
+                {/if}
+              </label>
+
+              <div class="request">
+                <label class="field">
+                  Method
+                  <select
+                    value={selected.method}
+                    disabled={readonly}
+                    onchange={(event) => updateApi(id, { method: event.currentTarget.value as ApiNode['method'] })}
+                  >
+                    <option>GET</option>
+                    <option>POST</option>
+                  </select>
+                </label>
+              </div>
+              <label class="field">
+                Path
+                <textarea
+                  rows="2"
+                  class="mono"
+                  value={selected.path}
+                  disabled={readonly}
+                  spellcheck="false"
+                  placeholder="/properties?zone=&#123;&#123;zone&#125;&#125;"
+                  oninput={(event) => updateApi(id, { path: event.currentTarget.value })}
+                ></textarea>
+                <span class="hint">Use saved answers with {'{{variable}}'}.</span>
+              </label>
+
+              {#if selected.method === 'POST'}
+                <label class="field">
+                  JSON body
+                  <textarea
+                    rows="4"
+                    class="mono"
+                    spellcheck="false"
+                    value={selected.body}
+                    disabled={readonly}
+                    oninput={(event) => updateApi(id, { body: event.currentTarget.value })}
+                  ></textarea>
+                  <span class="hint">Put variables inside quotes: "zone": "{'{{zone}}'}".</span>
+                </label>
+              {/if}
+
+              <label class="field">
+                Save the response as
+                <input
+                  value={selected.saveAs}
+                  disabled={readonly}
+                  spellcheck="false"
+                  oninput={(event) => updateApi(id, { saveAs: event.currentTarget.value })}
+                />
+                <span class="hint">Later messages can use {`{{${selected.saveAs || 'response'}.field}}`}.</span>
+              </label>
+
+              <label class="field">
+                <span>List in the response <span class="hint">(optional)</span></span>
+                <input
+                  value={selected.listPath}
+                  disabled={readonly}
+                  spellcheck="false"
+                  placeholder="items"
+                  oninput={(event) => updateApi(id, { listPath: event.currentTarget.value.trim() })}
+                />
+                <span class="hint">Where the results are. Use . if the whole response is the list.</span>
+              </label>
+
+              {#if selected.listPath}
+                <label class="field">
+                  How to show each item
+                  <textarea
+                    rows="3"
+                    class="mono"
+                    placeholder="&#123;&#123;title&#125;&#125; · &#123;&#123;price&#125;&#125;"
+                    value={selected.itemTemplate}
+                    disabled={readonly}
+                    oninput={(event) => updateApi(id, { itemTemplate: event.currentTarget.value })}
+                  ></textarea>
+                  <span class="hint">Use the item's fields. Show them with {`{{${selected.saveAs || 'response'}.list}}`} and count them with {`{{${selected.saveAs || 'response'}.count}}`}.</span>
+                </label>
+                <label class="field">
+                  Items to show
+                  <input
+                    type="number"
+                    min="1"
+                    max="10"
+                    value={selected.maxItems}
+                    disabled={readonly}
+                    oninput={(event) => updateApi(id, { maxItems: Number(event.currentTarget.value) || 1 })}
+                  />
+                </label>
+              {/if}
+
+              <div class="options">
+                <h3>Next step</h3>
+                {#each flowPorts(selected) as port (port.id)}
+                  <div class="port">
+                    <span>{port.label}</span>
+                    {@render nextSelect(id, port.id, port.next, `${port.label} next step`)}
+                  </div>
+                {/each}
+              </div>
+
+              <label class="field">
+                Sample response for tests
+                <textarea
+                  rows="6"
+                  class="mono"
+                  spellcheck="false"
+                  placeholder={'{ "items": [] }'}
+                  value={selected.sampleResponse}
+                  disabled={readonly}
+                  oninput={(event) => updateApi(id, { sampleResponse: event.currentTarget.value })}
+                ></textarea>
+                <span class="hint">The Test tab uses this instead of calling the API.</span>
+              </label>
+
+              {#if !readonly}
+                <button class="btn small danger" onclick={() => removeItems([id], [])}>Delete this step</button>
+              {/if}
+            </div>
+          {:else if selected && selected.kind !== 'api' && selectedId}
+            {@const id = selectedId}
+            {@const after = afterOf(selected)}
+            <div class="inspector">
+              <label class="field">
+                {id === definition.start ? 'Start message' : 'Message'}
+                <textarea
+                  rows="5"
+                  value={selected.message}
+                  disabled={readonly}
+                  maxlength={MAX_MESSAGE_LENGTH}
+                  oninput={(event) => updateMessage(id, { message: event.currentTarget.value })}
+                ></textarea>
+                <span class="hint">Use saved values with {'{{variable}}'}.</span>
+              </label>
+
+              {#if id !== definition.start}
+                <label class="field">
+                  After this message
+                  <select value={after} disabled={readonly} onchange={(event) => setAfter(id, event.currentTarget.value as AfterMessage)}>
+                    <option value="options">The contact picks an option</option>
+                    <option value="text">The contact writes an answer</option>
+                    <option value="handoff">Hand off to an agent</option>
+                    <option value="end">End the conversation</option>
+                  </select>
+                  {#if after === 'handoff'}
+                    <span class="hint">The bot stops answering and the conversation shows as waiting for an agent.</span>
+                  {/if}
+                </label>
+              {/if}
+
+              {#if after === 'options' || after === 'text'}
+                <label class="field">
+                  <span>Save the answer as {#if after === 'options'}<span class="hint">(optional)</span>{/if}</span>
+                  <input
+                    value={selected.saveAs ?? ''}
+                    disabled={readonly}
+                    spellcheck="false"
+                    placeholder="zone"
+                    oninput={(event) => updateMessage(id, { saveAs: event.currentTarget.value.trim() || undefined })}
+                  />
+                </label>
+              {/if}
+
+              {#if after === 'text' && selected.freeText}
+                <div class="options">
+                  <h3>Next step</h3>
+                  {@render nextSelect(id, 'text', selected.freeText.next, 'Next step after the answer')}
+                </div>
+              {/if}
+
+              {#if id === definition.start || after === 'options'}
+                  <div class="options">
+                    <h3>Options</h3>
+                    {#if selected.options.length === 0}
+                      <p class="hint">The start message needs at least one option.</p>
+                    {/if}
+                    {#each selected.options as option, index (index)}
+                      <div class="option">
+                        <div class="option-head">
+                          <input
+                            value={option.label}
+                            disabled={readonly}
+                            placeholder={`Option ${index + 1} text`}
+                            aria-label={`Option ${index + 1} text`}
+                            oninput={(event) => updateOption(id, index, { label: event.currentTarget.value })}
+                          />
+                          {#if !readonly}
+                            <button
+                              class="btn small ghost"
+                              aria-label={`Remove option ${index + 1}`}
+                              onclick={() => updateMessage(id, { options: selected.options.filter((_, i) => i !== index) })}
+                            >✕</button>
+                          {/if}
+                        </div>
+                        {#if selected.saveAs}
+                          <input
+                            value={option.value ?? ''}
+                            disabled={readonly}
+                            spellcheck="false"
+                            placeholder="Value to save (defaults to the text)"
+                            aria-label={`Option ${index + 1} value`}
+                            oninput={(event) => updateOption(id, index, { value: event.currentTarget.value || undefined })}
+                          />
+                        {/if}
+                        {@render nextSelect(id, `opt-${index}`, option.next, `Option ${index + 1} reply`)}
+                      </div>
+                    {/each}
+                    {#if !readonly}
+                      <button
+                        class="btn small"
+                        onclick={() => updateMessage(id, { options: [...selected.options, { label: '', next: null }] })}
+                      >+ Add option</button>
+                    {/if}
+                  </div>
+              {/if}
+
+              {#if !readonly && id !== definition.start}
+                <button class="btn small danger" onclick={() => removeItems([id], [])}>Delete this message</button>
+              {/if}
+            </div>
+          {:else}
+            <p class="pick">Select a step on the canvas to {readonly ? 'see its details' : 'edit it'}.</p>
+          {/if}
+
+          {#if issues.length > 0}
+            <div class="issues">
+              <h3>Fix these to save and test</h3>
+              <ul>
+                {#each issues as issue, index (index)}
+                  <li>
+                    {#if issue.nodeId}
+                      <button onclick={() => selectNode(issue.nodeId)}>{issue.message}</button>
+                    {:else}
+                      {issue.message}
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
+        </div>
+      </aside>
+    </div>
+  </div>
+{/if}
+
+{#if confirmingDelete && flow}
+  <Modal title="Delete flow" onclose={() => (confirmingDelete = false)}>
+    {#if botUsing}
+      <p class="notice warn">This flow can't be deleted because “{botUsing.name}” uses it. Connect that bot to another flow first.</p>
+    {:else}
+      <p>You're about to delete “{flow.name}”. This can't be undone.</p>
+    {/if}
+    {#snippet actions()}
+      <button type="button" class="btn" onclick={() => (confirmingDelete = false)}>Cancel</button>
+      <button type="submit" class="btn danger" disabled={!!botUsing} onclick={remove}>Delete</button>
+    {/snippet}
+  </Modal>
+{/if}
+
+<style>
+  .editor { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.7rem 1rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+  }
+  header h1 { font-size: 1rem; }
+  .title { width: min(320px, 100%); flex: 0 1 320px; font-weight: 550; }
+  .actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; }
+  .canvas { position: relative; min-height: 0; }
+  .add { position: absolute; top: 0.8rem; left: 0.8rem; z-index: 5; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .add .btn { box-shadow: var(--shadow); }
+  .request { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+  .mono { font-family: ui-monospace, 'Cascadia Code', monospace; font-size: 0.8rem; }
+  .port { display: grid; gap: 0.25rem; width: 100%; font-size: 0.82rem; font-weight: 500; }
+  aside { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-left: 1px solid var(--line); }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); }
+  .tabs button {
+    flex: 1;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.65rem;
+    font: 500 0.875rem var(--body);
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: var(--text-2);
+    cursor: pointer;
+  }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+  .pane { flex: 1; min-height: 0; }
+  .pane[hidden] { display: none; }
+  .scroll { overflow-y: auto; }
+  .inspector { display: grid; gap: 1rem; padding: 1rem; }
+  .options { display: grid; gap: 0.6rem; justify-items: start; }
+  .option { display: grid; gap: 0.35rem; width: 100%; padding: 0.6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  .option-head { display: flex; gap: 0.25rem; align-items: center; }
+  .inspector > .danger { justify-self: start; }
+  .pick { padding: 1.5rem 1rem; color: var(--text-2); text-align: center; }
+  .issues { margin: 0 1rem 1rem; padding: 0.75rem; border-radius: 8px; background: var(--danger-soft); color: var(--danger); }
+  .issues ul { margin: 0.4rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; }
+  .issues button { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
+
+  @media (max-width: 960px) {
+    .editor { height: auto; min-height: 100%; }
+    .workspace { grid-template-columns: minmax(0, 1fr); }
+    .canvas { height: 55dvh; min-height: 340px; }
+    aside { border-left: 0; border-top: 1px solid var(--line); min-height: 460px; }
+    .actions { margin-left: 0; }
+  }
+</style>

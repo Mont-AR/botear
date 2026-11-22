@@ -1,0 +1,38 @@
+# Dependencias
+node_modules/
+
+# Builds
+dist/
+build/
+.svelte-kit/
+*.tsbuildinfo
+
+# Entorno y secretos
+.env
+.env.*
+!.env.example
+
+# Datos locales (bases de datos de cada instalación)
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# Cloudflare / Wrangler
+.wrangler/
+.dev.vars
+
+# Logs y coverage
+*.log
+npm-debug.log*
+coverage/
+
+# Editores y sistema
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Claude Code (configuración local)
+.claude/settings.local.json
