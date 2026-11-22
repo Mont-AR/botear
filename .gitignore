@@ -34,5 +34,5 @@ coverage/
 .DS_Store
 Thumbs.db
 
-# Claude Code (configuración local)
-.claude/settings.local.json
+# Claude Code
+.claude/
