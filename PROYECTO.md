@@ -180,7 +180,7 @@ Organization
 
 Se elige Svelte, en lugar de Solid, porque el editor de flujos es la pieza más costosa y Svelte Flow (`@xyflow/svelte`) ya la resuelve con el estilo de n8n. Se compila a una SPA estática, que sirve el mismo servicio.
 
-### 4.4b Servicios: Meta hoy, Telegram después
+### 4.4b Servicios: WhatsApp (Meta), Telegram y Slack
 
 El servicio es un dato del bot (`bots.service`), no una suposición del código. Se elige al crear el bot y se muestra en el menú, en la lista y en sus pantallas.
 
@@ -189,7 +189,12 @@ Para sumar un servicio, hacen falta dos piezas:
 1. **`frontend/src/lib/services.ts`:** una entrada con su nombre, sus campos de conexión, sus textos de ayuda y su ventana de respuesta. El formulario de configuración sale de ahí.
 2. **`sender/<servicio>`:** la conexión HTTP, con la misma interfaz que `sender/meta`.
 
-Las diferencias conocidas de Telegram ya tienen lugar: no tiene ventana de 24 horas (`replyWindowMs: null`), necesita un solo token y no usa templates (`templates: null`), así que sus bots no muestran esa vista. El formato del contacto y sus webhooks se resuelven en su carpeta.
+El frontend ya ofrece los tres. Al crear un bot se elige el servicio en tarjetas, con su ícono, una descripción y lo que conviene saber antes de elegirlo (`description` y `traits`).
+
+- **Telegram:** no tiene ventana de 24 horas (`replyWindowMs: null`), necesita un solo token de @BotFather y no usa templates (`templates: null`), así que sus bots no muestran esa vista. Botear genera el `secret_token` que se pasa a `setWebhook` y que Telegram devuelve en cada solicitud.
+- **Slack:** tampoco tiene ventana ni templates. Pide App ID, Bot User OAuth Token y signing secret. Verifica los eventos con el signing secret, así que no usa un token generado por Botear (`webhookTokenLabel: null`).
+
+Del lado del backend faltan `sender/telegram` y `sender/slack`. El formato del contacto y sus webhooks se resuelven en cada carpeta.
 
 ### 4.5 Si se despliega en Cloudflare: empezar en el plan gratuito y medir
 
@@ -466,7 +471,7 @@ Meta no lo exige para convertirse en Tech Provider: es el paso siguiente, para s
 - Embedded Signup, coexistence y webhooks de sincronización (`history`, `smb_app_state_sync`, `smb_message_echoes`).
 - Enviar templates desde una conversación (se gestionan, pero todavía no se envían), campañas, multimedia y templates de autenticación o con encabezado multimedia.
 - Inteligencia artificial, RAG y agentes.
-- Otros servicios además de Meta, aunque el modelo ya los contempla (sección 4.4b).
+- El envío real por Telegram y Slack: el frontend ya los ofrece, pero faltan sus `sender` (sección 4.4b).
 - Facturación, recuperación de contraseña por correo y versionado de flujos.
 
 ## 11. Código reutilizable del bot de Rizzo
