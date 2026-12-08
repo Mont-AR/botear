@@ -337,6 +337,26 @@ describe('conexión del bot', () => {
     expect(created.connection.status).toBe('not_configured');
   });
 
+  it('Telegram se conecta con un solo token y lee el usuario del bot', () => {
+    const created = backend.createBot(OWNER, { name: 'Pedidos', flowId: 'f-cakes', service: 'telegram' });
+    backend.saveBotConnection(OWNER, created.id, { values: {}, secrets: { botToken: '123:AA-secreto' } });
+    backend.testBotConnection(OWNER, created.id);
+    const saved = backend.snapshot(OWNER).bots.find((item) => item.id === created.id)!;
+    expect(saved.connection.status).toBe('connected');
+    expect(saved.connection.address).toBe('@pedidos_bot');
+    // Otro token es otro bot de Telegram: la dirección leída deja de valer.
+    backend.saveBotConnection(OWNER, created.id, { values: {}, secrets: { botToken: '456:BB-secreto' } });
+    expect(backend.snapshot(OWNER).bots.find((item) => item.id === created.id)!.connection.address).toBeNull();
+  });
+
+  it('Slack pide el App ID con su formato y no usa templates', () => {
+    const created = backend.createBot(OWNER, { name: 'Interno', flowId: 'f-cakes', service: 'slack' });
+    const secrets = { botToken: 'xoxb-secreto', signingSecret: 'firma-secreta' };
+    expect(code(() => backend.saveBotConnection(OWNER, created.id, { values: { appId: 'abc' }, secrets }))).toBe('invalid');
+    backend.saveBotConnection(OWNER, created.id, { values: { appId: 'A012ABCD' }, secrets });
+    expect(backend.snapshot(OWNER).bots.find((item) => item.id === created.id)!.connection.status).toBe('untested');
+  });
+
   it('un bot no puede usar un flujo de ejemplo', () => {
     const input = { name: 'Nuevo', flowId: 'ex-salon', service: 'meta' as const };
     expect(code(() => backend.createBot(OWNER, input))).toBe('invalid');

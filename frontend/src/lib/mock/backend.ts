@@ -203,6 +203,23 @@ function assertValid(definition: FlowDefinition): void {
   }
 }
 
+function accountChanged(bot: Bot, values: Record<string, string>, secrets: Record<string, string>): boolean {
+  const field = SERVICES[bot.service].identityField;
+  return values[field] !== bot.connection.values[field] || !!secrets[field]?.trim();
+}
+
+function demoAddress(bot: Bot): string {
+  const slug = bot.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'botear';
+  switch (bot.service) {
+    case 'meta':
+      return `+1 555-555-01${(bot.connection.values.phoneNumberId ?? '').slice(-2).padStart(2, '0')}`;
+    case 'telegram':
+      return `@${slug}_bot`;
+    case 'slack':
+      return `demo-workspace.slack.com · @${slug}`;
+  }
+}
+
 /** Un bot queda listo para probar cuando tiene todos los datos obligatorios. */
 function connectionStatus(service: ServiceId, connection: Pick<BotConnection, 'values' | 'secretsSet'>): BotConnection['status'] {
   const complete = SERVICES[service].fields
@@ -618,14 +635,14 @@ export const backend = {
     bot.connection = {
       ...connection,
       status: connectionStatus(bot.service, connection),
-      // Otro número no conserva el que se había leído.
-      address: values.phoneNumberId === bot.connection.values.phoneNumberId ? bot.connection.address : null,
+      // Otra cuenta no conserva la dirección que se había leído.
+      address: accountChanged(bot, values, input.secrets) ? null : bot.connection.address,
       webhookToken: bot.connection.webhookToken,
     };
     persist();
   },
 
-  /** En la demo no se llama al servicio: cambia el estado e inventa un número reservado para ficción. */
+  /** En la demo no se llama al servicio: cambia el estado e inventa una dirección (los números son reservados para ficción). */
   testBotConnection(userId: string, botId: string): void {
     const bot = getBot(botId);
     requirePermission(userId, 'bots.edit');
@@ -633,7 +650,7 @@ export const backend = {
       throw new ApiError('invalid', 'Complete the required connection details first.');
     }
     bot.connection.status = 'connected';
-    bot.connection.address ??= `+1 555-555-01${(bot.connection.values.phoneNumberId ?? '').slice(-2).padStart(2, '0')}`;
+    bot.connection.address ??= demoAddress(bot);
     persist();
   },
 

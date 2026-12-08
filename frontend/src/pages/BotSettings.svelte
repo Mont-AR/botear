@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { api } from '../lib/api';
   import Modal from '../lib/components/Modal.svelte';
+  import ServiceIcon from '../lib/components/ServiceIcon.svelte';
   import { router } from '../lib/router.svelte';
   import { CONNECTION_LABELS, SERVICES } from '../lib/services';
   import { store } from '../lib/store.svelte';
@@ -113,7 +114,7 @@
         </label>
         <label class="row">
           <span class="row-text">Service<span class="hint">You can't change it after you create the bot.</span></span>
-          <span class="row-control"><input value={service.label} disabled /></span>
+          <span class="row-control service"><ServiceIcon service={bot.service} size={30} /><input value={service.label} disabled /></span>
         </label>
         {#if canEdit}
           <div class="row-actions">
@@ -180,13 +181,15 @@
             <button type="button" class="btn" onclick={() => copy(webhookUrl)}>Copy</button>
           </span>
         </div>
-        <div class="row">
-          <span class="row-text" id="token-label">{service.webhookTokenLabel}</span>
-          <span class="row-control">
-            <input value={bot.connection.webhookToken} readonly aria-labelledby="token-label" />
-            <button type="button" class="btn" onclick={() => copy(bot.connection.webhookToken)}>Copy</button>
-          </span>
-        </div>
+        {#if service.webhookTokenLabel}
+          <div class="row">
+            <span class="row-text" id="token-label">{service.webhookTokenLabel}</span>
+            <span class="row-control">
+              <input value={bot.connection.webhookToken} readonly aria-labelledby="token-label" />
+              <button type="button" class="btn" onclick={() => copy(bot.connection.webhookToken)}>Copy</button>
+            </span>
+          </div>
+        {/if}
       </div>
       {#if isLocal}
         <p class="notice warn after">{service.provider} can't reach localhost. Publish this instance or use a tunnel, then use that public HTTPS address.</p>
@@ -221,4 +224,5 @@
   .demo-note { margin-bottom: 0.6rem; }
   .after { margin-top: 0.6rem; }
   .end { justify-content: flex-end; }
+  .service { align-items: center; }
 </style>

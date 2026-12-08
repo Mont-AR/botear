@@ -116,7 +116,7 @@ export interface FlowIssue {
 
 export type BotStatus = 'active' | 'paused';
 /** Los datos de cada servicio están en `services.ts`. */
-export type ServiceId = 'meta';
+export type ServiceId = 'meta' | 'telegram' | 'slack';
 
 /** Forma de una respuesta. Se guarda la forma, nunca los datos del ejemplo. */
 export type ApiSchema =
