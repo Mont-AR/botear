@@ -1,0 +1,33 @@
+name: Go
+
+on:
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: vet y test en cada módulo de services/
+        shell: bash
+        run: |
+          mapfile -t mods < <(find services -name go.mod -not -path '*/node_modules/*' -exec dirname {} \; 2>/dev/null | sort)
+          if [ "${#mods[@]}" -eq 0 ]; then
+            echo "No hay módulos Go en services/ todavía."
+            exit 0
+          fi
+          status=0
+          for mod in "${mods[@]}"; do
+            echo "::group::$mod"
+            (cd "$mod" && go vet ./... && go test ./...) || { echo "::error::Falló $mod"; status=1; }
+            echo "::endgroup::"
+          done
+          exit "$status"

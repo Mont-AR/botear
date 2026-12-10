@@ -1,0 +1,30 @@
+name: Contratos OpenAPI
+
+on:
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  openapi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Validar contratos de contracts/
+        shell: bash
+        run: |
+          mapfile -t specs < <(find contracts \( -name '*.yaml' -o -name '*.yml' -o -name '*.json' \) 2>/dev/null | sort)
+          if [ "${#specs[@]}" -eq 0 ]; then
+            echo "No hay contratos en contracts/ todavía."
+            exit 0
+          fi
+          status=0
+          for spec in "${specs[@]}"; do
+            npx --yes @redocly/cli@1.34.5 lint --extends=minimal "$spec" || status=1
+          done
+          exit "$status"
