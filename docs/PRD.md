@@ -146,10 +146,14 @@ Cada servicio tiene su código, su despliegue y su **schema propio** en PostgreS
 Templates de WhatsApp, facturación y planes, despliegue en producción y en la nube.
 La bandeja con asesores humanos del frontend actual queda para una fase posterior; roles y permisos de organización sí entran (fase 3).
 
-## 10. Preguntas abiertas
+## 10. Modos de uso
+
+- **Usuario local:** en una instalación local no hay invitaciones ni registro abierto. Solo se crea el usuario que usa el servicio, que es dueño de su organización. Sin correo obligatorio.
+- **Nube:** el mismo código con otra configuración. Registro abierto, varias organizaciones y miembros por invitación.
+- El modo se elige por configuración (`BOTEAR_MODE=local|cloud`), no por código distinto.
+
+## 11. Preguntas abiertas
 
 - **P5.** ¿Qué proveedores de LLM se soportan primero?
-- **P7.** Con varias organizaciones por instalación, ¿el registro es abierto en la nube y por invitación en las instalaciones locales? Hay que decidirlo antes de la fase 3.
-- **P8.** ¿Qué hace el modo "usuario local"? Se propone una instalación de un solo usuario sin necesidad de correo, y que la nube sea otra configuración del mismo código.
 
-Resueltas: organizaciones (se mantienen), Telegram primero, Supabase Auth, Go, proyecto público y autoalojado.
+Resueltas: organizaciones (se mantienen), Telegram primero, Supabase Auth, Go, proyecto público y autoalojado, y modos local y nube (sección 10).
