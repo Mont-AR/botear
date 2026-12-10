@@ -1,0 +1,60 @@
+# AGENTS.md
+
+Guía para agentes que trabajan en Botear. Léela completa antes de cambiar código.
+
+## Qué es
+
+Plataforma pública y autoalojada para crear flujos deterministas (grafos de conversación) y conectarlos a bots en servicios de mensajería. La definición está en `docs/PRD.md`. `PROYECTO.md` es anterior: donde se contradicen, manda el PRD (sección 2 lista las diferencias).
+
+## Estado actual
+
+- Existe solo `frontend/` (Svelte 5, Svelte Flow), una demo con backend simulado en `frontend/src/lib/mock/`.
+- No hay servicios Go ni base de datos todavía. Se construyen por fases (PRD, sección 8).
+
+## Arquitectura objetivo
+
+- Servicios independientes en **Go**, cada uno con su módulo y su propio schema de PostgreSQL (Supabase local en Docker).
+- Un servicio nunca lee ni escribe el schema de otro, y no hay claves foráneas entre schemas. Se referencian por id.
+- Los servicios hablan por HTTP con contratos OpenAPI en `contracts/`.
+- Los conectores de mensajería (`connector-telegram`, luego `connector-whatsapp`) no conocen flujos, bots ni usuarios.
+- Autenticación con Supabase Auth. Toda tabla de negocio lleva `org_id` y toda consulta filtra por él.
+- Los modos `local` y `cloud` se eligen por configuración (`BOTEAR_MODE`), no por código distinto.
+
+## Comandos del frontend
+
+Desde `frontend/`:
+
+```sh
+npm install
+npm run dev      # demo en modo desarrollo
+npm run build    # estáticos en dist/
+npm test         # vitest
+npm run check    # svelte-check
+```
+
+Antes de abrir un PR, corre `npm test` y `npm run check` si tocaste el frontend. Para Go, `go vet ./...` y `go test ./...` en cada módulo cambiado.
+
+## Reglas de trabajo
+
+- **Ramas:** no trabajes directo sobre `main` ni `dev`. Crea una rama desde `dev` (`feat/...`, `fix/...`, `docs/...`) y abre el PR contra `dev`. `dev` solo consolida; `main` queda protegida.
+- **Un PR por issue.** Pequeño y con una sola intención. Referencia el issue con `Closes #N`.
+- **No inventes alcance.** Lo que no está en el issue ni en el PRD queda fuera. Si falta información, déjalo anotado en el PR.
+- **Pruebas:** todo comportamiento nuevo trae su prueba. El motor de flujos en Go usa como especificación `frontend/src/lib/mock/engine.test.ts`.
+- **Commits y código:** en español los mensajes y la documentación. Textos de la interfaz en inglés. Sin comentarios que repitan lo que hace el código.
+
+## Seguridad
+
+- Nunca subas secretos, tokens ni archivos `.env`. Usa `.env.example` con valores de ejemplo.
+- Los secretos de bots y de APIs se guardan cifrados y nunca se devuelven en una respuesta ni en un registro.
+- `integrations` rechaza direcciones privadas después de resolver el DNS (SSRF), con límites de tiempo y de tamaño.
+- Valida los permisos en el backend, nunca solo en la interfaz.
+
+## Dónde mirar
+
+| Qué | Dónde |
+|---|---|
+| Requisitos e historias | `docs/PRD.md` |
+| Roles, permisos y formato de flujo | `PROYECTO.md`, secciones 6 y 7 |
+| Llamadas del frontend al backend | `frontend/src/lib/api.ts` |
+| Motor de flujos actual (referencia) | `frontend/src/lib/mock/engine.ts` |
+| Tipos del dominio | `frontend/src/lib/types.ts` |
