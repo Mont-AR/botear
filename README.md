@@ -55,7 +55,7 @@ El token queda cifrado en tu base local (`BOTEAR_SECRET_KEY` en `.env`) y la int
 Un flujo puede consultar una API tuya (por ejemplo, el stock de un producto) con un paso de API.
 
 1. En **API connections**, tocá **Add connection**. Poné la URL base (por ejemplo `https://api.tuempresa.com`) y, si la API pide una clave, el encabezado (por ejemplo `Authorization`) y el valor (por ejemplo `Bearer tu-clave`).
-2. Agregá los endpoints que vas a usar, a mano o pegando un OpenAPI, con un ejemplo de respuesta.
+2. Agregá los endpoints que vas a usar: a mano, con un ejemplo de respuesta, o con **Detect from OpenAPI**, que busca el documento desde la URL de la API (o lo pegás).
 3. En el flujo, agregá un paso de API, elegí la conexión y el endpoint, y guardá.
 
 El chat de prueba usa la respuesta de ejemplo y nunca llama a la API. Con el bot en Telegram, la llamada es real. La clave queda cifrada en tu base local y la interfaz nunca la vuelve a mostrar.
