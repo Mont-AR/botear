@@ -1,7 +1,7 @@
 COMPOSE := docker compose --env-file .env -f deploy/docker-compose.yml
-GO_MODULES := $(patsubst %/go.mod,%,$(wildcard pkg/*/go.mod services/*/go.mod))
+GO_MODULES := $(patsubst %/go.mod,%,$(wildcard pkg/*/go.mod services/*/go.mod tools/*/go.mod))
 
-.PHONY: up down logs reset test lint
+.PHONY: up down logs reset test lint e2e
 
 up: .env
 	$(COMPOSE) up -d --build
@@ -27,3 +27,7 @@ test:
 
 lint:
 	@for m in $(GO_MODULES); do echo "==> $$m"; (cd $$m && go vet ./... && test -z "$$(gofmt -l .)") || exit 1; done
+
+# Prueba de punta a punta con Docker y un Telegram simulado. No toca los datos de `make up`.
+e2e:
+	./scripts/e2e.sh
