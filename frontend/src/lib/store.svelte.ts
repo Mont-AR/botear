@@ -1,4 +1,5 @@
-import { api, ApiError, setDemoUser } from './api';
+import { api, ApiError, auth, setDemoUser } from './api';
+import { REAL_API } from './config';
 import { roleCanOnBot, roleHas } from './permissions';
 import { OWNER_ROLE } from './types';
 import type { Permission, Snapshot, User } from './types';
@@ -27,8 +28,12 @@ export interface Toast {
   text: string;
 }
 
+/** Qué se muestra: la app, crear la cuenta local, iniciar sesión o que Botear no responde. */
+export type Screen = 'loading' | 'app' | 'setup' | 'login' | 'offline';
+
 class Store {
   ready = $state(false);
+  screen = $state<Screen>('loading');
   /** Las pantallas se muestran recién con `ready`, así que siempre tiene datos. */
   data = $state.raw<Snapshot>(null!);
   toasts = $state<Toast[]>([]);
@@ -52,6 +57,7 @@ class Store {
   }
 
   async init(): Promise<void> {
+    if (REAL_API) return this.initReal();
     setDemoUser(read(USER_KEY) ?? 'u-ana');
     try {
       await this.refresh();
@@ -61,6 +67,37 @@ class Store {
       await this.refresh();
     }
     this.ready = true;
+    this.screen = 'app';
+  }
+
+  private async initReal(): Promise<void> {
+    this.screen = 'loading';
+    try {
+      const status = await auth.status();
+      if (status.needsSetup) {
+        this.screen = 'setup';
+        return;
+      }
+      await this.enter();
+    } catch (error) {
+      this.screen = error instanceof ApiError && error.code === 'unauthorized' ? 'login' : 'offline';
+    }
+  }
+
+  /** Después de crear la cuenta o iniciar sesión. */
+  async enter(): Promise<void> {
+    await this.refresh();
+    this.ready = true;
+    this.screen = 'app';
+  }
+
+  async signOut(): Promise<void> {
+    try {
+      await auth.logout();
+    } finally {
+      this.ready = false;
+      this.screen = 'login';
+    }
   }
 
   async refresh(): Promise<void> {
@@ -95,6 +132,10 @@ class Store {
       if (success) this.notify(success);
       return result;
     } catch (error) {
+      if (error instanceof ApiError && error.code === 'unauthorized') {
+        this.ready = false;
+        this.screen = 'login';
+      }
       this.notify(error instanceof ApiError ? error.message : 'Something went wrong. Please try again.', 'error');
       return undefined;
     }

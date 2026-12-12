@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { onDestroy } from 'svelte';
   import { api } from '../lib/api';
+  import { REAL_API } from '../lib/config';
   import Modal from '../lib/components/Modal.svelte';
   import MoreMenu from '../lib/components/MoreMenu.svelte';
   import { router } from '../lib/router.svelte';
@@ -71,6 +73,14 @@
       !!service?.replyWindowMs &&
       (current.lastInboundAt === null || Date.now() - current.lastInboundAt > service.replyWindowMs),
   );
+
+  // Con la API real, los mensajes llegan de afuera: se vuelve a leer cada pocos segundos.
+  const poll = REAL_API
+    ? setInterval(() => {
+        if (!document.hidden) store.refresh().catch(() => {});
+      }, 4000)
+    : undefined;
+  onDestroy(() => clearInterval(poll));
 
   $effect(() => {
     void messages.length;
@@ -174,7 +184,9 @@
           <h1>Conversations</h1>
           <p class="hint">{bot.name} · {service?.shortLabel}</p>
         </div>
-        <button class="btn small" onclick={newContact}>+ Test contact</button>
+        {#if !REAL_API}
+          <button class="btn small" onclick={newContact}>+ Test contact</button>
+        {/if}
       </div>
       <div class="filters">
         <div class="tabs" role="group" aria-label="Filter by who is handling">
@@ -225,16 +237,18 @@
           <a class="back" href={`#/bots/${botId}/conversations`} aria-label="Back to the list">←</a>
           <div class="who">
             <h2>{current.contactName}</h2>
-            <p>+{current.contact} · {bot.name}</p>
+            <p>{bot.service === 'meta' ? `+${current.contact}` : current.contact} · {bot.name}</p>
           </div>
           <span class="badge {stateOf(current).tone} head-state">{stateOf(current).label}</span>
           {#if canManage}
-            <select class="assign" value={current.assignedTo ?? ''} aria-label="Assigned agent" onchange={(event) => assign(event.currentTarget.value)}>
-              <option value="">Unassigned</option>
-              {#each agents as agent (agent.id)}
-                <option value={agent.id}>{agent.name}</option>
-              {/each}
-            </select>
+            {#if !REAL_API}
+              <select class="assign" value={current.assignedTo ?? ''} aria-label="Assigned agent" onchange={(event) => assign(event.currentTarget.value)}>
+                <option value="">Unassigned</option>
+                {#each agents as agent (agent.id)}
+                  <option value={agent.id}>{agent.name}</option>
+                {/each}
+              </select>
+            {/if}
             {#if current.handledBy === 'bot'}
               <button class="btn" onclick={takeOver}>Take over</button>
             {:else}
@@ -300,11 +314,13 @@
           {/if}
         </div>
 
-        <form class="simulate" onsubmit={sendInbound}>
-          <span class="tag">Demo</span>
-          <input bind:value={inbound} placeholder="Simulate a message from the contact" aria-label="Simulate contact message" />
-          <button class="btn small" disabled={!inbound.trim()}>Simulate</button>
-        </form>
+        {#if !REAL_API}
+          <form class="simulate" onsubmit={sendInbound}>
+            <span class="tag">Demo</span>
+            <input bind:value={inbound} placeholder="Simulate a message from the contact" aria-label="Simulate contact message" />
+            <button class="btn small" disabled={!inbound.trim()}>Simulate</button>
+          </form>
+        {/if}
       {:else}
         <div class="pick">
           <h2>Choose a conversation</h2>

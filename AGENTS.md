@@ -8,8 +8,8 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 
 ## Estado actual
 
-- Existe solo `frontend/` (Svelte 5, Svelte Flow), una demo con backend simulado en `frontend/src/lib/mock/`.
-- Servicios Go: `services/engine` (valida y ejecuta flujos, sin estado), `services/users` (cuentas y sesiones), `services/flows` (flujos guardados), `services/bots` (bots y su conexión a un canal), `services/conversations` (recibe y responde mensajes) y `services/connector-telegram` (primer canal). Cada servicio con base tiene su propio schema en PostgreSQL. Todavía falta el gateway. Se construyen por fases (PRD, sección 8).
+- `frontend/` (Svelte 5, Svelte Flow) tiene dos modos: demo con backend simulado (`frontend/src/lib/mock/`) y API real con `VITE_API_MODE=real` (`frontend/src/lib/realApi.ts`).
+- Servicios Go: `services/gateway` (puerta de entrada: frontend, `/api` con cookie de sesión y `/webhooks`), `services/engine` (valida y ejecuta flujos, sin estado), `services/users` (cuentas y sesiones), `services/flows` (flujos guardados), `services/bots` (bots y su conexión a un canal), `services/conversations` (recibe y responde mensajes) y `services/connector-telegram` (primer canal). Cada servicio con base tiene su propio schema en PostgreSQL. Se construyen por fases (PRD, sección 8).
 - Formato de flujo: `contracts/flow/v1.md`. Contrato de canales (plugins): `contracts/channel/v1.md`.
 
 ## Arquitectura objetivo
@@ -18,7 +18,7 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 - Un servicio nunca lee ni escribe el schema de otro, y no hay claves foráneas entre schemas. Se referencian por id.
 - Los servicios hablan por HTTP con contratos OpenAPI en `contracts/`.
 - Los conectores de mensajería (`connector-telegram`, luego `connector-whatsapp`) no conocen flujos, bots ni usuarios.
-- Autenticación con Supabase Auth. Toda tabla de negocio lleva `org_id` y toda consulta filtra por él.
+- Autenticación con Supabase Auth según el PRD. Hoy la instalación local usa PostgreSQL 16 sin Supabase y `users` maneja credenciales (PBKDF2) y sesiones propias; queda por decidir si se pasa a Supabase. Toda tabla de negocio lleva `org_id` y toda consulta filtra por él.
 - Los modos `local` y `cloud` se eligen por configuración (`BOTEAR_MODE`), no por código distinto.
 
 ## Comandos del frontend
@@ -28,6 +28,7 @@ Desde `frontend/`:
 ```sh
 npm install
 npm run dev      # demo en modo desarrollo
+VITE_API_MODE=real npm run dev   # contra los servicios en http://localhost:8080
 npm run build    # estáticos en dist/
 npm test         # vitest
 npm run check    # svelte-check

@@ -15,6 +15,7 @@
   import Privacy from './pages/Privacy.svelte';
   import Roles from './pages/Roles.svelte';
   import Team from './pages/Team.svelte';
+  import Welcome from './pages/Welcome.svelte';
 
   onMount(() => {
     void store.init();
@@ -28,6 +29,8 @@
 
 {#if section === 'privacy'}
   <Privacy />
+{:else if store.screen === 'setup' || store.screen === 'login' || store.screen === 'offline'}
+  <Welcome mode={store.screen} />
 {:else if store.ready}
   <Shell>
     {#if section === 'flows' && param}

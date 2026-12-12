@@ -1,0 +1,31 @@
+// Gateway: puerta de entrada de Botear. Sirve el frontend y pasa /api y /webhooks a los servicios.
+package main
+
+import (
+	"log/slog"
+	"os"
+	"strings"
+
+	"github.com/Mont-AR/botear/pkg/svc"
+	"github.com/Mont-AR/botear/services/gateway/app"
+)
+
+func main() {
+	token := os.Getenv("BOTEAR_INTERNAL_TOKEN")
+	if token == "" {
+		slog.Error("falta BOTEAR_INTERNAL_TOKEN")
+		os.Exit(1)
+	}
+	a := &app.App{
+		Upstreams: app.Upstreams{
+			Users:         svc.Env("USERS_URL", "http://users:8083"),
+			Flows:         svc.Env("FLOWS_URL", "http://flows:8084"),
+			Bots:          svc.Env("BOTS_URL", "http://bots:8085"),
+			Conversations: svc.Env("CONVERSATIONS_URL", "http://conversations:8086"),
+		},
+		InternalToken: token,
+		StaticDir:     svc.Env("STATIC_DIR", "/srv/web"),
+		SecureCookie:  strings.HasPrefix(os.Getenv("BOTEAR_PUBLIC_URL"), "https://"),
+	}
+	svc.Serve("gateway", ":"+svc.Env("PORT", "8080"), a.Routes())
+}

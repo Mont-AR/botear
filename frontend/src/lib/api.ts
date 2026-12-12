@@ -1,6 +1,8 @@
-// Única puerta de las pantallas hacia el backend. Hoy delega en el backend
-// simulado; al conectar la API real, solo cambia este archivo.
+// Única puerta de las pantallas hacia el backend. Con VITE_API_MODE=real usa los
+// servicios de Botear (realApi.ts); si no, el backend simulado del navegador.
+import { REAL_API } from './config';
 import { backend } from './mock/backend';
+import { auth as realAuth, realApi } from './realApi';
 import type {
   ApiConnection,
   ApiEndpoint,
@@ -44,7 +46,7 @@ export const setDemoUser = (id: string) => {
   userId = id;
 };
 
-export const api = {
+const mockApi = {
   demo: {
     reset: () => call(() => backend.reset()),
     inbound: (conversationId: string, body: string) => call(() => backend.simulateInbound(conversationId, body)),
@@ -145,6 +147,28 @@ export const api = {
   /** DELETE /api/conversations/:id */
   deleteConversation: (conversationId: string) => call(() => backend.deleteConversation(userId, conversationId)),
 };
+
+export type Api = typeof mockApi;
+
+export const api: Api = REAL_API ? realApi : mockApi;
+
+export interface SetupInput {
+  name: string;
+  email: string;
+  password: string;
+  organization: string;
+  timeZone: string;
+}
+
+/** Cuenta y sesión. En la demo no hay: siempre se entra. */
+export const auth = REAL_API
+  ? realAuth
+  : {
+      status: async () => ({ needsSetup: false, mode: 'demo' }),
+      setup: async (_input: SetupInput) => undefined,
+      login: async (_email: string, _password: string) => undefined,
+      logout: async () => undefined,
+    };
 
 /** En el producto real, los problemas los devuelve `POST /api/flows/validate`. */
 export { validateFlow, MAX_MESSAGE_LENGTH } from './mock/engine';

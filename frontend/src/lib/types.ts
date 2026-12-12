@@ -116,7 +116,7 @@ export interface FlowIssue {
 
 export type BotStatus = 'active' | 'paused';
 /** Los datos de cada servicio están en `services.ts`. */
-export type ServiceId = 'meta';
+export type ServiceId = 'meta' | 'telegram';
 
 /** Forma de una respuesta. Se guarda la forma, nunca los datos del ejemplo. */
 export type ApiSchema =
@@ -187,6 +187,8 @@ export interface BotConnection {
   /** Qué secretos están cargados. La API nunca devuelve su valor. */
   secretsSet: string[];
   status: 'not_configured' | 'untested' | 'connected';
+  /** Cómo llegan los mensajes después de probar la conexión. Solo con la API real. */
+  mode?: 'webhook' | 'polling' | null;
 }
 
 export interface Bot {

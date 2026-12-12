@@ -1,0 +1,277 @@
+// Package app es la puerta de entrada de Botear: sirve el frontend, maneja la sesión y
+// pasa cada pedido al servicio que corresponde con la identidad de quien lo hace.
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Mont-AR/botear/pkg/svc"
+)
+
+// CookieName es la cookie de sesión.
+const CookieName = "botear_session"
+
+// ClientHeader lo manda el frontend en cada cambio. Un formulario de otro sitio no puede
+// mandarlo sin una consulta previa (CORS), que el gateway no autoriza.
+const ClientHeader = "X-Botear-Client"
+
+// Upstreams son las URL internas de cada servicio.
+type Upstreams struct {
+	Users, Flows, Bots, Conversations string
+}
+
+// App es el gateway.
+type App struct {
+	Upstreams     Upstreams
+	InternalToken string
+	// StaticDir tiene el frontend compilado. Vacío: no se sirve.
+	StaticDir string
+	// SecureCookie marca la cookie como Secure (con HTTPS).
+	SecureCookie bool
+
+	users   *svc.Client
+	proxies map[string]*httputil.ReverseProxy
+}
+
+// Routes arma el manejador.
+func (a *App) Routes() http.Handler {
+	a.users = svc.NewClient(a.Upstreams.Users, a.InternalToken)
+	a.proxies = map[string]*httputil.ReverseProxy{}
+	for name, raw := range map[string]string{"users": a.Upstreams.Users, "flows": a.Upstreams.Flows, "bots": a.Upstreams.Bots, "conversations": a.Upstreams.Conversations} {
+		u, err := url.Parse(raw)
+		if err != nil || raw == "" {
+			slog.Error("gateway: URL de servicio inválida", "servicio", name)
+			continue
+		}
+		a.proxies[name] = a.proxy(u)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		svc.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("GET /api/setup", a.passPublic("/v1/setup"))
+	mux.HandleFunc("POST /api/setup", a.startSession("/v1/setup"))
+	mux.HandleFunc("POST /api/login", a.startSession("/v1/login"))
+	mux.HandleFunc("POST /api/logout", a.logout)
+	mux.HandleFunc("/api/", a.api)
+	mux.HandleFunc("POST /webhooks/{botId}", a.webhook)
+	mux.HandleFunc("/", a.static)
+	return securityHeaders(mux)
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// stripIdentity borra los encabezados internos que llegan de afuera.
+func stripIdentity(h http.Header) {
+	for k := range h {
+		if strings.HasPrefix(strings.ToLower(k), "x-botear-") && !strings.EqualFold(k, ClientHeader) {
+			h.Del(k)
+		}
+	}
+}
+
+func (a *App) proxy(target *url.URL) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Host = target.Host
+			// El pedido ya trae la identidad y el token que puso el gateway (ver forward).
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			slog.Warn("gateway: servicio no disponible", "error", err)
+			svc.Error(w, http.StatusBadGateway, svc.CodeUnavailable, "A Botear service is not available. Try again in a moment.")
+		},
+	}
+}
+
+// forward manda el pedido a un servicio con la ruta dada y, si hay, la identidad.
+func (a *App) forward(w http.ResponseWriter, r *http.Request, service, upstreamPath string, id *svc.Identity) {
+	p := a.proxies[service]
+	if p == nil {
+		svc.Error(w, http.StatusBadGateway, svc.CodeUnavailable, "A Botear service is not available.")
+		return
+	}
+	out := r.Clone(r.Context())
+	stripIdentity(out.Header)
+	out.Header.Del("Cookie")
+	out.Header.Set(svc.HeaderInternalToken, a.InternalToken)
+	if id != nil {
+		out.Header.Set(svc.HeaderUser, id.UserID)
+		out.Header.Set(svc.HeaderOrg, id.OrgID)
+		out.Header.Set(svc.HeaderRole, id.Role)
+	}
+	out.URL.Path = upstreamPath
+	out.URL.RawPath = ""
+	p.ServeHTTP(w, out)
+}
+
+func (a *App) passPublic(upstreamPath string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		a.forward(w, r, "users", upstreamPath, nil)
+	}
+}
+
+// route dice a qué servicio va una ruta de /api/, por su primer segmento.
+func route(rest string) (string, bool) {
+	first, _, _ := strings.Cut(rest, "/")
+	switch first {
+	case "me", "members", "organization":
+		return "users", true
+	case "flows":
+		return "flows", true
+	case "bots", "services":
+		return "bots", true
+	case "conversations":
+		return "conversations", true
+	}
+	return "", false
+}
+
+func (a *App) identity(r *http.Request) (svc.Identity, error) {
+	c, err := r.Cookie(CookieName)
+	if err != nil || c.Value == "" {
+		return svc.Identity{}, &svc.CallError{Status: http.StatusUnauthorized, Code: svc.CodeUnauthorized, Message: "Sign in to continue."}
+	}
+	var id svc.Identity
+	err = a.users.Do(r.Context(), http.MethodPost, "/internal/sessions/resolve", nil, map[string]string{"token": c.Value}, &id)
+	return id, err
+}
+
+func unsafeMethod(m string) bool {
+	return m != http.MethodGet && m != http.MethodHead && m != http.MethodOptions
+}
+
+func (a *App) api(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/")
+	clean := path.Clean("/" + rest)
+	if clean != "/"+strings.TrimSuffix(rest, "/") || strings.Contains(rest, "..") {
+		svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "Not found.")
+		return
+	}
+	service, ok := route(rest)
+	if !ok {
+		svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "Not found.")
+		return
+	}
+	if unsafeMethod(r.Method) && r.Header.Get(ClientHeader) == "" {
+		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Missing client header.")
+		return
+	}
+	id, err := a.identity(r)
+	if err != nil {
+		var call *svc.CallError
+		if errors.As(err, &call) && call.Status == http.StatusUnauthorized {
+			a.clearCookie(w)
+		}
+		svc.Pass(w, err)
+		return
+	}
+	a.forward(w, r, service, "/v1/"+rest, &id)
+}
+
+func (a *App) setCookie(w http.ResponseWriter, token string, expires time.Time) {
+	http.SetCookie(w, &http.Cookie{
+		Name: CookieName, Value: token, Path: "/", Expires: expires,
+		MaxAge: int(time.Until(expires).Seconds()), HttpOnly: true, Secure: a.SecureCookie, SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func (a *App) clearCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: a.SecureCookie, SameSite: http.SameSiteStrictMode})
+}
+
+// startSession pasa setup o login a users y guarda el token en la cookie.
+// El token no llega al navegador en el cuerpo: el JavaScript nunca lo ve.
+func (a *App) startSession(upstreamPath string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(ClientHeader) == "" {
+			svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Missing client header.")
+			return
+		}
+		var body json.RawMessage
+		if !svc.Decode(w, r, &body) {
+			return
+		}
+		var out struct {
+			Token        string          `json:"token"`
+			ExpiresAt    time.Time       `json:"expiresAt"`
+			User         json.RawMessage `json:"user"`
+			Organization json.RawMessage `json:"organization"`
+		}
+		if err := a.users.Do(r.Context(), http.MethodPost, upstreamPath, nil, body, &out); err != nil {
+			svc.Pass(w, err)
+			return
+		}
+		a.setCookie(w, out.Token, out.ExpiresAt)
+		svc.JSON(w, http.StatusOK, map[string]any{"user": out.User, "organization": out.Organization})
+	}
+}
+
+func (a *App) logout(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get(ClientHeader) == "" {
+		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Missing client header.")
+		return
+	}
+	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		if err := a.users.Do(ctx, http.MethodPost, "/internal/sessions/revoke", nil, map[string]string{"token": c.Value}, nil); err != nil {
+			slog.Warn("gateway: no se pudo cerrar la sesión", "error", err)
+		}
+	}
+	a.clearCookie(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// webhook pasa el pedido crudo a conversations, que lo valida con el conector.
+func (a *App) webhook(w http.ResponseWriter, r *http.Request) {
+	a.forward(w, r, "conversations", "/webhooks/"+r.PathValue("botId"), nil)
+}
+
+// static sirve el frontend. Las rutas que no son archivos devuelven index.html.
+func (a *App) static(w http.ResponseWriter, r *http.Request) {
+	if a.StaticDir == "" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		http.NotFound(w, r)
+		return
+	}
+	clean := path.Clean("/" + r.URL.Path)
+	file := filepath.Join(a.StaticDir, filepath.FromSlash(clean))
+	if info, err := os.Stat(file); err == nil && !info.IsDir() {
+		if strings.HasPrefix(clean, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		http.ServeFile(w, r, file)
+		return
+	}
+	index, err := os.Open(filepath.Join(a.StaticDir, "index.html"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer index.Close()
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = io.Copy(w, index)
+}
