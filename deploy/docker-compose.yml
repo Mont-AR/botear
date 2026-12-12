@@ -44,7 +44,21 @@ services:
       <<: *service-env
       DATABASE_URL: postgres://flows_svc:${FLOWS_DB_PASSWORD}@postgres:5432/botear
       ENGINE_URL: http://engine:8081
+      BOTS_URL: http://bots:8085
     depends_on: { postgres: { condition: service_healthy }, engine: { condition: service_started } }
+
+  bots:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: bots } }
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgres://bots_svc:${BOTS_DB_PASSWORD}@postgres:5432/botear
+      BOTEAR_SECRET_KEY: ${BOTEAR_SECRET_KEY:?run make up}
+      BOTEAR_PUBLIC_URL: ${BOTEAR_PUBLIC_URL:-}
+      # Conectores de canales instalados: id=url, separados por coma.
+      BOTEAR_CONNECTORS: telegram=http://connector-telegram:8082
+      FLOWS_URL: http://flows:8084
+    depends_on: { postgres: { condition: service_healthy } }
 
   engine:
     <<: *go-service

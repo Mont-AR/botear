@@ -15,6 +15,8 @@ type Client struct {
 	BaseURL string
 	Token   string
 	HTTP    *http.Client
+	// Bearer manda el token como "Authorization: Bearer", como piden los conectores de canales.
+	Bearer bool
 }
 
 // NewClient arma un cliente con tiempo límite.
@@ -48,7 +50,13 @@ func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(HeaderInternalToken, c.Token)
+	if c.Bearer {
+		if c.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+c.Token)
+		}
+	} else {
+		req.Header.Set(HeaderInternalToken, c.Token)
+	}
 	if id != nil {
 		req.Header.Set(HeaderUser, id.UserID)
 		req.Header.Set(HeaderOrg, id.OrgID)
