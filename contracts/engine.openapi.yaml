@@ -1,0 +1,116 @@
+openapi: 3.1.0
+info:
+  title: Botear engine
+  version: 0.1.0
+  description: |
+    Valida flujos y calcula la respuesta a cada mensaje. No guarda estado ni llama a servicios
+    de mensajería: quien llama envía el flujo y el estado de la conversación, y recibe el nuevo estado.
+    El formato del flujo está en contracts/flow/v1.md.
+paths:
+  /healthz:
+    get:
+      responses:
+        "200":
+          description: Servicio disponible.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+                  schemaVersion: { type: integer }
+  /v1/flows/validate:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [flow]
+              properties:
+                flow: { $ref: "#/components/schemas/Flow" }
+      responses:
+        "200":
+          description: Problemas del flujo. Vacío si es válido.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  issues:
+                    type: array
+                    items: { $ref: "#/components/schemas/Issue" }
+        "400": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+  /v1/flows/step:
+    post:
+      description: Avanza un paso con el mensaje del contacto.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [flow]
+              properties:
+                flow: { $ref: "#/components/schemas/Flow" }
+                state: { $ref: "#/components/schemas/State" }
+                input: { type: string }
+                apiMode:
+                  type: string
+                  enum: [sample, empty, error]
+                  default: sample
+                  description: Cómo se simulan las llamadas a APIs. Las llamadas reales llegan con el servicio integrations.
+      responses:
+        "200":
+          description: Respuesta del flujo.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StepResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: Pedido inválido.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+  schemas:
+    Flow:
+      type: object
+      required: [start, nodes]
+      properties:
+        schemaVersion: { type: integer, const: 1 }
+        start: { type: string }
+        nodes:
+          type: object
+          additionalProperties: { type: object }
+          description: Pasos por id. Ver contracts/flow/v1.md.
+    State:
+      type: object
+      properties:
+        nodeId: { type: [string, "null"] }
+        variables: { type: object }
+    Issue:
+      type: object
+      properties:
+        nodeId: { type: [string, "null"] }
+        message: { type: string }
+    StepResult:
+      type: object
+      properties:
+        state: { $ref: "#/components/schemas/State" }
+        replies: { type: array, items: { type: string } }
+        options: { type: array, items: { type: string } }
+        handoff: { type: boolean }
+        trace: { type: array, items: { type: string } }
