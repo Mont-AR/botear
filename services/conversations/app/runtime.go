@@ -1,0 +1,297 @@
+package app
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/Mont-AR/botear/pkg/svc"
+	"github.com/jackc/pgx/v5"
+)
+
+// Event es un evento normalizado de un conector (contracts/channel/v1.md).
+type Event struct {
+	Type       string `json:"type"`
+	ExternalID string `json:"externalId"`
+	Contact    struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Handle string `json:"handle"`
+	} `json:"contact"`
+	Text string `json:"text"`
+}
+
+type stepResult struct {
+	State struct {
+		NodeID    *string        `json:"nodeId"`
+		Variables map[string]any `json:"variables"`
+	} `json:"state"`
+	Replies []string `json:"replies"`
+	Options []string `json:"options"`
+	Handoff bool     `json:"handoff"`
+}
+
+// permanent indica un error que no se arregla reintentando (por ejemplo, el flujo ya no existe).
+func permanent(err error) bool {
+	var call *svc.CallError
+	return errors.As(err, &call) && call.Status >= 400 && call.Status < 500
+}
+
+func (a *App) connector(bot RuntimeBot) *svc.Client {
+	c := svc.NewClient(bot.ConnectorURL, a.ConnectorToken)
+	c.Bearer = true
+	return c
+}
+
+// send envía un mensaje y devuelve el estado y el error que se guardan con él.
+// El error del servicio se guarda; la configuración nunca.
+func (a *App) send(ctx context.Context, bot RuntimeBot, to, text string, options []string) (string, *string) {
+	if options == nil {
+		options = []string{}
+	}
+	err := a.connector(bot).Do(ctx, http.MethodPost, "/v1/send", nil,
+		map[string]any{"config": bot.Config, "to": to, "message": map[string]any{"text": text, "options": options}}, nil)
+	if err != nil {
+		msg := "The message could not be sent."
+		var call *svc.CallError
+		if errors.As(err, &call) && call.Message != "" {
+			msg = call.Message
+		}
+		slog.Warn("conversations: no se pudo enviar", "bot", bot.ID, "error", msg)
+		return "failed", &msg
+	}
+	return "delivered", nil
+}
+
+// Process atiende un evento: guarda el mensaje, calcula la respuesta y la envía.
+// Un evento repetido se descarta. Si devuelve un error, no se guardó nada y se puede reintentar.
+func (a *App) Process(ctx context.Context, bot RuntimeBot, ev Event) error {
+	if (ev.Type != "message" && ev.Type != "unsupported") || ev.Contact.ID == "" || ev.ExternalID == "" {
+		return nil
+	}
+	tx, err := a.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// El upsert bloquea la fila: los mensajes de un mismo contacto se atienden de a uno.
+	var convID, handledBy string
+	var node *string
+	var variables map[string]any
+	err = tx.QueryRow(ctx, `INSERT INTO conversations (id, org_id, bot_id, contact_id, contact_name, contact_handle)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (bot_id, contact_id) DO UPDATE SET
+			contact_name = COALESCE(NULLIF(EXCLUDED.contact_name, ''), conversations.contact_name),
+			contact_handle = COALESCE(NULLIF(EXCLUDED.contact_handle, ''), conversations.contact_handle)
+		RETURNING id, current_node, variables, handled_by`,
+		svc.NewID("c"), bot.OrgID, bot.ID, ev.Contact.ID, ev.Contact.Name, ev.Contact.Handle).Scan(&convID, &node, &variables, &handledBy)
+	if err != nil {
+		return err
+	}
+	body := ev.Text
+	if ev.Type == "unsupported" || body == "" {
+		body = "(unsupported message)"
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO messages (id, conversation_id, bot_id, direction, author_kind, body, external_id)
+		VALUES ($1, $2, $3, 'in', 'contact', $4, $5)
+		ON CONFLICT (bot_id, external_id) WHERE external_id IS NOT NULL DO NOTHING`,
+		svc.NewID("m"), convID, bot.ID, body, ev.ExternalID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil // repetido
+	}
+	if _, err := tx.Exec(ctx, `UPDATE conversations SET last_inbound_at = now(), updated_at = now() WHERE id = $1`, convID); err != nil {
+		return err
+	}
+	if ev.Type != "message" || handledBy != "bot" || !bot.Active {
+		return tx.Commit(ctx)
+	}
+
+	def, err := a.Deps.Flow(ctx, bot.OrgID, bot.FlowID)
+	var res stepResult
+	if err == nil {
+		// Las llamadas a APIs todavía no se hacen de verdad: salen por su salida de error.
+		err = a.Engine.Do(ctx, http.MethodPost, "/v1/flows/step", nil, map[string]any{
+			"flow": def, "state": map[string]any{"nodeId": node, "variables": variables}, "input": ev.Text, "apiMode": "error",
+		}, &res)
+	}
+	if err != nil {
+		if permanent(err) {
+			slog.Error("conversations: no se pudo responder", "bot", bot.ID, "error", err)
+			return tx.Commit(ctx)
+		}
+		return err
+	}
+	for i, text := range res.Replies {
+		var options []string
+		if i == len(res.Replies)-1 {
+			options = res.Options
+		}
+		status, sendErr := a.send(ctx, bot, ev.Contact.ID, text, options)
+		if _, err := tx.Exec(ctx, `INSERT INTO messages (id, conversation_id, bot_id, direction, author_kind, body, status, error)
+			VALUES ($1, $2, $3, 'out', 'bot', $4, $5, $6)`, svc.NewID("m"), convID, bot.ID, text, status, sendErr); err != nil {
+			return err
+		}
+	}
+	handled := "bot"
+	if res.Handoff {
+		handled = "waiting"
+	}
+	if res.State.Variables == nil {
+		res.State.Variables = map[string]any{}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE conversations SET current_node = $2, variables = $3, handled_by = $4, updated_at = now() WHERE id = $1`,
+		convID, res.State.NodeID, res.State.Variables, handled); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// webhook recibe lo que manda el servicio de mensajería. El conector valida la firma.
+func (a *App) webhook(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	bot, err := a.Deps.Bot(ctx, r.PathValue("botId"))
+	if err != nil {
+		var call *svc.CallError
+		if errors.As(err, &call) && call.Status == http.StatusNotFound {
+			svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "Unknown bot.")
+			return
+		}
+		svc.Error(w, http.StatusServiceUnavailable, svc.CodeUnavailable, "Try again later.")
+		return
+	}
+	if bot.Mode != "webhook" || !bot.Connected {
+		svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "Unknown bot.")
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, svc.MaxBodyBytes))
+	if err != nil {
+		svc.Error(w, http.StatusRequestEntityTooLarge, svc.CodeInvalid, "Too large.")
+		return
+	}
+	headers := map[string]string{}
+	for k, v := range r.Header {
+		if len(v) > 0 {
+			headers[k] = v[0]
+		}
+	}
+	var res struct {
+		Events []Event `json:"events"`
+	}
+	err = a.connector(bot).Do(ctx, http.MethodPost, "/v1/inbound", nil, map[string]any{
+		"config":  bot.Config,
+		"request": map[string]any{"method": r.Method, "headers": headers, "body": base64.StdEncoding.EncodeToString(raw)},
+	}, &res)
+	if err != nil {
+		var call *svc.CallError
+		if errors.As(err, &call) && (call.Status == http.StatusUnauthorized || call.Status == http.StatusBadRequest) {
+			svc.Error(w, call.Status, svc.CodeForbidden, "Rejected.")
+			return
+		}
+		svc.Error(w, http.StatusServiceUnavailable, svc.CodeUnavailable, "Try again later.")
+		return
+	}
+	for _, ev := range res.Events {
+		if err := a.Process(ctx, bot, ev); err != nil {
+			slog.Error("conversations: webhook", "bot", bot.ID, "error", err)
+			// El servicio vuelve a mandar el webhook; los mensajes ya atendidos se descartan.
+			svc.Error(w, http.StatusServiceUnavailable, svc.CodeUnavailable, "Try again later.")
+			return
+		}
+	}
+	svc.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// PollOnce consulta una vez a cada bot en modo consulta.
+func (a *App) PollOnce(ctx context.Context) {
+	bots, err := a.Deps.PollingBots(ctx)
+	if err != nil {
+		slog.Warn("conversations: no se pudo leer los bots", "error", err)
+		return
+	}
+	for _, bot := range bots {
+		if err := a.pollBot(ctx, bot); err != nil {
+			slog.Warn("conversations: consulta", "bot", bot.ID, "error", err)
+		}
+	}
+}
+
+func (a *App) pollBot(ctx context.Context, bot RuntimeBot) error {
+	var cursor string
+	err := a.DB.QueryRow(ctx, `SELECT cursor FROM poll_cursors WHERE bot_id = $1`, bot.ID).Scan(&cursor)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	var res struct {
+		Events []Event `json:"events"`
+		Cursor string  `json:"cursor"`
+	}
+	if err := a.connector(bot).Do(ctx, http.MethodPost, "/v1/poll", nil, map[string]any{"config": bot.Config, "cursor": cursor}, &res); err != nil {
+		return err
+	}
+	for _, ev := range res.Events {
+		// Si falla, el cursor no avanza y la próxima consulta lo reintenta.
+		if err := a.Process(ctx, bot, ev); err != nil {
+			return err
+		}
+	}
+	if res.Cursor != "" && res.Cursor != cursor {
+		_, err = a.DB.Exec(ctx, `INSERT INTO poll_cursors (bot_id, cursor) VALUES ($1, $2)
+			ON CONFLICT (bot_id) DO UPDATE SET cursor = $2, updated_at = now()`, bot.ID, res.Cursor)
+	}
+	return err
+}
+
+// RunPoller consulta cada intervalo hasta que se cancele ctx.
+func (a *App) RunPoller(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		a.PollOnce(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// ServiceDeps llama a bots y flows por HTTP.
+type ServiceDeps struct {
+	Bots  *svc.Client
+	Flows *svc.Client
+}
+
+// Bot implementa Deps.
+func (d ServiceDeps) Bot(ctx context.Context, botID string) (RuntimeBot, error) {
+	var b RuntimeBot
+	err := d.Bots.Do(ctx, http.MethodGet, "/internal/bots/"+url.PathEscape(botID), nil, nil, &b)
+	return b, err
+}
+
+// PollingBots implementa Deps.
+func (d ServiceDeps) PollingBots(ctx context.Context) ([]RuntimeBot, error) {
+	var res struct {
+		Bots []RuntimeBot `json:"bots"`
+	}
+	err := d.Bots.Do(ctx, http.MethodGet, "/internal/bots?mode=polling", nil, nil, &res)
+	return res.Bots, err
+}
+
+// Flow implementa Deps.
+func (d ServiceDeps) Flow(ctx context.Context, orgID, flowID string) (json.RawMessage, error) {
+	var f struct {
+		Definition json.RawMessage `json:"definition"`
+	}
+	err := d.Flows.Do(ctx, http.MethodGet, "/internal/orgs/"+url.PathEscape(orgID)+"/flows/"+url.PathEscape(flowID), nil, nil, &f)
+	return f.Definition, err
+}

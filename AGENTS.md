@@ -9,7 +9,7 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 ## Estado actual
 
 - Existe solo `frontend/` (Svelte 5, Svelte Flow), una demo con backend simulado en `frontend/src/lib/mock/`.
-- Servicios Go: `services/engine` (valida y ejecuta flujos, sin estado), `services/users` (cuentas y sesiones), `services/flows` (flujos guardados), `services/bots` (bots y su conexión a un canal) y `services/connector-telegram` (primer canal). Cada servicio con base tiene su propio schema en PostgreSQL. Todavía faltan `conversations` y el gateway. Se construyen por fases (PRD, sección 8).
+- Servicios Go: `services/engine` (valida y ejecuta flujos, sin estado), `services/users` (cuentas y sesiones), `services/flows` (flujos guardados), `services/bots` (bots y su conexión a un canal), `services/conversations` (recibe y responde mensajes) y `services/connector-telegram` (primer canal). Cada servicio con base tiene su propio schema en PostgreSQL. Todavía falta el gateway. Se construyen por fases (PRD, sección 8).
 - Formato de flujo: `contracts/flow/v1.md`. Contrato de canales (plugins): `contracts/channel/v1.md`.
 
 ## Arquitectura objetivo
