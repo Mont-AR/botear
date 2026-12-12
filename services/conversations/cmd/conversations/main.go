@@ -27,9 +27,12 @@ func main() {
 		slog.Error("migraciones", "error", err)
 		os.Exit(1)
 	}
+	// Un mensaje puede pasar por llamadas a APIs o a la IA: el motor tiene más tiempo que los demás servicios.
+	engine := svc.NewClient(svc.Env("ENGINE_URL", "http://engine:8081"), token)
+	engine.HTTP.Timeout = 90 * time.Second
 	a := &app.App{
 		DB:             db,
-		Engine:         svc.NewClient(svc.Env("ENGINE_URL", "http://engine:8081"), token),
+		Engine:         engine,
 		ConnectorToken: svc.Env("BOTEAR_CONNECTOR_TOKEN", token),
 		Deps: app.ServiceDeps{
 			Bots:  svc.NewClient(svc.Env("BOTS_URL", "http://bots:8085"), token),

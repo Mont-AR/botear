@@ -16,18 +16,32 @@ services:
       POSTGRES_DB: botear
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make up}
-      USERS_DB_PASSWORD: ${USERS_DB_PASSWORD}
-      FLOWS_DB_PASSWORD: ${FLOWS_DB_PASSWORD}
-      BOTS_DB_PASSWORD: ${BOTS_DB_PASSWORD}
-      CONVERSATIONS_DB_PASSWORD: ${CONVERSATIONS_DB_PASSWORD}
     volumes:
       - botear-data:/var/lib/postgresql/data
-      - ./postgres/01-botear.sh:/docker-entrypoint-initdb.d/01-botear.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d botear"]
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # Crea los roles y schemas de cada servicio. Corre en cada arranque y termina.
+  db-setup:
+    image: postgres:16-alpine
+    restart: "no"
+    entrypoint: ["sh", "/setup/01-botear.sh"]
+    environment:
+      PGHOST: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run make up}
+      POSTGRES_USER: postgres
+      POSTGRES_DB: botear
+      USERS_DB_PASSWORD: ${USERS_DB_PASSWORD}
+      FLOWS_DB_PASSWORD: ${FLOWS_DB_PASSWORD}
+      BOTS_DB_PASSWORD: ${BOTS_DB_PASSWORD}
+      CONVERSATIONS_DB_PASSWORD: ${CONVERSATIONS_DB_PASSWORD}
+      INTEGRATIONS_DB_PASSWORD: ${INTEGRATIONS_DB_PASSWORD:?run make up}
+    volumes:
+      - ./postgres/01-botear.sh:/setup/01-botear.sh:ro
+    depends_on: { postgres: { condition: service_healthy } }
 
   # Única puerta hacia afuera: el frontend, /api y /webhooks.
   gateway:
@@ -38,7 +52,7 @@ services:
       BOTEAR_PUBLIC_URL: ${BOTEAR_PUBLIC_URL:-}
     ports:
       - "127.0.0.1:${BOTEAR_PORT:-8080}:8080"
-    depends_on: [users, flows, bots, conversations]
+    depends_on: [users, flows, bots, conversations, integrations]
 
   users:
     <<: *go-service
@@ -46,7 +60,7 @@ services:
     environment:
       <<: *service-env
       DATABASE_URL: postgres://users_svc:${USERS_DB_PASSWORD}@postgres:5432/botear
-    depends_on: { postgres: { condition: service_healthy } }
+    depends_on: { db-setup: { condition: service_completed_successfully } }
 
   flows:
     <<: *go-service
@@ -56,7 +70,8 @@ services:
       DATABASE_URL: postgres://flows_svc:${FLOWS_DB_PASSWORD}@postgres:5432/botear
       ENGINE_URL: http://engine:8081
       BOTS_URL: http://bots:8085
-    depends_on: { postgres: { condition: service_healthy }, engine: { condition: service_started } }
+      INTEGRATIONS_URL: http://integrations:8087
+    depends_on: { db-setup: { condition: service_completed_successfully }, engine: { condition: service_started } }
 
   bots:
     <<: *go-service
@@ -70,7 +85,7 @@ services:
       BOTEAR_CONNECTORS: telegram=http://connector-telegram:8082
       FLOWS_URL: http://flows:8084
       CONVERSATIONS_URL: http://conversations:8086
-    depends_on: { postgres: { condition: service_healthy } }
+    depends_on: { db-setup: { condition: service_completed_successfully } }
 
   conversations:
     <<: *go-service
@@ -83,11 +98,28 @@ services:
       FLOWS_URL: http://flows:8084
       # Cada cuánto se consultan los bots sin URL pública (por ejemplo Telegram en local).
       BOTEAR_POLL_INTERVAL: 2s
-    depends_on: { postgres: { condition: service_healthy } }
+    depends_on: { db-setup: { condition: service_completed_successfully } }
+
+  # Conexiones a APIs externas y las llamadas de los pasos de API.
+  integrations:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: integrations } }
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgres://integrations_svc:${INTEGRATIONS_DB_PASSWORD}@postgres:5432/botear
+      BOTEAR_SECRET_KEY: ${BOTEAR_SECRET_KEY:?run make up}
+      FLOWS_URL: http://flows:8084
+      # En modo local se permite llamar a la red local y a tu computadora (host.docker.internal).
+      BOTEAR_ALLOW_LOCAL_NETWORK: ${BOTEAR_ALLOW_LOCAL_NETWORK:-}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: { db-setup: { condition: service_completed_successfully } }
 
   engine:
     <<: *go-service
     build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: engine } }
+    environment:
+      <<: *service-env
+      INTEGRATIONS_URL: http://integrations:8087
 
   connector-telegram:
     <<: *go-service

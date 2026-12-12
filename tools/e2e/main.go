@@ -25,12 +25,15 @@ const (
 	saludo    = "¡Hola! Soy el bot de prueba de Botear."
 	opcion    = "I want more information"
 	respuesta = "Tell us what you need and we'll answer here."
+	stockHola = "¿Qué querés consultar?"
 )
 
 var (
 	gateway  = env("GATEWAY_URL", "http://gateway:8080")
 	telegram = env("TELEGRAM_URL", "http://fake-telegram:8090")
 	token    = env("TELEGRAM_TOKEN", "123456:TEST-TOKEN")
+	apisURL  = env("FAKE_APIS_URL", "http://fake-apis:8091")
+	apiKey   = env("FAKE_API_KEY", "test-api-key")
 	client   *http.Client
 	fallas   int
 )
@@ -249,10 +252,83 @@ func crear() {
 		}
 		return nil
 	})
+	conectarAPI(botID, flowID)
+}
+
+// conectarAPI recorre las APIs externas: conexión con secreto cifrado, endpoints, un flujo con
+// un paso de API y un bot de verdad que responde con los datos de la API. Al final el bot
+// vuelve a su flujo, para que la fase verificar lo encuentre como estaba.
+func conectarAPI(botID, flowID string) {
+	criterio("Conectar una API externa: el bot responde con los datos de la API", func() error {
+		r := api("POST", "/api-connections", map[string]any{"name": "Stock", "baseUrl": apisURL, "authHeader": "Authorization", "secret": "Bearer " + apiKey})
+		if err := expect(r, 201, "POST /api/api-connections"); err != nil {
+			return err
+		}
+		if strings.Contains(string(r.Body), apiKey) {
+			return fmt.Errorf("la API devuelve el secreto de la conexión")
+		}
+		var c struct{ ID string }
+		r.json(&c)
+		endpoints := []map[string]any{{"method": "GET", "path": "/stock", "description": "Stock", "source": "manual", "response": nil}}
+		if err := expect(api("PUT", "/api-connections/"+c.ID+"/endpoints", map[string]any{"endpoints": endpoints}), 200, "guardar endpoints"); err != nil {
+			return err
+		}
+		if strings.Contains(string(api("GET", "/api-connections", nil).Body), apiKey) {
+			return fmt.Errorf("la lista de conexiones devuelve el secreto")
+		}
+		definition := map[string]any{
+			"schemaVersion": 1,
+			"start":         "inicio",
+			"nodes": map[string]any{
+				"inicio": map[string]any{"message": stockHola, "options": []any{map[string]any{"label": "Stock", "next": "consulta"}}, "position": map[string]int{"x": 0, "y": 0}},
+				"consulta": map[string]any{
+					"kind": "api", "connectionId": c.ID, "method": "GET", "path": "/stock", "saveAs": "stock",
+					"listPath": "items", "itemTemplate": "{{name}}: {{stock}}", "maxItems": 5,
+					"sampleResponse": `{"items":[{"name":"Ejemplo","stock":1}]}`,
+					"onSuccess":      "lista", "onEmpty": "vacio", "onError": "falla", "position": map[string]int{"x": 0, "y": 160},
+				},
+				"lista": map[string]any{"message": "Tenemos {{stock.count}} productos:\n\n{{stock.list}}", "options": []any{}, "position": map[string]int{"x": 0, "y": 320}},
+				"vacio": map[string]any{"message": "No hay stock.", "options": []any{}, "position": map[string]int{"x": 240, "y": 320}},
+				"falla": map[string]any{"message": "No pude consultar el stock.", "options": []any{}, "position": map[string]int{"x": 480, "y": 320}},
+			},
+		}
+		r = api("POST", "/flows", map[string]any{"name": "Stock"})
+		if err := expect(r, 201, "POST /api/flows"); err != nil {
+			return err
+		}
+		var f flow
+		r.json(&f)
+		if err := expect(api("PUT", "/flows/"+f.ID, map[string]any{"name": "Stock", "definition": definition}), 200, "guardar el flujo con paso de API"); err != nil {
+			return err
+		}
+		// El chat de prueba usa la respuesta de ejemplo y nunca llama a la API.
+		sim := api("POST", "/flows/simulate", map[string]any{"definition": definition, "state": nil, "input": nil, "apiMode": "live"})
+		if sim.Code != 400 {
+			return fmt.Errorf("el chat de prueba aceptó llamar a la API de verdad (%d)", sim.Code)
+		}
+		if err := expect(api("PUT", "/bots/"+botID, map[string]any{"name": botName, "flowId": f.ID}), 200, "cambiar el flujo del bot"); err != nil {
+			return err
+		}
+		if err := escribir(556, "hola", stockHola); err != nil {
+			return err
+		}
+		if err := escribir(556, "1", "Tenemos 2 productos:\n\nMate de calabaza: 12\n\nBombilla de alpaca: 4"); err != nil {
+			return err
+		}
+		var calls struct{ Calls []map[string]string }
+		do("GET", apisURL+"/test/calls", nil).json(&calls)
+		if len(calls.Calls) != 1 {
+			return fmt.Errorf("la API recibió %d llamadas y se esperaba 1", len(calls.Calls))
+		}
+		if r := api("DELETE", "/api-connections/"+c.ID, nil); r.Code != 409 {
+			return fmt.Errorf("se pudo borrar una conexión en uso (%d)", r.Code)
+		}
+		return expect(api("PUT", "/bots/"+botID, map[string]any{"name": botName, "flowId": flowID}), 200, "volver al flujo del bot")
+	})
 }
 
 func verificar() {
-	criterio("Guardar el flujo localmente: después de reiniciar, el flujo y el bot siguen ahí", func() error {
+	criterio("Guardar el flujo localmente: después de reiniciar, el flujo, el bot y la conexión a la API siguen ahí", func() error {
 		if err := esperar(time.Second, 90*time.Second, func() error {
 			return expect(api("POST", "/login", map[string]any{"email": email, "password": password}), 200, "POST /api/login")
 		}); err != nil {
@@ -264,8 +340,11 @@ func verificar() {
 			api("GET", "/flows", nil).json(&fl)
 			ok := false
 			for _, f := range fl.Flows {
-				start := f.Definition["nodes"].(map[string]any)["start"].(map[string]any)
-				ok = ok || (f.Name == flowName && start["message"] == saludo)
+				if f.Name != flowName {
+					continue
+				}
+				start, _ := f.Definition["nodes"].(map[string]any)["start"].(map[string]any)
+				ok = ok || start["message"] == saludo
 			}
 			if !ok {
 				return fmt.Errorf("no está el flujo %q con su mensaje guardado", flowName)
@@ -274,6 +353,16 @@ func verificar() {
 			api("GET", "/bots", nil).json(&bl)
 			if len(bl.Bots) != 1 || bl.Bots[0].Connection.Status != "connected" {
 				return fmt.Errorf("el bot no quedó conectado: %+v", bl.Bots)
+			}
+			var cl struct {
+				Connections []struct {
+					Name      string
+					SecretSet bool
+				}
+			}
+			api("GET", "/api-connections", nil).json(&cl)
+			if len(cl.Connections) != 1 || cl.Connections[0].Name != "Stock" || !cl.Connections[0].SecretSet {
+				return fmt.Errorf("la conexión a la API no quedó guardada: %+v", cl.Connections)
 			}
 			return nil
 		})

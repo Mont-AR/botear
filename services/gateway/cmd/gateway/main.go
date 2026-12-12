@@ -22,6 +22,7 @@ func main() {
 			Flows:         svc.Env("FLOWS_URL", "http://flows:8084"),
 			Bots:          svc.Env("BOTS_URL", "http://bots:8085"),
 			Conversations: svc.Env("CONVERSATIONS_URL", "http://conversations:8086"),
+			Integrations:  svc.Env("INTEGRATIONS_URL", "http://integrations:8087"),
 		},
 		InternalToken: token,
 		StaticDir:     svc.Env("STATIC_DIR", "/srv/web"),

@@ -59,9 +59,14 @@ paths:
                 input: { type: string }
                 apiMode:
                   type: string
-                  enum: [sample, empty, error]
+                  enum: [sample, empty, error, live]
                   default: sample
-                  description: Cómo se simulan las llamadas a APIs. Las llamadas reales llegan con el servicio integrations.
+                  description: >-
+                    Cómo se resuelven los pasos de API. sample, empty y error simulan la respuesta.
+                    live llama a la API de verdad a través del servicio integrations y requiere orgId.
+                orgId:
+                  type: string
+                  description: Organización dueña de las conexiones a APIs. Obligatoria con apiMode live.
       responses:
         "200":
           description: Respuesta del flujo.

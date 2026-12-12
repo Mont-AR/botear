@@ -65,6 +65,12 @@ func newHarness(t *testing.T) *harness {
 	h := &harness{t: t}
 	h.app = &App{DB: db, Engine: svc.NewClient(fakeEngine(t).URL, "x")}
 	h.app.BotUsage = func(context.Context, string, string) (int, error) { return h.usage, nil }
+	h.app.APIConnections = func(_ context.Context, org string) ([]string, error) {
+		if org == "o1" {
+			return []string{"api_ok"}, nil
+		}
+		return nil, nil
+	}
 	if err := h.app.SeedExamples(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -150,8 +156,17 @@ func TestNoGuardaFlujosInvalidos(t *testing.T) {
 		Issues []Issue `json:"issues"`
 	}
 	h.do("POST", "/v1/flows/validate", owner, map[string]any{"definition": api}, &v)
-	if len(v.Issues) != 1 || !strings.Contains(v.Issues[0].Message, "API steps") {
-		t.Fatalf("paso de API: %+v", v)
+	if len(v.Issues) != 1 || !strings.Contains(v.Issues[0].Message, "no longer exists") {
+		t.Fatalf("conexión que no existe: %+v", v)
+	}
+	ok := json.RawMessage(`{"start":"a","nodes":{"a":{"kind":"api","connectionId":"api_ok"}}}`)
+	h.do("POST", "/v1/flows/validate", owner, map[string]any{"definition": ok}, &v)
+	if len(v.Issues) != 0 {
+		t.Fatalf("conexión propia: %+v", v)
+	}
+	h.do("POST", "/v1/flows/validate", other, map[string]any{"definition": ok}, &v)
+	if len(v.Issues) != 1 {
+		t.Fatalf("conexión de otra organización: %+v", v)
 	}
 	if code := h.do("PUT", "/v1/flows/"+created.ID, owner, map[string]any{"name": " ", "definition": bad}, &e); code != 400 || e.Error.Message != "The flow needs a name." {
 		t.Fatalf("sin nombre: %d %+v", code, e)
@@ -243,5 +258,32 @@ func TestSimularEInterno(t *testing.T) {
 	}
 	if code := h.do("GET", "/internal/orgs/o1/flows/ex-salon", nil, nil, nil); code != 404 {
 		t.Fatalf("un bot no usa ejemplos: %d", code)
+	}
+}
+
+func TestUsoDeConexion(t *testing.T) {
+	h := newHarness(t)
+	var created Flow
+	h.do("POST", "/v1/flows", owner, map[string]string{"name": "Turnos"}, &created)
+	def := json.RawMessage(`{"start":"a","nodes":{"a":{"message":"Hola","options":[{"label":"x","next":"b"}],"position":{"x":0,"y":0}},"b":{"kind":"api","connectionId":"api_ok","position":{"x":0,"y":0}}}}`)
+	if code := h.do("PUT", "/v1/flows/"+created.ID, owner, map[string]any{"name": "Turnos", "definition": def}, nil); code != 200 {
+		t.Fatalf("guardar: %d", code)
+	}
+	var out struct{ Flow string }
+	h.do("GET", "/internal/orgs/o1/api-connections/api_ok/usage", nil, nil, &out)
+	if out.Flow != "Turnos" {
+		t.Fatalf("uso: %+v", out)
+	}
+	h.do("GET", "/internal/orgs/o2/api-connections/api_ok/usage", nil, nil, &out)
+	if out.Flow != "" {
+		t.Fatalf("otra organización: %+v", out)
+	}
+}
+
+func TestSimulacionNoLlamaAPIs(t *testing.T) {
+	h := newHarness(t)
+	def := json.RawMessage(`{"start":"a","nodes":{"a":{"message":"Hola","options":[],"position":{"x":0,"y":0}}}}`)
+	if code := h.do("POST", "/v1/flows/simulate", owner, map[string]any{"definition": def, "input": "x", "apiMode": "live"}, nil); code != 400 {
+		t.Fatalf("live en el chat de prueba: %d", code)
 	}
 }

@@ -25,10 +25,11 @@ func fakeEngine(t *testing.T) *httptest.Server {
 			} `json:"state"`
 			Input   string `json:"input"`
 			APIMode string `json:"apiMode"`
+			OrgID   string `json:"orgId"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		if req.APIMode != "error" {
-			t.Errorf("apiMode = %q", req.APIMode)
+		if req.APIMode != "live" || req.OrgID == "" {
+			t.Errorf("apiMode = %q, orgId = %q", req.APIMode, req.OrgID)
 		}
 		if req.State.NodeID != nil && *req.State.NodeID == "start" && req.Input == "Ayuda" {
 			svc.JSON(w, 200, map[string]any{"state": map[string]any{"nodeId": "human", "variables": map[string]any{"pidio": "ayuda"}}, "replies": []string{"Ya te atiende una persona."}, "options": []string{}, "handoff": true})

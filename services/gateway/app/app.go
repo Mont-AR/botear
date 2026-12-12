@@ -29,7 +29,7 @@ const ClientHeader = "X-Botear-Client"
 
 // Upstreams son las URL internas de cada servicio.
 type Upstreams struct {
-	Users, Flows, Bots, Conversations string
+	Users, Flows, Bots, Conversations, Integrations string
 }
 
 // App es el gateway.
@@ -49,7 +49,7 @@ type App struct {
 func (a *App) Routes() http.Handler {
 	a.users = svc.NewClient(a.Upstreams.Users, a.InternalToken)
 	a.proxies = map[string]*httputil.ReverseProxy{}
-	for name, raw := range map[string]string{"users": a.Upstreams.Users, "flows": a.Upstreams.Flows, "bots": a.Upstreams.Bots, "conversations": a.Upstreams.Conversations} {
+	for name, raw := range map[string]string{"users": a.Upstreams.Users, "flows": a.Upstreams.Flows, "bots": a.Upstreams.Bots, "conversations": a.Upstreams.Conversations, "integrations": a.Upstreams.Integrations} {
 		u, err := url.Parse(raw)
 		if err != nil || raw == "" {
 			slog.Error("gateway: URL de servicio inválida", "servicio", name)
@@ -145,6 +145,8 @@ func route(rest string) (string, bool) {
 		return "bots", true
 	case "conversations":
 		return "conversations", true
+	case "api-connections":
+		return "integrations", true
 	}
 	return "", false
 }
