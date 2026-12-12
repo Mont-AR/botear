@@ -16,11 +16,12 @@ func main() {
 		Addr: addr,
 		Handler: server.New(&server.Remote{
 			IntegrationsURL: envOr("INTEGRATIONS_URL", "http://integrations:8087"),
+			AIURL:           envOr("AI_URL", "http://ai:8088"),
 			InternalToken:   os.Getenv("BOTEAR_INTERNAL_TOKEN"),
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		// Un mensaje puede encadenar hasta 5 llamadas a APIs.
+		// Un mensaje puede encadenar hasta 5 llamadas a APIs, o esperar a un modelo de IA.
 		WriteTimeout: 90 * time.Second,
 	}
 	slog.Info("engine escuchando", "addr", addr)

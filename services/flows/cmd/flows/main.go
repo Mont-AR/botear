@@ -4,8 +4,10 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
+	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
 	"github.com/Mont-AR/botear/services/flows/app"
@@ -24,7 +26,10 @@ func main() {
 		slog.Error("migraciones", "error", err)
 		os.Exit(1)
 	}
-	a := &app.App{DB: db, Engine: svc.NewClient(svc.Env("ENGINE_URL", "http://engine:8081"), token)}
+	engineURL := svc.Env("ENGINE_URL", "http://engine:8081")
+	a := &app.App{DB: db, Engine: svc.NewClient(engineURL, token)}
+	// El chat de prueba puede esperar a un modelo de IA.
+	a.Simulator = &svc.Client{BaseURL: engineURL, Token: token, HTTP: &http.Client{Timeout: 60 * time.Second}}
 	if err := a.SeedExamples(ctx); err != nil {
 		slog.Error("flujos de ejemplo", "error", err)
 		os.Exit(1)
@@ -51,5 +56,16 @@ func main() {
 			return res.IDs, err
 		}
 	}
-	svc.Serve("flows", ":"+svc.Env("PORT", "8084"), svc.RequireInternalToken(token, a.Routes()))
+	// Sin AI_URL no se controla que las conexiones de los pasos de IA existan.
+	if aiURL := os.Getenv("AI_URL"); aiURL != "" {
+		ai := svc.NewClient(aiURL, token)
+		a.AIConnections = func(ctx context.Context, orgID string) ([]string, error) {
+			var res struct {
+				IDs []string `json:"ids"`
+			}
+			err := ai.Do(ctx, "GET", "/internal/orgs/"+url.PathEscape(orgID)+"/ai-connections", nil, nil, &res)
+			return res.IDs, err
+		}
+	}
+	svc.ServeWith("flows", ":"+svc.Env("PORT", "8084"), svc.RequireInternalToken(token, a.Routes()), 65*time.Second)
 }

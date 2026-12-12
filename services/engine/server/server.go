@@ -23,7 +23,10 @@ type stepRequest struct {
 	// APIMode elige cómo se hacen las llamadas a APIs: sample, empty o error las simulan;
 	// live las hace de verdad con el servicio integrations, para la organización OrgID.
 	APIMode string `json:"apiMode"`
-	OrgID   string `json:"orgId"`
+	// AIMode elige cómo responden los pasos de IA: sample o error los simulan; live usa el
+	// modelo de la conexión, con el servicio ai.
+	AIMode string `json:"aiMode"`
+	OrgID  string `json:"orgId"`
 }
 
 // New arma el manejador HTTP del servicio. Sin remote, el modo live no está disponible.
@@ -62,11 +65,27 @@ func New(remote *Remote) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_api_mode", "apiMode must be sample, empty, error or live.")
 			return
 		}
+		var assistant flow.Assistant
+		switch req.AIMode {
+		case "", "sample":
+			assistant = flow.SampleAssistant{}
+		case "error":
+			assistant = flow.ErrorAssistant{}
+		case "live":
+			if remote == nil || remote.AIURL == "" || req.OrgID == "" {
+				writeError(w, http.StatusBadRequest, "invalid_ai_mode", "aiMode live needs orgId and the ai service.")
+				return
+			}
+			assistant = liveAssistant{remote: remote, orgID: req.OrgID}
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_ai_mode", "aiMode must be sample, error or live.")
+			return
+		}
 		if req.Flow.SchemaVersion != 0 && req.Flow.SchemaVersion != flow.SchemaVersion {
 			writeError(w, http.StatusUnprocessableEntity, "unsupported_version", "This flow uses an unsupported format version.")
 			return
 		}
-		writeJSON(w, http.StatusOK, flow.Step(r.Context(), req.Flow, req.State, req.Input, caller))
+		writeJSON(w, http.StatusOK, flow.Step(r.Context(), req.Flow, req.State, req.Input, caller, assistant))
 	})
 	return mux
 }

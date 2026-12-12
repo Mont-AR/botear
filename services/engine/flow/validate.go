@@ -101,7 +101,7 @@ func Validate(def Definition) []Issue {
 	}
 	if start.IsAPI() {
 		issues = append(issues, Issue{NodeID: ref(def.Start), Message: "The flow has to start with a message."})
-	} else if len(start.Options) == 0 {
+	} else if !start.IsAI() && len(start.Options) == 0 {
 		issues = append(issues, Issue{NodeID: ref(def.Start), Message: "The start message needs at least one option."})
 	}
 
@@ -147,6 +147,23 @@ func Validate(def Definition) []Issue {
 				add("Send a message at least every " + itoa(MaxAPIChain) + " API calls.")
 			}
 			texts = []string{n.Path, n.Body}
+		} else if n.IsAI() {
+			validateAINode(n, add)
+			if runeLen(RenderNode(n, nil)) > MaxMessageLength {
+				add("The message is over " + itoa(MaxMessageLength) + " characters.")
+			}
+			for i, o := range n.Options {
+				if trimSpace(o.Label) == "" {
+					add("Option " + itoa(i+1) + " has no text.")
+				}
+				if !exists(def, o.Next) {
+					add("Option " + itoa(i+1) + " has no connected reply.")
+				}
+			}
+			if !exists(def, n.OnError) {
+				add("“Failed” has no next step.")
+			}
+			texts = []string{n.Message}
 		} else {
 			if trimSpace(n.Message) == "" {
 				add("This message is empty.")

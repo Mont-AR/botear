@@ -49,5 +49,6 @@ func main() {
 		defer stop()
 		go a.RunPoller(pollCtx, every)
 	}
-	svc.Serve("conversations", ":"+svc.Env("PORT", "8086"), a.Routes(token))
+	// Un webhook espera la respuesta del motor, que puede esperar a un modelo de IA.
+	svc.ServeWith("conversations", ":"+svc.Env("PORT", "8086"), a.Routes(token), 100*time.Second)
 }

@@ -122,9 +122,11 @@ func copyVars(v map[string]any) map[string]any {
 }
 
 // Step avanza un paso con el mensaje del contacto. Se usa igual en el chat de prueba y en un bot real.
-func Step(ctx context.Context, def Definition, state State, input string, caller Caller) Result {
+func Step(ctx context.Context, def Definition, state State, input string, caller Caller, assistant Assistant) Result {
 	answer := func(nodeID string, start map[string]any) Result {
 		variables := copyVars(start)
+		// La conversación con la IA se olvida al salir del paso (o al volver a mostrarlo).
+		delete(variables, historyKey)
 		trace := []string{}
 		id := nodeID
 		n, ok := def.Nodes[id]
@@ -190,8 +192,12 @@ func Step(ctx context.Context, def Definition, state State, input string, caller
 		current, found = def.Nodes[*state.NodeID]
 	}
 	// Sin conversación, paso eliminado o paso final: se vuelve a iniciar.
-	if !found || current.IsAPI() || (len(current.Options) == 0 && current.FreeText == nil) {
+	if !found || current.IsAPI() || (!current.IsAI() && len(current.Options) == 0 && current.FreeText == nil) {
 		return answer(def.Start, map[string]any{})
+	}
+
+	if current.IsAI() {
+		return stepAI(ctx, def, *state.NodeID, current, variables, input, assistant, answer)
 	}
 
 	if current.FreeText != nil {
@@ -219,4 +225,48 @@ func Step(ctx context.Context, def Definition, state State, input string, caller
 	}
 	// Respuesta no reconocida: se repite el paso actual.
 	return answer(*state.NodeID, variables)
+}
+
+// stepAI responde en un paso de IA. El contacto puede elegir una salida escribiendo su número
+// o su texto; si no, el mensaje va al modelo, que contesta o elige una salida.
+func stepAI(ctx context.Context, def Definition, id string, n Node, variables map[string]any, input string,
+	assistant Assistant, answer func(string, map[string]any) Result) Result {
+	if option := matchOption(n, input); option != nil && exists(def, option.Next) {
+		return answer(*option.Next, variables)
+	}
+	text := truncate(trimSpace(input), MaxAnswerLength)
+	if text == "" {
+		return answer(id, variables)
+	}
+	req := BuildAIRequest(def, n, variables, text)
+	reply, note, err := assistant.Complete(ctx, req)
+	withTrace := func(trace string, res Result) Result {
+		res.Trace = append([]string{trace}, res.Trace...)
+		return res
+	}
+	if err != nil {
+		if exists(def, n.OnError) {
+			return withTrace("AI → "+note, answer(*n.OnError, variables))
+		}
+		return withTrace("AI → "+note, answer(def.Start, map[string]any{}))
+	}
+	if option := chosenOption(n, reply); option != nil && exists(def, option.Next) {
+		return withTrace("AI → chose “"+oneLine(option.Label)+"”", answer(*option.Next, variables))
+	}
+	reply = trimSpace(reply)
+	if runeLen(reply) > MaxMessageLength {
+		reply = truncate(reply, MaxMessageLength-1) + "…"
+	}
+	next := copyVars(variables)
+	storeHistory(next, append(req.Messages, AIMessage{Role: "assistant", Content: reply}))
+	options := make([]string, len(n.Options))
+	for i, o := range n.Options {
+		options[i] = o.Label
+	}
+	return Result{
+		State:   State{NodeID: ref(id), Variables: next},
+		Replies: []string{reply},
+		Options: options,
+		Trace:   []string{"AI → " + note},
+	}
 }

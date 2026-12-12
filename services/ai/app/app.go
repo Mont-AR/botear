@@ -29,7 +29,7 @@ const (
 	DefaultMaxTokens  = 2048
 	MaxTokens         = 16000
 	TestMaxTokens     = 1024
-	ProviderTimeout   = 60 * time.Second
+	ProviderTimeout   = 45 * time.Second
 	MaxResponseBytes  = 2 << 20
 	MaxRequestBodyLen = MaxPromptBytes + 64<<10
 )

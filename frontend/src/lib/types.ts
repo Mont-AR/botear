@@ -91,7 +91,27 @@ export interface ApiNode {
   position: { x: number; y: number };
 }
 
-export type FlowNode = MessageNode | ApiNode;
+/**
+ * Conversa con un modelo de IA. Al llegar envía `message` con sus salidas; después, cada
+ * mensaje del contacto va al modelo, que responde con la información del paso y del flujo,
+ * hasta que el contacto (o el modelo, si se lo piden con otras palabras) elige una salida.
+ */
+export interface AiNode {
+  kind: 'ai';
+  connectionId: string;
+  message: string;
+  /** Indicaciones del dueño para el modelo: tono, qué hacer y qué no. */
+  instructions: string;
+  /** Información del negocio con la que responde. */
+  knowledge: string;
+  options: FlowOption[];
+  /** Si el modelo no responde. */
+  onError: string | null;
+  position: { x: number; y: number };
+  saveAs?: undefined;
+}
+
+export type FlowNode = MessageNode | ApiNode | AiNode;
 
 export interface FlowDefinition {
   start: string;

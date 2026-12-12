@@ -18,15 +18,26 @@ import (
 // solo reenvía el pedido con el token interno y la organización que le pasó quien llama.
 type Remote struct {
 	IntegrationsURL string
+	AIURL           string
 	InternalToken   string
 	HTTP            *http.Client
 }
 
+const (
+	// APITimeout es lo que se espera a una llamada a una API.
+	APITimeout = 15 * time.Second
+	// AITimeout es lo que se espera al servicio ai, que a su vez espera al proveedor hasta 45 segundos.
+	AITimeout = 55 * time.Second
+)
+
+var defaultClient = &http.Client{}
+
+// client no tiene tiempo máximo propio: cada llamada lo pone con su contexto.
 func (r *Remote) client() *http.Client {
 	if r.HTTP != nil {
 		return r.HTTP
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	return defaultClient
 }
 
 func (r *Remote) post(ctx context.Context, path string, body, out any) error {
@@ -69,6 +80,8 @@ type liveCaller struct {
 }
 
 func (c liveCaller) Call(ctx context.Context, req flow.APIRequest) (any, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, APITimeout)
+	defer cancel()
 	var out struct {
 		Status   int `json:"status"`
 		Response any `json:"response"`
@@ -79,4 +92,24 @@ func (c liveCaller) Call(ctx context.Context, req flow.APIRequest) (any, string,
 		return nil, "failed: " + err.Error(), err
 	}
 	return out.Response, fmt.Sprintf("status %d", out.Status), nil
+}
+
+// liveAssistant responde los pasos de IA con el modelo de la conexión, a través del servicio ai.
+type liveAssistant struct {
+	remote *Remote
+	orgID  string
+}
+
+func (a liveAssistant) Complete(ctx context.Context, req flow.AIRequest) (string, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, AITimeout)
+	defer cancel()
+	var out struct {
+		Text string `json:"text"`
+	}
+	path := a.remote.AIURL + "/internal/orgs/" + url.PathEscape(a.orgID) + "/ai-connections/" + url.PathEscape(req.ConnectionID) + "/complete"
+	body := map[string]any{"system": req.System, "messages": req.Messages, "maxTokens": req.MaxTokens}
+	if err := a.remote.post(ctx, path, body, &out); err != nil {
+		return "", "failed: " + err.Error(), err
+	}
+	return out.Text, "answered", nil
 }

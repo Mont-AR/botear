@@ -85,3 +85,18 @@ func TestModelosSimulados(t *testing.T) {
 		t.Fatalf("llamadas: %s", calls)
 	}
 }
+
+func TestRespuestasDelModelo(t *testing.T) {
+	msg := func(text string) []chatMessage { return []chatMessage{{Role: "user", Content: text}} }
+	paso := "Datos\n<business_information>\nAbrimos de 9 a 18.\nOtra línea\n</business_information>\nIf ... OPTION 1"
+	cases := map[string]chatRequest{
+		"OPTION 1": {System: paso, Messages: msg("Quiero hablar con un asesor")},
+		"Según la información del negocio: Abrimos de 9 a 18.": {System: paso, Messages: msg("¿Horario?")},
+		"Respuesta de prueba a: hola":                          {System: "s", Messages: msg("hola")},
+	}
+	for want, in := range cases {
+		if got := answer(in); got != want {
+			t.Errorf("%q: %q", want, got)
+		}
+	}
+}

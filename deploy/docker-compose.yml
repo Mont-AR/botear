@@ -72,6 +72,7 @@ services:
       ENGINE_URL: http://engine:8081
       BOTS_URL: http://bots:8085
       INTEGRATIONS_URL: http://integrations:8087
+      AI_URL: http://ai:8088
     depends_on: { db-setup: { condition: service_completed_successfully }, engine: { condition: service_started } }
 
   bots:
@@ -135,6 +136,7 @@ services:
     environment:
       <<: *service-env
       INTEGRATIONS_URL: http://integrations:8087
+      AI_URL: http://ai:8088
 
   connector-telegram:
     <<: *go-service

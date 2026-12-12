@@ -8,7 +8,7 @@
 //	GET /test/calls  pedidos que recibió, sin los encabezados ni las claves.
 //
 // El modelo simulado contesta con reglas fijas (ver answer), para que las pruebas
-// sepan qué esperar.
+// sepan qué esperar. Guarda la instrucción del sistema y el último mensaje de cada pedido.
 package main
 
 import (
@@ -17,6 +17,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -72,9 +73,17 @@ func readChat(r *http.Request) (chatRequest, bool) {
 // answer es el "modelo": reglas fijas para que las pruebas sepan qué esperar.
 func answer(in chatRequest) string {
 	last := in.Messages[len(in.Messages)-1].Content
+	lower := strings.ToLower(last)
 	switch {
 	case strings.Contains(last, "Connection OK"):
 		return "Connection OK."
+	// En un paso de IA con salidas, pedir una persona elige la primera.
+	case strings.Contains(in.System, "OPTION") && (strings.Contains(lower, "asesor") || strings.Contains(lower, "persona")):
+		return "OPTION 1"
+	// Si el paso tiene información del negocio, contesta con su primera línea.
+	case strings.Contains(in.System, "<business_information>"):
+		info := strings.SplitN(in.System, "<business_information>\n", 2)[1]
+		return "Según la información del negocio: " + strings.SplitN(info, "\n", 2)[0]
 	default:
 		return "Respuesta de prueba a: " + last
 	}
@@ -84,7 +93,10 @@ func llmCall(in chatRequest) map[string]string {
 	if len(in.Messages) == 0 {
 		return map[string]string{"model": in.Model}
 	}
-	return map[string]string{"model": in.Model, "system": in.System, "last": in.Messages[len(in.Messages)-1].Content}
+	return map[string]string{
+		"model": in.Model, "system": in.System, "last": in.Messages[len(in.Messages)-1].Content,
+		"messages": strconv.Itoa(len(in.Messages)),
+	}
 }
 
 func (s *state) anthropic(w http.ResponseWriter, r *http.Request) {

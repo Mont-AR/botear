@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ApiNode, FlowDefinition, MessageNode } from '../types';
-import { buildBody, buildPath, fillTemplate, renderNode, stepFlow, validateFlow } from './engine';
+import type { AiNode, ApiNode, FlowDefinition, MessageNode } from '../types';
+import { DEMO_AI_REPLY, MAX_KNOWLEDGE_LENGTH, buildBody, buildPath, fillTemplate, renderNode, stepFlow, validateFlow } from './engine';
 
 const position = { x: 0, y: 0 };
 const message = (flow: FlowDefinition, id: string) => flow.nodes[id] as MessageNode;
@@ -208,5 +208,70 @@ describe('llamadas a APIs', () => {
   it('un nodo final con derivación vuelve a empezar al devolverla', () => {
     const flow = apiFlow();
     expect(stepFlow(flow, { nodeId: 'fail', variables: { zone: 'x' } }, 'hola').state).toEqual({ nodeId: 'start', variables: {} });
+  });
+});
+
+const aiFlow = (): FlowDefinition => ({
+  start: 'ia',
+  nodes: {
+    ia: {
+      kind: 'ai',
+      connectionId: 'ai_1',
+      message: '¿En qué te ayudo?',
+      instructions: 'Respondé corto.',
+      knowledge: 'Abrimos de 9 a 18.',
+      options: [{ label: 'Hablar con un asesor', next: 'asesor' }],
+      onError: 'falla',
+      position,
+    } satisfies AiNode,
+    asesor: { message: 'Te paso con una persona.', options: [], handoff: true, position },
+    falla: { message: 'No pude responder.', options: [], position },
+  },
+});
+
+describe('pasos de IA', () => {
+  it('un flujo que empieza con la IA es válido', () => {
+    expect(validateFlow(aiFlow())).toEqual([]);
+  });
+
+  it('pide conexión, mensaje, salidas completas y respeta los límites', () => {
+    const flow = aiFlow();
+    const node = flow.nodes.ia as AiNode;
+    node.connectionId = '';
+    node.message = ' ';
+    node.knowledge = 'x'.repeat(MAX_KNOWLEDGE_LENGTH + 1);
+    node.options = [{ label: '', next: 'nada' }];
+    node.onError = null;
+    const text = validateFlow(flow).map((issue) => issue.message).join('\n');
+    expect(text).toContain('Choose an AI connection.');
+    expect(text).toContain('starts the conversation');
+    expect(text).toContain('information is over');
+    expect(text).toContain('Option 1 has no text.');
+    expect(text).toContain('Option 1 has no connected reply.');
+    expect(text).toContain('“Failed” has no next step.');
+  });
+
+  it('una opción elegida por número o texto no pasa por la IA', () => {
+    const flow = aiFlow();
+    const first = stepFlow(flow, { nodeId: null, variables: {} }, '');
+    expect(first.replies[0]).toContain('¿En qué te ayudo?');
+    expect(first.state.nodeId).toBe('ia');
+    const byNumber = stepFlow(flow, first.state, '1');
+    expect(byNumber).toMatchObject({ state: { nodeId: 'asesor' }, handoff: true, trace: [] });
+    expect(stepFlow(flow, first.state, 'hablar con un asesor').state.nodeId).toBe('asesor');
+  });
+
+  it('el resto lo responde la IA y se queda en el paso', () => {
+    const flow = aiFlow();
+    const result = stepFlow(flow, { nodeId: 'ia', variables: {} }, '¿Qué horario tienen?');
+    expect(result).toMatchObject({ state: { nodeId: 'ia' }, replies: [DEMO_AI_REPLY], handoff: false, trace: ['AI → sample answer'] });
+    expect(result.options).toEqual(['Hablar con un asesor']);
+  });
+
+  it('si la IA falla sigue por “Failed”', () => {
+    const result = stepFlow(aiFlow(), { nodeId: 'ia', variables: {} }, 'hola', 'error');
+    expect(result.state.nodeId).toBe('falla');
+    expect(result.replies).toEqual(['No pude responder.']);
+    expect(result.trace[0]).toBe('AI → simulated failure');
   });
 });

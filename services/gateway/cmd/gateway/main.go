@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
 	"github.com/Mont-AR/botear/services/gateway/app"
@@ -29,5 +30,6 @@ func main() {
 		StaticDir:     svc.Env("STATIC_DIR", "/srv/web"),
 		SecureCookie:  strings.HasPrefix(os.Getenv("BOTEAR_PUBLIC_URL"), "https://"),
 	}
-	svc.Serve("gateway", ":"+svc.Env("PORT", "8080"), a.Routes())
+	// El chat de prueba puede esperar a un modelo de IA.
+	svc.ServeWith("gateway", ":"+svc.Env("PORT", "8080"), a.Routes(), 70*time.Second)
 }

@@ -54,3 +54,56 @@ func TestLive(t *testing.T) {
 		t.Fatalf("live sin orgId: %d", rec.Code)
 	}
 }
+
+const aiFlow = `{"schemaVersion":1,"start":"ia","nodes":{
+  "ia":{"kind":"ai","connectionId":"ai_1","message":"Hola","knowledge":"Abrimos de 9 a 18.","options":[],"onError":"fallo","position":{"x":0,"y":0}},
+  "fallo":{"message":"Falló","options":[],"position":{"x":0,"y":0}}}}`
+
+func TestLiveAI(t *testing.T) {
+	fail := false
+	var gotPath string
+	var got struct {
+		System    string
+		Messages  []map[string]string
+		MaxTokens int
+	}
+	ai := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		if fail {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"error":{"code":"upstream","message":"The provider rejected the API key."}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"text":"De 9 a 18."}`))
+	}))
+	defer ai.Close()
+	h := New(&Remote{AIURL: ai.URL, InternalToken: "tok"})
+	step := func(body string) (int, map[string]any) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/flows/step", strings.NewReader(body)))
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+	body := `{"flow":` + aiFlow + `,"state":{"nodeId":"ia"},"input":"¿Horario?","aiMode":"live","orgId":"o1"}`
+	_, out := step(body)
+	if r := out["replies"].([]any)[0].(string); r != "De 9 a 18." {
+		t.Fatalf("respuesta: %q", r)
+	}
+	if gotPath != "/internal/orgs/o1/ai-connections/ai_1/complete" || !strings.Contains(got.System, "Abrimos de 9 a 18.") ||
+		len(got.Messages) != 1 || got.Messages[0]["content"] != "¿Horario?" || got.MaxTokens == 0 {
+		t.Fatalf("pedido: %s %+v", gotPath, got)
+	}
+	fail = true
+	_, out = step(body)
+	if r := out["replies"].([]any)[0].(string); r != "Falló" || !strings.Contains(out["trace"].([]any)[0].(string), "rejected the API key") {
+		t.Fatalf("con error: %+v", out)
+	}
+	if code, _ := step(`{"flow":` + aiFlow + `,"aiMode":"live"}`); code != http.StatusBadRequest {
+		t.Fatalf("live sin orgId: %d", code)
+	}
+	if code, _ := step(`{"flow":` + aiFlow + `,"aiMode":"otro"}`); code != http.StatusBadRequest {
+		t.Fatalf("modo desconocido: %d", code)
+	}
+}

@@ -34,7 +34,7 @@ func fakeEngine(t *testing.T) *httptest.Server {
 		}
 		issues := []map[string]any{}
 		for id, n := range req.Flow.Nodes {
-			if n.Kind != "api" && n.Message == "" {
+			if n.Kind == "" && n.Message == "" {
 				issues = append(issues, map[string]any{"nodeId": id, "message": "Write a message."})
 			}
 		}
@@ -42,10 +42,13 @@ func fakeEngine(t *testing.T) *httptest.Server {
 	})
 	mux.HandleFunc("POST /v1/flows/step", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Input string `json:"input"`
+			Input  string `json:"input"`
+			AIMode string `json:"aiMode"`
+			OrgID  string `json:"orgId"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		svc.JSON(w, http.StatusOK, map[string]any{"state": map[string]any{"nodeId": "start"}, "replies": []string{"echo:" + req.Input}, "options": []string{}, "handoff": false, "trace": []string{}})
+		trace := []string{"ai:" + req.AIMode + ":" + req.OrgID}
+		svc.JSON(w, http.StatusOK, map[string]any{"state": map[string]any{"nodeId": "start"}, "replies": []string{"echo:" + req.Input}, "options": []string{}, "handoff": false, "trace": trace})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -68,6 +71,12 @@ func newHarness(t *testing.T) *harness {
 	h.app.APIConnections = func(_ context.Context, org string) ([]string, error) {
 		if org == "o1" {
 			return []string{"api_ok"}, nil
+		}
+		return nil, nil
+	}
+	h.app.AIConnections = func(_ context.Context, org string) ([]string, error) {
+		if org == "o1" {
+			return []string{"ai_ok"}, nil
 		}
 		return nil, nil
 	}
@@ -285,5 +294,44 @@ func TestSimulacionNoLlamaAPIs(t *testing.T) {
 	def := json.RawMessage(`{"start":"a","nodes":{"a":{"message":"Hola","options":[],"position":{"x":0,"y":0}}}}`)
 	if code := h.do("POST", "/v1/flows/simulate", owner, map[string]any{"definition": def, "input": "x", "apiMode": "live"}, nil); code != 400 {
 		t.Fatalf("live en el chat de prueba: %d", code)
+	}
+}
+
+func TestPasosDeIA(t *testing.T) {
+	h := newHarness(t)
+	var v struct {
+		Issues []Issue `json:"issues"`
+	}
+	ai := func(id string) json.RawMessage {
+		return json.RawMessage(`{"start":"a","nodes":{"a":{"kind":"ai","connectionId":"` + id + `","message":"Hola"}}}`)
+	}
+	h.do("POST", "/v1/flows/validate", owner, map[string]any{"definition": ai("ai_otro")}, &v)
+	if len(v.Issues) != 1 || !strings.Contains(v.Issues[0].Message, "AI connection no longer exists") {
+		t.Fatalf("conexión de IA que no existe: %+v", v.Issues)
+	}
+	h.do("POST", "/v1/flows/validate", owner, map[string]any{"definition": ai("ai_ok")}, &v)
+	if len(v.Issues) != 0 {
+		t.Fatalf("conexión de IA válida: %+v", v.Issues)
+	}
+	// El chat de prueba responde con el modelo de verdad, con la organización de quien prueba.
+	var res struct{ Trace []string }
+	h.do("POST", "/v1/flows/simulate", owner, map[string]any{"definition": ai("ai_ok"), "input": "x"}, &res)
+	if len(res.Trace) != 1 || res.Trace[0] != "ai:live:o1" {
+		t.Fatalf("simulación: %+v", res.Trace)
+	}
+	h.do("POST", "/v1/flows/simulate", owner, map[string]any{"definition": ai("ai_ok"), "input": "x", "apiMode": "error"}, &res)
+	if res.Trace[0] != "ai:error:o1" {
+		t.Fatalf("simulación de un fallo: %+v", res.Trace)
+	}
+	// No se borra una conexión que usa un flujo.
+	var created Flow
+	h.do("POST", "/v1/flows", owner, map[string]string{"name": "Asistente"}, &created)
+	if code := h.do("PUT", "/v1/flows/"+created.ID, owner, map[string]any{"name": "Asistente", "definition": ai("ai_ok")}, nil); code != 200 {
+		t.Fatalf("guardar: %d", code)
+	}
+	var out struct{ Flow string }
+	h.do("GET", "/internal/orgs/o1/ai-connections/ai_ok/usage", nil, nil, &out)
+	if out.Flow != "Asistente" {
+		t.Fatalf("uso: %+v", out)
 	}
 }

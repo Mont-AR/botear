@@ -74,6 +74,18 @@ Para LM Studio: cargá un modelo, prendé el servidor local (pestaña Developer,
 
 La clave queda cifrada en tu base local y la interfaz nunca la vuelve a mostrar. Cada prueba y cada respuesta del modelo se cobran en tu cuenta del proveedor.
 
+### Un paso de IA en el flujo
+
+En el editor, **+ Add AI step** agrega un paso que conversa con el modelo:
+
+- **First message**: lo que el bot dice al llegar al paso.
+- **Instructions**: cómo querés que responda (tono, largo, qué no decir).
+- **Information for the AI**: datos del negocio que puede usar, como horarios, precios o envíos.
+- **Ways out**: opciones para salir del paso, por ejemplo "Hablar con un asesor". Si el contacto la elige o la pide con sus palabras, el flujo sigue por ahí.
+- **If the AI doesn't answer**: a dónde va el contacto si el proveedor falla.
+
+Además de esas instrucciones e información, el modelo ve un resumen del flujo, los datos que guardó el contacto y los últimos mensajes de la charla en ese paso. En **Test** del editor, los pasos de IA usan el modelo de verdad, así que también se cobran.
+
 ## Prueba de punta a punta
 
 ```sh
