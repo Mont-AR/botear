@@ -1,0 +1,210 @@
+openapi: 3.1.0
+info:
+  title: Botear channel connector
+  version: 1.0.0
+  description: |
+    Contrato que cumple cada conector de canal (plugin). Ver contracts/channel/v1.md.
+    Si el conector tiene BOTEAR_CONNECTOR_TOKEN, todo salvo /healthz exige Authorization: Bearer.
+paths:
+  /healthz:
+    get:
+      responses:
+        "200": { description: Conector disponible. }
+  /v1/manifest:
+    get:
+      responses:
+        "200":
+          description: Descripción del conector.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Manifest" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/connect:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [config]
+              properties:
+                config: { $ref: "#/components/schemas/Config" }
+                webhookUrl: { type: string, format: uri, description: "Sin este campo, el conector prepara el modo de consulta." }
+      responses:
+        "200":
+          description: Conexión probada y webhook registrado.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  address: { type: string, description: "Cómo lo encuentran los contactos, por ejemplo @mi_bot." }
+                  displayName: { type: string }
+                  mode: { type: string, enum: [webhook, polling] }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+  /v1/inbound:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [config, request]
+              properties:
+                config: { $ref: "#/components/schemas/Config" }
+                request:
+                  type: object
+                  required: [method, body]
+                  properties:
+                    method: { type: string }
+                    query: { type: object, additionalProperties: { type: string } }
+                    headers: { type: object, additionalProperties: { type: string } }
+                    body: { type: string, contentEncoding: base64, description: Cuerpo crudo del webhook. }
+      responses:
+        "200":
+          description: Webhook válido.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items: { $ref: "#/components/schemas/Event" }
+                  respond:
+                    type: object
+                    description: Si existe, Botear devuelve esto al servicio (por ejemplo el challenge de Meta).
+                    properties:
+                      status: { type: integer }
+                      contentType: { type: string }
+                      body: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/poll:
+    post:
+      description: Opcional. Mensajes nuevos desde el cursor, para instalaciones sin URL pública.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [config]
+              properties:
+                config: { $ref: "#/components/schemas/Config" }
+                cursor: { type: string, description: Vacío la primera vez. }
+      responses:
+        "200":
+          description: Mensajes nuevos.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items: { $ref: "#/components/schemas/Event" }
+                  cursor: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+  /v1/send:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [config, to, message]
+              properties:
+                config: { $ref: "#/components/schemas/Config" }
+                to: { type: string, description: contact.id del evento. }
+                message:
+                  type: object
+                  required: [text]
+                  properties:
+                    text: { type: string }
+                    options:
+                      type: array
+                      items: { type: string }
+                      description: Opciones del paso, para mostrarlas como botones si el canal puede.
+      responses:
+        "200":
+          description: Mensaje enviado.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  externalId: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: Error.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties:
+                  code: { type: string, enum: [invalid_request, unauthorized, invalid_signature, service_error, too_large] }
+                  message: { type: string }
+                  retryable: { type: boolean }
+  schemas:
+    Config:
+      type: object
+      additionalProperties: { type: string }
+      description: Valores de los campos del manifiesto, incluidos los secretos.
+    Manifest:
+      type: object
+      required: [contractVersion, id, name, version, config, capabilities]
+      properties:
+        contractVersion: { type: integer, const: 1 }
+        id: { type: string }
+        name: { type: string }
+        version: { type: string }
+        config:
+          type: array
+          items:
+            type: object
+            required: [key, label]
+            properties:
+              key: { type: string }
+              label: { type: string }
+              help: { type: string }
+              secret: { type: boolean }
+              required: { type: boolean }
+              generated: { type: boolean }
+        capabilities:
+          type: object
+          properties:
+            replyWindowSeconds: { type: [integer, "null"] }
+            templates: { type: boolean }
+            quickReplies: { type: boolean }
+            maxTextLength: { type: integer }
+            polling: { type: boolean }
+    Event:
+      type: object
+      required: [type, externalId, contact, receivedAt]
+      properties:
+        type: { type: string, enum: [message, unsupported] }
+        externalId: { type: string }
+        contact:
+          type: object
+          required: [id]
+          properties:
+            id: { type: string }
+            name: { type: string }
+            handle: { type: string }
+        text: { type: string }
+        receivedAt: { type: string, format: date-time }
