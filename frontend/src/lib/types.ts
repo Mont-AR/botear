@@ -146,6 +146,43 @@ export interface ApiConnection {
   endpoints: ApiEndpoint[];
 }
 
+export type AiProviderId = 'anthropic' | 'openai' | 'deepseek' | 'lmstudio';
+
+export interface AiProvider {
+  id: AiProviderId;
+  name: string;
+  /** URL que se usa si la conexión no trae otra. Vacía: hay que cargarla. */
+  defaultUrl: string;
+  keyRequired: boolean;
+  modelPlaceholder: string;
+}
+
+/** Igual que en el servicio ai (`services/ai/app/providers.go`). */
+export const AI_PROVIDERS: AiProvider[] = [
+  { id: 'anthropic', name: 'Claude (Anthropic)', defaultUrl: 'https://api.anthropic.com', keyRequired: true, modelPlaceholder: 'claude-opus-5-5' },
+  { id: 'openai', name: 'ChatGPT (OpenAI)', defaultUrl: 'https://api.openai.com/v1', keyRequired: true, modelPlaceholder: 'Model name from your OpenAI account' },
+  { id: 'deepseek', name: 'DeepSeek', defaultUrl: 'https://api.deepseek.com', keyRequired: true, modelPlaceholder: 'deepseek-chat' },
+  { id: 'lmstudio', name: 'LM Studio (local)', defaultUrl: '', keyRequired: false, modelPlaceholder: 'Model identifier shown in LM Studio' },
+];
+
+/** Proveedor de IA que usan los flujos. La administra el dueño; la clave nunca se devuelve. */
+export interface AiConnection {
+  id: string;
+  name: string;
+  provider: AiProviderId;
+  model: string;
+  baseUrl: string;
+  secretSet: boolean;
+}
+
+export interface AiConnectionInput {
+  name: string;
+  provider: AiProviderId;
+  model: string;
+  baseUrl: string;
+  secret: string;
+}
+
 export const TEMPLATE_CATEGORIES = ['utility', 'marketing'] as const;
 export type TemplateCategory = (typeof TEMPLATE_CATEGORIES)[number];
 export type TemplateStatus = 'pending' | 'approved' | 'rejected' | 'paused';
@@ -271,6 +308,8 @@ export interface Snapshot {
   messages: Message[];
   /** Vacío sin `flows.view`. */
   apiConnections: ApiConnection[];
+  /** Vacío sin `flows.view`. */
+  aiConnections: AiConnection[];
   /** Vacío sin `bots.view`. */
   templates: MessageTemplate[];
 }

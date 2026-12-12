@@ -1,6 +1,8 @@
 // Backend simulado. Aplica las mismas reglas que tendrá `flows`, incluida la
 // validación de permisos, y guarda los datos en el navegador.
 import type {
+  AiConnection,
+  AiConnectionInput,
   ApiConnection,
   ApiEndpoint,
   ApiTestMode,
@@ -25,11 +27,11 @@ import { withDetectedEndpoints, withEndpoint, withoutEndpoint } from '../apiEndp
 import { MAX_ROLE_NAME, normalizeAccess, roleCanOnBot, roleHas } from '../permissions';
 import { SERVICES, templateAccount } from '../services';
 import { templateVariables, validateTemplateContent, validateTemplateName } from '../templates';
-import { OWNER_ROLE } from '../types';
+import { AI_PROVIDERS, OWNER_ROLE } from '../types';
 import { stepFlow, validateFlow } from './engine';
 import { createSeed, type MockDb } from './seed';
 
-const STORAGE_KEY = 'botear-demo-v9';
+const STORAGE_KEY = 'botear-demo-v10';
 
 import { ApiError } from '../errors';
 
@@ -68,6 +70,7 @@ const getFlow = (id: string) => find(db.flows.find((flow) => flow.id === id), 't
 const getConversation = (id: string) =>
   find(db.conversations.find((conversation) => conversation.id === id), 'the conversation');
 const getTemplate = (id: string) => find(db.templates.find((template) => template.id === id), 'the template');
+const getAiConnection = (id: string) => find(db.aiConnections.find((item) => item.id === id), 'the AI connection');
 const getApiConnection = (id: string) => find(db.apiConnections.find((item) => item.id === id), 'the API connection');
 const getUser = (id: string) => find(db.users.find((user) => user.id === id), 'the user');
 
@@ -191,6 +194,35 @@ function apiConnectionInput(input: { name: string; baseUrl: string; authHeader: 
   return { name, baseUrl, authHeader, secretSet: !!authHeader && hasSecret };
 }
 
+/** Mismas reglas que el servicio ai, salvo la revisión de direcciones, que hace el servidor. */
+function aiConnectionInput(input: AiConnectionInput, hadSecret: boolean): Omit<AiConnection, 'id'> {
+  const name = input.name.trim();
+  const model = input.model.trim();
+  const secret = input.secret.trim();
+  const provider = AI_PROVIDERS.find((item) => item.id === input.provider);
+  if (!name) throw new ApiError('invalid', 'The connection needs a name.');
+  if (!provider) throw new ApiError('invalid', 'Choose a provider.');
+  if (!model) throw new ApiError('invalid', 'Enter the model name.');
+  if (!/^[\x21-\x7E]+$/.test(model)) throw new ApiError('invalid', 'Enter the model name exactly as your provider shows it, without spaces.');
+  if (provider.keyRequired && !secret && !hadSecret) throw new ApiError('invalid', 'Enter the API key.');
+  const baseUrl = input.baseUrl.trim().replace(/\/+$/, '') || provider.defaultUrl;
+  if (!baseUrl) throw new ApiError('invalid', 'Enter the URL of the LM Studio server, for example http://host.docker.internal:1234/v1.');
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new ApiError('invalid', 'Enter a valid URL.');
+  }
+  const local = ['localhost', '127.0.0.1', 'host.docker.internal'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) {
+    throw new ApiError('invalid', 'The URL must use https://.');
+  }
+  if (url.search || url.hash || url.username || url.password) {
+    throw new ApiError('invalid', 'Keep the URL to the server and base path. The key goes in its own field.');
+  }
+  return { name, provider: provider.id, model, baseUrl, secretSet: !!secret || hadSecret };
+}
+
 function assertValid(definition: FlowDefinition): void {
   const issues = validateFlow(definition);
   if (issues.length > 0) {
@@ -239,6 +271,7 @@ export const backend = {
       conversations,
       messages: db.messages.filter((message) => conversationIds.includes(message.conversationId)),
       apiConnections: can('flows.view') ? db.apiConnections : [],
+      aiConnections: can('flows.view') ? db.aiConnections : [],
       templates: canSeeBots ? db.templates : [],
     };
   },
@@ -436,6 +469,43 @@ export const backend = {
     if (used) throw new ApiError('conflict', `“${used.name}” uses this connection.`);
     db.apiConnections = db.apiConnections.filter((item) => item.id !== connectionId);
     persist();
+  },
+
+  saveAiConnection(userId: string, connectionId: string | null, input: AiConnectionInput): AiConnection {
+    requireOwner(userId);
+    const existing = connectionId ? getAiConnection(connectionId) : null;
+    const values = aiConnectionInput(input, !!existing?.secretSet);
+    // Otro servidor no recibe la clave del anterior: hay que cargarla de nuevo.
+    if (existing?.secretSet && existing.baseUrl !== values.baseUrl && !input.secret.trim()) {
+      throw new ApiError('invalid', 'Enter the API key again to use it with the new URL.');
+    }
+    if (existing) {
+      Object.assign(existing, values);
+      persist();
+      return existing;
+    }
+    const connection: AiConnection = { id: newId('ai'), ...values };
+    db.aiConnections.push(connection);
+    persist();
+    return connection;
+  },
+
+  deleteAiConnection(userId: string, connectionId: string): void {
+    requireOwner(userId);
+    getAiConnection(connectionId);
+    const used = db.flows.find(
+      (flow) => !flow.isExample && Object.values(flow.definition.nodes).some((node) => (node as { kind?: string; connectionId?: string }).kind === 'ai' && (node as { connectionId?: string }).connectionId === connectionId),
+    );
+    if (used) throw new ApiError('conflict', `“${used.name}” uses this connection.`);
+    db.aiConnections = db.aiConnections.filter((item) => item.id !== connectionId);
+    persist();
+  },
+
+  /** La demo no llama a proveedores de IA: no tiene dónde guardar una clave de forma segura. */
+  testAiConnection(userId: string, connectionId: string): { reply: string } {
+    requireOwner(userId);
+    getAiConnection(connectionId);
+    throw new ApiError('invalid', "The demo doesn't call AI providers. Install Botear to test the connection.");
   },
 
   /** De un ejemplo de respuesta se guarda solo la forma. Editar uno detectado lo vuelve propio del usuario. */

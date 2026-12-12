@@ -40,3 +40,48 @@ func TestStockPideLaClave(t *testing.T) {
 		t.Fatalf("llamadas: %s", body)
 	}
 }
+
+func post(t *testing.T, url string, headers map[string]string, body string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest("POST", url, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	out, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(out)
+}
+
+func TestModelosSimulados(t *testing.T) {
+	srv := httptest.NewServer(Handler("k1"))
+	defer srv.Close()
+	claude := `{"model":"claude-opus-5-5","max_tokens":100,"system":"s","messages":[{"role":"user","content":"Reply with: Connection OK."}]}`
+	if status, _ := post(t, srv.URL+"/anthropic/v1/messages", map[string]string{"x-api-key": "otra", "anthropic-version": "2026-10-21"}, claude); status != 401 {
+		t.Fatalf("Claude sin clave: %d", status)
+	}
+	status, body := post(t, srv.URL+"/anthropic/v1/messages", map[string]string{"x-api-key": "k1", "anthropic-version": "2026-10-21"}, claude)
+	if status != 200 || !strings.Contains(body, `"text":"Connection OK."`) {
+		t.Fatalf("Claude: %d %s", status, body)
+	}
+	openai := `{"model":"gpt","messages":[{"role":"system","content":"sistema"},{"role":"user","content":"hola"}]}`
+	if status, _ := post(t, srv.URL+"/openai/v1/chat/completions", nil, openai); status != 401 {
+		t.Fatalf("OpenAI sin clave: %d", status)
+	}
+	status, body = post(t, srv.URL+"/openai/v1/chat/completions", map[string]string{"Authorization": "Bearer k1"}, openai)
+	if status != 200 || !strings.Contains(body, "Respuesta de prueba a: hola") {
+		t.Fatalf("OpenAI: %d %s", status, body)
+	}
+	res, err := http.Get(srv.URL + "/test/calls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if !strings.Contains(string(calls), `"system":"sistema"`) || strings.Contains(string(calls), "k1") {
+		t.Fatalf("llamadas: %s", calls)
+	}
+}

@@ -60,7 +60,8 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/flows/{id}/duplicate", svc.Authed(a.duplicate))
 	mux.HandleFunc("DELETE /v1/flows/{id}", svc.Authed(a.delete))
 	mux.HandleFunc("GET /internal/orgs/{org}/flows/{id}", a.internalGet)
-	mux.HandleFunc("GET /internal/orgs/{org}/api-connections/{id}/usage", a.connectionUsage)
+	mux.HandleFunc("GET /internal/orgs/{org}/api-connections/{id}/usage", a.connectionUsage("api"))
+	mux.HandleFunc("GET /internal/orgs/{org}/ai-connections/{id}/usage", a.connectionUsage("ai"))
 	return mux
 }
 
@@ -401,16 +402,19 @@ func (a *App) internalGet(w http.ResponseWriter, r *http.Request) {
 	svc.JSON(w, http.StatusOK, f)
 }
 
-// connectionUsage lo usa integrations antes de borrar una conexión: devuelve un flujo que la usa.
-func (a *App) connectionUsage(w http.ResponseWriter, r *http.Request) {
-	var name string
-	err := a.DB.QueryRow(r.Context(), `SELECT name FROM flows WHERE org_id = $1 AND EXISTS (
-		SELECT 1 FROM jsonb_each(definition->'nodes') AS n(id, node)
-		WHERE node->>'kind' = 'api' AND node->>'connectionId' = $2) ORDER BY name LIMIT 1`,
-		r.PathValue("org"), r.PathValue("id")).Scan(&name)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not check the flows.")
-		return
+// connectionUsage lo usan integrations y ai antes de borrar una conexión: devuelve un flujo
+// con un paso de ese tipo ("api" o "ai") que la usa.
+func (a *App) connectionUsage(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var name string
+		err := a.DB.QueryRow(r.Context(), `SELECT name FROM flows WHERE org_id = $1 AND EXISTS (
+			SELECT 1 FROM jsonb_each(definition->'nodes') AS n(id, node)
+			WHERE node->>'kind' = $3 AND node->>'connectionId' = $2) ORDER BY name LIMIT 1`,
+			r.PathValue("org"), r.PathValue("id"), kind).Scan(&name)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not check the flows.")
+			return
+		}
+		svc.JSON(w, http.StatusOK, map[string]string{"flow": name})
 	}
-	svc.JSON(w, http.StatusOK, map[string]string{"flow": name})
 }

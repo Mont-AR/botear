@@ -10,7 +10,7 @@ env_file="$tmp/e2e.env"
 compose() { docker compose --env-file "$env_file" -f deploy/docker-compose.yml -f deploy/docker-compose.e2e.yml "$@"; }
 cleanup() {
   status=$?
-  if [ "$status" -ne 0 ]; then compose logs --no-color --tail 40 conversations bots integrations engine connector-telegram >&2 || true; fi
+  if [ "$status" -ne 0 ]; then compose logs --no-color --tail 40 conversations bots integrations ai engine connector-telegram >&2 || true; fi
   if [ "${KEEP:-0}" != "1" ]; then compose --profile e2e down -v --remove-orphans >/dev/null 2>&1 || true; fi
   rm -rf "$tmp"
   exit "$status"
@@ -24,7 +24,7 @@ echo "==> Fase 1: crear"
 compose run --rm e2e -fase crear
 echo "==> Reiniciando todos los servicios de Botear y la base"
 # El Telegram simulado no se reinicia: guarda su estado en memoria, como Telegram lo guarda en sus servidores.
-compose restart postgres users flows bots conversations integrations engine connector-telegram gateway
+compose restart postgres users flows bots conversations integrations ai engine connector-telegram gateway
 echo "==> Fase 2: verificar"
 compose run --rm e2e -fase verificar
 echo "==> Todo pasó."

@@ -7,7 +7,7 @@ out=${1:-.env}
 random() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 
 # Contraseñas de la base, una por servicio. Al sumar un servicio con base, agregarlo acá.
-db_passwords="USERS FLOWS BOTS CONVERSATIONS INTEGRATIONS"
+db_passwords="USERS FLOWS BOTS CONVERSATIONS INTEGRATIONS AI"
 
 if [ -f "$out" ]; then
   for name in $db_passwords; do

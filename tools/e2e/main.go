@@ -253,6 +253,69 @@ func crear() {
 		return nil
 	})
 	conectarAPI(botID, flowID)
+	conectarIA()
+}
+
+// llamadas cuenta los pedidos que recibieron las APIs simuladas en una ruta.
+func llamadas(path string) int {
+	var calls struct{ Calls []map[string]string }
+	do("GET", apisURL+"/test/calls", nil).json(&calls)
+	n := 0
+	for _, c := range calls.Calls {
+		if c["path"] == path {
+			n++
+		}
+	}
+	return n
+}
+
+// conectarIA conecta modelos simulados con la forma de la API de Claude y la de OpenAI, y
+// prueba cada conexión. La clave queda cifrada y nunca vuelve.
+func conectarIA() {
+	criterio("Conectar la IA: Claude y un proveedor con la forma de OpenAI responden la prueba", func() error {
+		conexiones := []struct{ provider, model, url string }{
+			{"anthropic", "claude-opus-5-5", apisURL + "/anthropic"},
+			{"deepseek", "deepseek-chat", apisURL + "/openai/v1"},
+		}
+		for _, c := range conexiones {
+			r := api("POST", "/ai-connections", map[string]any{"name": "Asistente " + c.provider, "provider": c.provider, "model": c.model, "baseUrl": c.url, "secret": apiKey})
+			if err := expect(r, 201, "POST /api/ai-connections ("+c.provider+")"); err != nil {
+				return err
+			}
+			if strings.Contains(string(r.Body), apiKey) {
+				return fmt.Errorf("la API devuelve la clave de la IA")
+			}
+			var created struct{ ID string }
+			r.json(&created)
+			r = api("POST", "/ai-connections/"+created.ID+"/test", nil)
+			if err := expect(r, 200, "probar la conexión ("+c.provider+")"); err != nil {
+				return err
+			}
+			var t struct{ Reply string }
+			r.json(&t)
+			if t.Reply != "Connection OK." {
+				return fmt.Errorf("%s respondió %q", c.provider, t.Reply)
+			}
+		}
+		if strings.Contains(string(api("GET", "/ai-connections", nil).Body), apiKey) {
+			return fmt.Errorf("la lista de conexiones a la IA devuelve la clave")
+		}
+		// Una clave equivocada da un error claro y no rompe nada.
+		r := api("POST", "/ai-connections", map[string]any{"name": "Clave mala", "provider": "openai", "model": "gpt", "baseUrl": apisURL + "/openai/v1", "secret": "mala"})
+		var mala struct{ ID string }
+		r.json(&mala)
+		r = api("POST", "/ai-connections/"+mala.ID+"/test", nil)
+		if r.Code != 502 || !strings.Contains(string(r.Body), "rejected the API key") {
+			return fmt.Errorf("con una clave mala se esperaba 502 con un mensaje claro: %d %s", r.Code, r.Body)
+		}
+		if err := expect(api("DELETE", "/ai-connections/"+mala.ID, nil), 204, "borrar la conexión"); err != nil {
+			return err
+		}
+		if n := llamadas("/anthropic/v1/messages") + llamadas("/openai/v1/chat/completions"); n != 3 {
+			return fmt.Errorf("los modelos recibieron %d pedidos y se esperaban 3", n)
+		}
+		return nil
+	})
 }
 
 // conectarAPI recorre las APIs externas: conexión con secreto cifrado, endpoints, un flujo con
@@ -315,10 +378,8 @@ func conectarAPI(botID, flowID string) {
 		if err := escribir(556, "1", "Tenemos 2 productos:\n\nMate de calabaza: 12\n\nBombilla de alpaca: 4"); err != nil {
 			return err
 		}
-		var calls struct{ Calls []map[string]string }
-		do("GET", apisURL+"/test/calls", nil).json(&calls)
-		if len(calls.Calls) != 1 {
-			return fmt.Errorf("la API recibió %d llamadas y se esperaba 1", len(calls.Calls))
+		if n := llamadas("/stock"); n != 1 {
+			return fmt.Errorf("la API recibió %d llamadas y se esperaba 1", n)
 		}
 		if r := api("DELETE", "/api-connections/"+c.ID, nil); r.Code != 409 {
 			return fmt.Errorf("se pudo borrar una conexión en uso (%d)", r.Code)
@@ -328,7 +389,7 @@ func conectarAPI(botID, flowID string) {
 }
 
 func verificar() {
-	criterio("Guardar el flujo localmente: después de reiniciar, el flujo, el bot y la conexión a la API siguen ahí", func() error {
+	criterio("Guardar el flujo localmente: después de reiniciar, el flujo, el bot y las conexiones a la API y a la IA siguen ahí", func() error {
 		if err := esperar(time.Second, 90*time.Second, func() error {
 			return expect(api("POST", "/login", map[string]any{"email": email, "password": password}), 200, "POST /api/login")
 		}); err != nil {
@@ -363,6 +424,16 @@ func verificar() {
 			api("GET", "/api-connections", nil).json(&cl)
 			if len(cl.Connections) != 1 || cl.Connections[0].Name != "Stock" || !cl.Connections[0].SecretSet {
 				return fmt.Errorf("la conexión a la API no quedó guardada: %+v", cl.Connections)
+			}
+			var ia struct {
+				Connections []struct {
+					Provider  string
+					SecretSet bool
+				}
+			}
+			api("GET", "/ai-connections", nil).json(&ia)
+			if len(ia.Connections) != 2 || !ia.Connections[0].SecretSet || !ia.Connections[1].SecretSet {
+				return fmt.Errorf("las conexiones a la IA no quedaron guardadas: %+v", ia.Connections)
 			}
 			return nil
 		})

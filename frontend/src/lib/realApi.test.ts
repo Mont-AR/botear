@@ -27,6 +27,7 @@ describe('realApi', () => {
       'GET /api/flows': { body: { flows: [{ id: 'f1', name: 'Uno' }], examples: [{ id: 'ex', name: 'Ej' }] } },
       'GET /api/bots': { body: { bots: [] } },
       'GET /api/api-connections': { body: { connections: [{ id: 'api_1', name: 'Stock', baseUrl: 'https://x', authHeader: '', secretSet: false, endpoints: [] }] } },
+      'GET /api/ai-connections': { body: { connections: [{ id: 'ai_1', name: 'Asistente', provider: 'anthropic', model: 'claude-opus-5-5', baseUrl: 'https://api.anthropic.com', secretSet: true }] } },
       'GET /api/conversations': {
         body: {
           conversations: [],
@@ -41,6 +42,7 @@ describe('realApi', () => {
     expect(snapshot.messages[0].author).toEqual({ kind: 'human', userId: 'u1', name: 'Ana' });
     expect(snapshot.roles).toEqual([]);
     expect(snapshot.apiConnections.map((item) => item.id)).toEqual(['api_1']);
+    expect(snapshot.aiConnections.map((item) => item.id)).toEqual(['ai_1']);
   });
 
   it('guarda los endpoints como lista completa, sin ids nuevos', async () => {
@@ -76,6 +78,26 @@ describe('realApi', () => {
       'POST /api/api-connections',
       'PUT /api/api-connections/api_1',
       'DELETE /api/api-connections/api_1',
+    ]);
+  });
+
+  it('crea, prueba y borra conexiones a la IA', async () => {
+    const calls = mockFetch({
+      'POST /api/ai-connections': { status: 201, body: { id: 'ai_1' } },
+      'PUT /api/ai-connections/ai_1': { body: { id: 'ai_1' } },
+      'POST /api/ai-connections/ai_1/test': { body: { reply: 'Hola' } },
+      'DELETE /api/ai-connections/ai_1': { status: 204 },
+    });
+    const input = { name: 'Asistente', provider: 'openai' as const, model: 'm', baseUrl: '', secret: 'k' };
+    await realApi.saveAiConnection(null, input);
+    await realApi.saveAiConnection('ai_1', input);
+    expect(await realApi.testAiConnection('ai_1')).toEqual({ reply: 'Hola' });
+    await realApi.deleteAiConnection('ai_1');
+    expect(calls.map((call) => `${call.init.method} ${call.url}`)).toEqual([
+      'POST /api/ai-connections',
+      'PUT /api/ai-connections/ai_1',
+      'POST /api/ai-connections/ai_1/test',
+      'DELETE /api/ai-connections/ai_1',
     ]);
   });
 

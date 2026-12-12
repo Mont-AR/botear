@@ -60,7 +60,7 @@ func newHarness(t *testing.T) *harness {
 	_ = os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>botear</html>"), 0o644)
 	_ = os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "assets", "app.js"), []byte("console.log(1)"), 0o644)
-	a := &App{Upstreams: Upstreams{Users: users.URL, Flows: other.URL, Bots: other.URL, Conversations: other.URL, Integrations: other.URL}, InternalToken: "internal", StaticDir: dir}
+	a := &App{Upstreams: Upstreams{Users: users.URL, Flows: other.URL, Bots: other.URL, Conversations: other.URL, Integrations: other.URL, AI: other.URL}, InternalToken: "internal", StaticDir: dir}
 	h.h = a.Routes()
 	return h
 }

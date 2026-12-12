@@ -1,0 +1,228 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/Mont-AR/botear/pkg/svc"
+)
+
+// Provider es un proveedor de IA que Botear sabe llamar.
+type Provider struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// DefaultURL se usa si la conexión no trae otra. Vacío: la URL es obligatoria.
+	DefaultURL string `json:"defaultUrl"`
+	// KeyRequired indica si hace falta una clave. LM Studio corre en tu computadora y no la pide.
+	KeyRequired bool `json:"keyRequired"`
+	// format es la forma de la API: "anthropic" (Messages API) u "openai" (chat completions).
+	format string
+	// tokensField es el nombre del límite de salida en el formato openai.
+	tokensField string
+}
+
+// Providers son los proveedores disponibles, en el orden en que se muestran.
+var Providers = []Provider{
+	{ID: "anthropic", Name: "Claude (Anthropic)", DefaultURL: "https://api.anthropic.com", KeyRequired: true, format: "anthropic"},
+	{ID: "openai", Name: "ChatGPT (OpenAI)", DefaultURL: "https://api.openai.com/v1", KeyRequired: true, format: "openai", tokensField: "max_completion_tokens"},
+	{ID: "deepseek", Name: "DeepSeek", DefaultURL: "https://api.deepseek.com", KeyRequired: true, format: "openai", tokensField: "max_tokens"},
+	{ID: "lmstudio", Name: "LM Studio (local)", format: "openai", tokensField: "max_tokens"},
+}
+
+// AnthropicVersion es la versión de la Messages API que se pide.
+const AnthropicVersion = "2026-10-21"
+
+// FindProvider busca un proveedor por id.
+func FindProvider(id string) (Provider, bool) {
+	for _, p := range Providers {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Provider{}, false
+}
+
+// Message es un turno de la conversación que se le pasa al modelo.
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// CompleteRequest es un pedido de respuesta.
+type CompleteRequest struct {
+	System    string    `json:"system"`
+	Messages  []Message `json:"messages"`
+	MaxTokens int       `json:"maxTokens"`
+}
+
+// ProviderError es un fallo del proveedor, con un mensaje para la interfaz que nunca trae la clave.
+type ProviderError struct {
+	Status  int
+	Message string
+}
+
+func (e *ProviderError) Error() string { return e.Message }
+
+// normalize junta turnos seguidos del mismo rol y hace que la conversación empiece por el contacto,
+// como pide la Messages API. Los otros proveedores aceptan lo mismo.
+func normalize(messages []Message) []Message {
+	out := make([]Message, 0, len(messages))
+	for _, m := range messages {
+		if strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		if len(out) > 0 && out[len(out)-1].Role == m.Role {
+			out[len(out)-1].Content += "\n\n" + m.Content
+			continue
+		}
+		out = append(out, m)
+	}
+	if len(out) == 0 || out[0].Role != "user" {
+		out = append([]Message{{Role: "user", Content: "(The conversation starts.)"}}, out...)
+	}
+	return out
+}
+
+// Complete le pide una respuesta al proveedor.
+func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model, key string, in CompleteRequest) (string, error) {
+	messages := normalize(in.Messages)
+	var (
+		path string
+		body map[string]any
+	)
+	switch p.format {
+	case "anthropic":
+		path = "/v1/messages"
+		body = map[string]any{"model": model, "max_tokens": in.MaxTokens, "messages": messages}
+		if in.System != "" {
+			body["system"] = in.System
+		}
+	default:
+		path = "/chat/completions"
+		all := messages
+		if in.System != "" {
+			all = append([]Message{{Role: "system", Content: in.System}}, messages...)
+		}
+		body = map[string]any{"model": model, "messages": all, p.tokensField: in.MaxTokens}
+	}
+	raw, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+path, bytes.NewReader(raw))
+	if err != nil {
+		return "", &ProviderError{Message: "The connection's URL isn't valid."}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Botear")
+	if p.format == "anthropic" {
+		req.Header.Set("anthropic-version", AnthropicVersion)
+		if key != "" {
+			req.Header.Set("x-api-key", key)
+		}
+	} else if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	status, resp, err := out.Do(ctx, req)
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		if errors.Is(err, svc.ErrBlockedAddress) {
+			return "", &ProviderError{Message: "This address isn't allowed."}
+		}
+		if p.ID == "lmstudio" {
+			return "", &ProviderError{Message: "LM Studio didn't answer. Check that its local server is running and the URL is right."}
+		}
+		return "", &ProviderError{Message: "The provider didn't answer. Try again."}
+	}
+	if status < 200 || status > 299 {
+		return "", &ProviderError{Status: status, Message: statusMessage(status)}
+	}
+	if p.format == "anthropic" {
+		return anthropicText(resp)
+	}
+	return openAIText(resp)
+}
+
+func statusMessage(status int) string {
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return "The provider rejected the API key."
+	case status == http.StatusNotFound:
+		return "The provider doesn't know this model, or the URL is wrong."
+	case status == http.StatusTooManyRequests:
+		return "The provider is limiting requests or the account has no credit. Try again later."
+	case status == http.StatusPaymentRequired:
+		return "The provider's account has no credit."
+	case status >= 400 && status < 500:
+		return "The provider rejected the request. Check the model name."
+	}
+	return fmt.Sprintf("The provider had an error (%d). Try again later.", status)
+}
+
+func anthropicText(raw []byte) (string, error) {
+	var r struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+		StopReason string `json:"stop_reason"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return "", &ProviderError{Message: "The provider's answer couldn't be read."}
+	}
+	if r.StopReason == "refusal" {
+		return "", &ProviderError{Message: "The model declined to answer."}
+	}
+	// Los modelos con razonamiento devuelven también bloques de tipo thinking: solo cuenta el texto.
+	var text strings.Builder
+	for _, block := range r.Content {
+		if block.Type == "text" {
+			text.WriteString(block.Text)
+		}
+	}
+	return nonEmpty(text.String())
+}
+
+func openAIText(raw []byte) (string, error) {
+	var r struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil || len(r.Choices) == 0 {
+		return "", &ProviderError{Message: "The provider's answer couldn't be read."}
+	}
+	return nonEmpty(stripThinking(r.Choices[0].Message.Content))
+}
+
+// stripThinking saca el razonamiento que algunos modelos locales escriben entre <think> y </think>.
+func stripThinking(s string) string {
+	for {
+		start := strings.Index(s, "<think>")
+		if start < 0 {
+			return s
+		}
+		end := strings.Index(s[start:], "</think>")
+		if end < 0 {
+			return s[:start]
+		}
+		s = s[:start] + s[start+end+len("</think>"):]
+	}
+}
+
+func nonEmpty(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", &ProviderError{Message: "The model gave an empty answer."}
+	}
+	return s, nil
+}

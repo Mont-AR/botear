@@ -4,6 +4,8 @@ import { REAL_API } from './config';
 import { backend } from './mock/backend';
 import { auth as realAuth, realApi } from './realApi';
 import type {
+  AiConnection,
+  AiConnectionInput,
   ApiConnection,
   ApiEndpoint,
   ApiTestMode,
@@ -87,6 +89,14 @@ const mockApi = {
   /** POST /api/flows/simulate. Sin estado en el servidor ni conexión con servicios. */
   simulate: (definition: FlowDefinition, state: SimulationState, input: string, apiMode: ApiTestMode): Promise<SimulationResult> =>
     call(() => backend.simulate(definition, state, input, apiMode)),
+
+  /** POST /api/ai-connections o PUT /api/ai-connections/:id */
+  saveAiConnection: (connectionId: string | null, input: AiConnectionInput): Promise<AiConnection> =>
+    call(() => backend.saveAiConnection(userId, connectionId, input)),
+  /** DELETE /api/ai-connections/:id */
+  deleteAiConnection: (connectionId: string) => call(() => backend.deleteAiConnection(userId, connectionId)),
+  /** POST /api/ai-connections/:id/test. Pide una respuesta corta al proveedor. */
+  testAiConnection: (connectionId: string): Promise<{ reply: string }> => call(() => backend.testAiConnection(userId, connectionId)),
 
   /** POST /api/api-connections o PUT /api/api-connections/:id */
   saveApiConnection: (
