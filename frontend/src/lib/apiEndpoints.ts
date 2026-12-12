@@ -1,8 +1,18 @@
 // Cambios a la lista de endpoints de una conexión. Se calculan en el navegador con las mismas
 // reglas en la demo y en una instalación: el servidor guarda la lista y vuelve a validarla.
-import { detectOpenApi, inferResponse, validateEndpointPath } from './apiSchema';
+import { detectOpenApi, inferResponse, validateEndpointPath, type OpenApiPlace } from './apiSchema';
 import { ApiError } from './errors';
 import type { ApiEndpoint } from './types';
+
+/** De dónde sale el documento: una URL que busca el servidor, o el documento pegado. */
+export type OpenApiSource = { url: string } | { document: string };
+
+export interface DetectResult {
+  detected: number;
+  skipped: number;
+  /** Dónde se encontró el documento, si se buscó por URL. */
+  url: string | null;
+}
 
 export interface EndpointInput {
   method: ApiEndpoint['method'];
@@ -47,10 +57,11 @@ export function withDetectedEndpoints(
   endpoints: ApiEndpoint[],
   document: string,
   newId: () => string,
+  place: OpenApiPlace = {},
 ): { endpoints: ApiEndpoint[]; detected: number; skipped: number } {
   let result: ReturnType<typeof detectOpenApi>;
   try {
-    result = detectOpenApi(document);
+    result = detectOpenApi(document, place);
   } catch (error) {
     throw new ApiError('invalid', (error as Error).message);
   }

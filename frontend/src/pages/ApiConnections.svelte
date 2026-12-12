@@ -20,7 +20,8 @@
   let draft = $state<Draft | null>(null);
   let removing = $state<ApiConnection | null>(null);
   let endpointDraft = $state<EndpointDraft | null>(null);
-  let detecting = $state<{ connectionId: string; document: string } | null>(null);
+  type Detecting = { connectionId: string; mode: 'url' | 'document'; url: string; document: string; searching: boolean };
+  let detecting = $state<Detecting | null>(null);
 
   const connections = $derived(store.data.apiConnections);
 
@@ -75,13 +76,23 @@
     void store.run(() => api.deleteApiEndpoint(connectionId, id), 'Endpoint deleted.');
   }
 
+  const looksLikeUrl = (text: string) => /^https?:\/\/\S+$/i.test(text.trim());
+
   async function detect() {
-    if (!detecting) return;
-    const { connectionId, document } = detecting;
-    const result = await store.run(() => api.detectApiEndpoints(connectionId, document));
+    if (!detecting || detecting.searching) return;
+    const current = detecting;
+    // Una URL pegada donde va el documento se busca como URL.
+    const source =
+      current.mode === 'url' || looksLikeUrl(current.document)
+        ? { url: current.mode === 'url' ? current.url.trim() : current.document.trim() }
+        : { document: current.document };
+    current.searching = true;
+    const result = await store.run(() => api.detectApiEndpoints(current.connectionId, source));
+    current.searching = false;
     if (!result) return;
     detecting = null;
-    const found = `${result.detected} ${result.detected === 1 ? 'endpoint' : 'endpoints'} detected.`;
+    const where = result.url ? ` from ${result.url}` : '';
+    const found = `${result.detected} ${result.detected === 1 ? 'endpoint' : 'endpoints'} detected${where}.`;
     store.notify(result.skipped > 0 ? `${found} ${result.skipped} skipped: flows only call GET and POST.` : found);
   }
 </script>
@@ -123,7 +134,7 @@
           <div class="endpoints-head">
             <h3>Endpoints <span class="hint">{connection.endpoints.length}</span></h3>
             <span class="buttons">
-              <button class="btn small" onclick={() => (detecting = { connectionId: connection.id, document: '' })}>Detect from OpenAPI</button>
+              <button class="btn small" onclick={() => (detecting = { connectionId: connection.id, mode: 'url', url: connection.baseUrl, document: '', searching: false })}>Detect from OpenAPI</button>
               <button class="btn small" onclick={() => openEndpoint(connection.id)}>Add endpoint</button>
             </span>
           </div>
@@ -265,23 +276,47 @@
 
 {#if detecting}
   <Modal title="Detect from OpenAPI" wide onclose={() => (detecting = null)}>
-    <label class="field">
-      OpenAPI document (JSON)
-      <!-- svelte-ignore a11y_autofocus -->
-      <textarea bind:value={detecting.document} rows="14" autofocus spellcheck="false"></textarea>
-      <span class="hint">It replaces the endpoints detected before. Endpoints you added or edited stay as they are.</span>
-    </label>
-    <div>
-      <button type="button" class="btn small ghost" onclick={() => { if (detecting) detecting.document = DEMO_OPENAPI; }}>Use a sample document</button>
+    <div class="tabs" role="group" aria-label="Where the document comes from">
+      <button type="button" aria-pressed={detecting.mode === 'url'} class:on={detecting.mode === 'url'} onclick={() => { if (detecting) detecting.mode = 'url'; }}>From a URL</button>
+      <button type="button" aria-pressed={detecting.mode === 'document'} class:on={detecting.mode === 'document'} onclick={() => { if (detecting) detecting.mode = 'document'; }}>Paste the document</button>
     </div>
+    {#if detecting.mode === 'url'}
+      <label class="field">
+        URL of the API or of its OpenAPI document
+        <!-- svelte-ignore a11y_autofocus -->
+        <input bind:value={detecting.url} type="url" placeholder="https://api.example.com/openapi.json" autofocus spellcheck="false" />
+        <span class="hint">
+          Botear looks for the document at this URL and at the usual places, like /openapi.json, /swagger.json and /v3/api-docs.
+          It reads JSON documents.{#if !REAL_API} The demo only reaches its sample API.{/if}
+        </span>
+      </label>
+    {:else}
+      <label class="field">
+        OpenAPI document (JSON)
+        <!-- svelte-ignore a11y_autofocus -->
+        <textarea bind:value={detecting.document} rows="14" autofocus spellcheck="false"></textarea>
+      </label>
+      <div>
+        <button type="button" class="btn small ghost" onclick={() => { if (detecting) detecting.document = DEMO_OPENAPI; }}>Use a sample document</button>
+      </div>
+    {/if}
+    <p class="hint">It replaces the endpoints detected before. Endpoints you added or edited stay as they are.</p>
     {#snippet actions()}
       <button type="button" class="btn" onclick={() => (detecting = null)}>Cancel</button>
-      <button type="submit" class="btn primary" disabled={!detecting?.document.trim()} onclick={detect}>Detect endpoints</button>
+      <button
+        type="submit"
+        class="btn primary"
+        disabled={!detecting || detecting.searching || (detecting.mode === 'url' ? !detecting.url.trim() : !detecting.document.trim())}
+        onclick={detect}>{detecting?.searching ? 'Searching…' : 'Detect endpoints'}</button
+      >
     {/snippet}
   </Modal>
 {/if}
 
 <style>
+  .tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface-2); }
+  .tabs button { padding: 0.35rem 0.5rem; border: 0; border-radius: 6px; background: none; color: var(--text-2); font: 500 0.82rem var(--body); cursor: pointer; }
+  .tabs button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(28 24 54 / 12%); }
   .connections { display: grid; gap: 1.25rem; }
   .connection { overflow: hidden; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.9rem 1rem; border-bottom: 1px solid var(--line); }

@@ -72,6 +72,7 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("PUT /v1/api-connections/{id}", svc.Authed(a.update))
 	mux.HandleFunc("DELETE /v1/api-connections/{id}", svc.Authed(a.delete))
 	mux.HandleFunc("PUT /v1/api-connections/{id}/endpoints", svc.Authed(a.saveEndpoints))
+	mux.HandleFunc("POST /v1/api-connections/{id}/openapi", svc.Authed(a.findOpenAPI))
 	mux.HandleFunc("GET /internal/orgs/{org}/api-connections", a.internalList)
 	mux.HandleFunc("POST /internal/orgs/{org}/api-connections/{id}/call", a.call)
 	return mux
@@ -159,6 +160,9 @@ func (a *App) clean(in *connectionInput) string {
 		return "The secret is too long."
 	case strings.ContainsAny(in.Secret, "\r\n"):
 		return "The secret can't have line breaks."
+	}
+	if u, err := url.Parse(in.BaseURL); err == nil && looksLikeDocumentPath(u.Path) {
+		return "That URL is a file, like the OpenAPI document. Use the API's base URL here, and detect endpoints from the document after saving."
 	}
 	return a.Outbound.CheckURL(in.BaseURL)
 }

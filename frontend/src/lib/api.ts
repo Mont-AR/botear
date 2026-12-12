@@ -1,5 +1,6 @@
 // Única puerta de las pantallas hacia el backend. Con VITE_API_MODE=real usa los
 // servicios de Botear (realApi.ts); si no, el backend simulado del navegador.
+import type { DetectResult, OpenApiSource } from './apiEndpoints';
 import { REAL_API } from './config';
 import { backend } from './mock/backend';
 import { auth as realAuth, realApi } from './realApi';
@@ -104,9 +105,9 @@ const mockApi = {
   /** DELETE /api/api-connections/:id/endpoints/:endpointId */
   deleteApiEndpoint: (connectionId: string, endpointId: string) =>
     call(() => backend.deleteApiEndpoint(userId, connectionId, endpointId)),
-  /** POST /api/api-connections/:id/endpoints/detect */
-  detectApiEndpoints: (connectionId: string, document: string) =>
-    call(() => backend.detectApiEndpoints(userId, connectionId, document)),
+  /** POST /api/api-connections/:id/openapi busca el documento; la lista se guarda con PUT .../endpoints */
+  detectApiEndpoints: (connectionId: string, source: OpenApiSource): Promise<DetectResult> =>
+    call(() => backend.detectApiEndpoints(userId, connectionId, source)),
 
   /** POST /api/bots */
   createBot: (input: { name: string; flowId: string; service: ServiceId }): Promise<Bot> =>

@@ -22,12 +22,12 @@ import type {
   SimulationState,
   TemplateContent,
 } from '../types';
-import { withDetectedEndpoints, withEndpoint, withoutEndpoint } from '../apiEndpoints';
+import { withDetectedEndpoints, withEndpoint, withoutEndpoint, type DetectResult, type OpenApiSource } from '../apiEndpoints';
 import { SERVICES, templateAccount } from '../services';
 import { templateVariables, validateTemplateContent, validateTemplateName } from '../templates';
 import { AI_PROVIDERS } from '../types';
 import { stepFlow, validateFlow } from './engine';
-import { createSeed, type MockDb } from './seed';
+import { createSeed, DEMO_API_HOST, DEMO_OPENAPI, type MockDb } from './seed';
 
 const STORAGE_KEY = 'botear-demo-v11';
 
@@ -375,13 +375,37 @@ export const backend = {
     persist();
   },
 
-  /** El documento manda sobre lo detectado antes; lo que cargó el usuario no se toca. */
-  detectApiEndpoints(userId: string, connectionId: string, document: string): { detected: number; skipped: number } {
+  /**
+   * El documento manda sobre lo detectado antes; lo que cargó el usuario no se toca. La demo no
+   * sale a internet: por URL solo encuentra el documento de su API de ejemplo.
+   */
+  detectApiEndpoints(userId: string, connectionId: string, source: OpenApiSource): DetectResult {
     const connection = getApiConnection(connectionId);
-    const result = withDetectedEndpoints(connection.endpoints, document, () => newId('ep'));
+    let document: string;
+    let url: string | null = null;
+    if ('url' in source) {
+      const start = (source.url.trim() || connection.baseUrl).replace(/\/+$/, '');
+      let host = '';
+      try {
+        host = new URL(start).host;
+      } catch {
+        throw new ApiError('invalid', 'Enter a valid URL that starts with https://.');
+      }
+      if (host !== DEMO_API_HOST) {
+        throw new ApiError('not_found', `No OpenAPI document found at ${start}. The demo only reaches its sample API: paste the document to try another one.`);
+      }
+      document = DEMO_OPENAPI;
+      url = `https://${DEMO_API_HOST}/openapi.json`;
+    } else {
+      document = source.document;
+    }
+    const result = withDetectedEndpoints(connection.endpoints, document, () => newId('ep'), {
+      baseUrl: connection.baseUrl,
+      documentUrl: url ?? undefined,
+    });
     connection.endpoints = result.endpoints;
     persist();
-    return { detected: result.detected, skipped: result.skipped };
+    return { detected: result.detected, skipped: result.skipped, url };
   },
 
   createTemplate(

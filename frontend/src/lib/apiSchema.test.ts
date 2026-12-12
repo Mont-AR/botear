@@ -120,6 +120,23 @@ describe('detectOpenApi', () => {
     expect(endpoints[0].response).toBeNull();
   });
 
+  it('ajusta las rutas a la URL base de la conexión', () => {
+    const paths = (doc: string, place: { baseUrl?: string; documentUrl?: string }) => detectOpenApi(doc, place).endpoints.map((item) => item.path);
+    // Rutas que ya incluyen la ruta base.
+    expect(paths(openapi({ '/api/v2/pokemon': get({ type: 'string' }) }), { baseUrl: 'https://h.example/api/v2' })).toEqual(['/pokemon']);
+    // `servers` con una ruta que la conexión no tiene.
+    const withServer = openapi({ '/props': get({ type: 'string' }) }, { servers: [{ url: '/api/v1' }] });
+    expect(paths(withServer, { baseUrl: 'https://h.example', documentUrl: 'https://h.example/openapi.json' })).toEqual(['/api/v1/props']);
+    expect(paths(withServer, { baseUrl: 'https://h.example/api/v1', documentUrl: 'https://h.example/openapi.json' })).toEqual(['/props']);
+    // Otro servidor, o sin datos de la conexión: queda igual.
+    const elsewhere = openapi({ '/props': get({ type: 'string' }) }, { servers: [{ url: 'https://other.example/v1' }] });
+    expect(paths(elsewhere, { baseUrl: 'https://h.example' })).toEqual(['/props']);
+    expect(paths(withServer, {})).toEqual(['/props']);
+    // Swagger 2 usa basePath.
+    const swagger = JSON.stringify({ swagger: '2.0', basePath: '/v2', paths: { '/a': { get: { responses: {} } } } });
+    expect(paths(swagger, { baseUrl: 'https://h.example' })).toEqual(['/v2/a']);
+  });
+
   it('termina con referencias circulares', () => {
     const { endpoints } = detectOpenApi(
       openapi(
