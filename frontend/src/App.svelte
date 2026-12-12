@@ -8,14 +8,12 @@
   import BotOverview from './pages/BotOverview.svelte';
   import BotSettings from './pages/BotSettings.svelte';
   import BotTemplates from './pages/BotTemplates.svelte';
+  import BusinessSettings from './pages/BusinessSettings.svelte';
   import Bots from './pages/Bots.svelte';
   import Conversations from './pages/Conversations.svelte';
   import FlowEditor from './pages/FlowEditor.svelte';
   import Flows from './pages/Flows.svelte';
-  import OrgSettings from './pages/OrgSettings.svelte';
   import Privacy from './pages/Privacy.svelte';
-  import Roles from './pages/Roles.svelte';
-  import Team from './pages/Team.svelte';
   import Welcome from './pages/Welcome.svelte';
 
   onMount(() => {
@@ -25,7 +23,6 @@
   const section = $derived(router.segments[0] ?? 'flows');
   const param = $derived(router.segments[1]);
   const botPage = $derived(router.segments[2]);
-  const user = $derived(store.ready ? store.data.user.id : '');
 </script>
 
 {#if section === 'privacy'}
@@ -35,7 +32,7 @@
 {:else if store.ready}
   <Shell>
     {#if section === 'flows' && param}
-      {#key `${param}:${user}`}
+      {#key param}
         <FlowEditor flowId={param} />
       {/key}
     {:else if section === 'flows'}
@@ -49,23 +46,15 @@
     {:else if section === 'bots' && botPage === 'templates'}
       <BotTemplates botId={param} />
     {:else if section === 'bots' && botPage === 'settings'}
-      {#key `${param}:${user}`}
+      {#key param}
         <BotSettings botId={param} />
       {/key}
-    {:else if section === 'organization' && param === 'settings'}
-      {#key user}
-        <OrgSettings />
-      {/key}
-    {:else if section === 'organization' && param === 'roles'}
-      {#key user}
-        <Roles />
-      {/key}
-    {:else if section === 'organization' && param === 'apis'}
+    {:else if section === 'settings' && (!param || param === 'general')}
+      <BusinessSettings />
+    {:else if section === 'settings' && param === 'apis'}
       <ApiConnections />
-    {:else if section === 'organization' && param === 'ai'}
+    {:else if section === 'settings' && param === 'ai'}
       <AiConnections />
-    {:else if section === 'organization' && (!param || param === 'team')}
-      <Team />
     {:else}
       <div class="page empty">
         <h2>We couldn't find this page</h2>

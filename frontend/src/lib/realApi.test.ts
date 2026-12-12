@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './errors';
 import { auth, realApi } from './realApi';
-import { OWNER_ROLE } from './types';
 
 type Call = { url: string; init: RequestInit };
 
@@ -22,8 +21,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('realApi', () => {
   it('arma el snapshot con los servicios', async () => {
     mockFetch({
-      'GET /api/me': { body: { user: { id: 'u1', name: 'Ana', email: 'a@b.c', role: 'owner' }, organization: { name: 'Org', timeZone: 'UTC' } } },
-      'GET /api/members': { body: { members: [{ id: 'u1', name: 'Ana', email: 'a@b.c', role: 'owner' }] } },
+      'GET /api/me': { body: { user: { id: 'u1', name: 'Ana', email: 'a@b.c' }, settings: { name: 'Panadería', timeZone: 'UTC' } } },
       'GET /api/flows': { body: { flows: [{ id: 'f1', name: 'Uno' }], examples: [{ id: 'ex', name: 'Ej' }] } },
       'GET /api/bots': { body: { bots: [] } },
       'GET /api/api-connections': { body: { connections: [{ id: 'api_1', name: 'Stock', baseUrl: 'https://x', authHeader: '', secretSet: false, endpoints: [] }] } },
@@ -36,11 +34,11 @@ describe('realApi', () => {
       },
     });
     const snapshot = await realApi.snapshot();
-    expect(snapshot.user.role).toBe(OWNER_ROLE);
+    expect(snapshot.user).toEqual({ id: 'u1', name: 'Ana', email: 'a@b.c' });
+    expect(snapshot.settings).toEqual({ name: 'Panadería', timeZone: 'UTC' });
     expect(snapshot.flowOptions).toEqual([{ id: 'f1', name: 'Uno' }]);
     expect(snapshot.examples).toHaveLength(1);
     expect(snapshot.messages[0].author).toEqual({ kind: 'human', userId: 'u1', name: 'Ana' });
-    expect(snapshot.roles).toEqual([]);
     expect(snapshot.apiConnections.map((item) => item.id)).toEqual(['api_1']);
     expect(snapshot.aiConnections.map((item) => item.id)).toEqual(['ai_1']);
   });
@@ -123,7 +121,7 @@ describe('realApi', () => {
   });
 
   it('lo que todavía no existe falla con un mensaje claro', async () => {
-    await expect(realApi.createRole({ name: 'x', description: '' })).rejects.toMatchObject({ code: 'invalid' });
+    await expect(realApi.syncTemplates('b1')).rejects.toMatchObject({ code: 'invalid' });
   });
 
   it('sin conexión dice que Botear no responde', async () => {

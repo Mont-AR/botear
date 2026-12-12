@@ -151,6 +151,7 @@ La bandeja con asesores humanos del frontend actual queda para una fase posterio
 - **Usuario local:** en una instalación local no hay invitaciones ni registro abierto. Solo se crea el usuario que usa el servicio, que es dueño de su organización. Sin correo obligatorio.
 - **Nube:** el mismo código con otra configuración. Registro abierto, varias organizaciones y miembros por invitación.
 - El modo se elige por configuración (`BOTEAR_MODE=local|cloud`), no por código distinto.
+- **Decisión del 12/12/2026:** organizaciones y equipos (miembros, roles y permisos) pasan a la versión en la nube, en el repositorio `Mont-AR/botear-cloud`. Botear local es para una sola persona: sin pantallas de equipo ni roles, y "Organización" pasa a "Ajustes" (nombre del negocio y zona horaria). `org_id` sigue en la base como clave interna para compartir el esquema con la nube. Esta decisión reemplaza lo dicho sobre roles y permisos en las secciones 3, 4 y 9 para la versión local.
 
 ## 11. Preguntas abiertas
 

@@ -5,7 +5,7 @@
   let { mode }: { mode: 'setup' | 'login' | 'offline' } = $props();
 
   let name = $state('');
-  let organization = $state('');
+  let businessName = $state('');
   let email = $state('');
   let password = $state('');
   let busy = $state(false);
@@ -19,7 +19,7 @@
     error = '';
     try {
       if (mode === 'setup') {
-        await auth.setup({ name, organization, email, password, timeZone });
+        await auth.setup({ name, businessName, email, password, timeZone });
       } else {
         await auth.login(email, password);
       }
@@ -41,7 +41,7 @@
       <button class="btn primary" onclick={() => store.init()}>Try again</button>
     {:else}
       {#if mode === 'setup'}
-        <p>Create the owner account for this installation. It stays on this computer.</p>
+        <p>Create your account for this installation. It stays on this computer.</p>
       {:else}
         <p>Sign in to continue.</p>
       {/if}
@@ -52,8 +52,8 @@
             <input bind:value={name} autocomplete="name" required />
           </label>
           <label class="field">
-            <span>Organization</span>
-            <input bind:value={organization} autocomplete="organization" required />
+            <span>Business name</span>
+            <input bind:value={businessName} autocomplete="organization" required />
           </label>
         {/if}
         <label class="field">

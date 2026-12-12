@@ -28,25 +28,27 @@ type App struct {
 	Mode string
 }
 
-// User es un miembro de la organización, sin su contraseña.
+// User es la persona que usa la instalación, sin su contraseña. El rol queda
+// interno: en la versión local siempre es el dueño.
 type User struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
-	Role  string `json:"role"`
+	Role  string `json:"-"`
 }
 
-// Organization son los datos de la organización.
-type Organization struct {
+// Settings son los datos del negocio. Se guardan en la tabla organizations,
+// que en la versión local es un único espacio de trabajo interno.
+type Settings struct {
 	Name     string `json:"name"`
 	TimeZone string `json:"timeZone"`
 }
 
 type session struct {
-	Token        string       `json:"token"`
-	ExpiresAt    time.Time    `json:"expiresAt"`
-	User         User         `json:"user"`
-	Organization Organization `json:"organization"`
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	User      User      `json:"user"`
+	Settings  Settings  `json:"settings"`
 }
 
 // Routes arma las rutas del servicio.
@@ -57,8 +59,7 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/setup", a.setup)
 	mux.HandleFunc("POST /v1/login", a.login)
 	mux.HandleFunc("GET /v1/me", svc.Authed(a.me))
-	mux.HandleFunc("GET /v1/members", svc.Authed(a.members))
-	mux.HandleFunc("PUT /v1/organization", svc.Authed(a.updateOrganization))
+	mux.HandleFunc("PUT /v1/settings", svc.Authed(a.updateSettings))
 	mux.HandleFunc("POST /internal/sessions/resolve", a.resolve)
 	mux.HandleFunc("POST /internal/sessions/revoke", a.revoke)
 	return mux
@@ -83,7 +84,7 @@ type setupInput struct {
 	Name         string `json:"name"`
 	Email        string `json:"email"`
 	Password     string `json:"password"`
-	Organization string `json:"organization"`
+	BusinessName string `json:"businessName"`
 	TimeZone     string `json:"timeZone"`
 }
 
@@ -102,7 +103,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 	if !svc.Decode(w, r, &in) {
 		return
 	}
-	in.Name, in.Organization = strings.TrimSpace(in.Name), strings.TrimSpace(in.Organization)
+	in.Name, in.BusinessName = strings.TrimSpace(in.Name), strings.TrimSpace(in.BusinessName)
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
 	if in.TimeZone == "" {
 		in.TimeZone = "UTC"
@@ -115,8 +116,8 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 	case in.Name == "":
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your name.")
 		return
-	case in.Organization == "":
-		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter the organization name.")
+	case in.BusinessName == "":
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your business name.")
 		return
 	case !validEmail(in.Email):
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter a valid email.")
@@ -148,7 +149,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	orgID, userID := svc.NewID("org"), svc.NewID("u")
-	if _, err := tx.Exec(ctx, `INSERT INTO organizations (id, name, time_zone) VALUES ($1, $2, $3)`, orgID, in.Organization, in.TimeZone); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO organizations (id, name, time_zone) VALUES ($1, $2, $3)`, orgID, in.BusinessName, in.TimeZone); err != nil {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not create the account.")
 		return
 	}
@@ -167,7 +168,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.User = User{ID: userID, Name: in.Name, Email: in.Email, Role: "owner"}
-	s.Organization = Organization{Name: in.Organization, TimeZone: in.TimeZone}
+	s.Settings = Settings{Name: in.BusinessName, TimeZone: in.TimeZone}
 	svc.JSON(w, http.StatusCreated, s)
 }
 
@@ -199,7 +200,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	var u User
 	var hash, orgID string
-	var org Organization
+	var org Settings
 	err := a.DB.QueryRow(ctx, `SELECT u.id, u.name, u.email, u.role, u.password_hash, o.id, o.name, o.time_zone
 		FROM users u JOIN organizations o ON o.id = u.org_id WHERE u.email = $1`, email).
 		Scan(&u.ID, &u.Name, &u.Email, &u.Role, &hash, &orgID, &org.Name, &org.TimeZone)
@@ -228,7 +229,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not sign in.")
 		return
 	}
-	s.User, s.Organization = u, org
+	s.User, s.Settings = u, org
 	svc.JSON(w, http.StatusOK, s)
 }
 
@@ -270,7 +271,7 @@ func (a *App) revoke(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) me(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	var u User
-	var org Organization
+	var org Settings
 	err := a.DB.QueryRow(r.Context(), `SELECT u.id, u.name, u.email, u.role, o.name, o.time_zone
 		FROM users u JOIN organizations o ON o.id = u.org_id WHERE u.id = $1 AND u.org_id = $2`, id.UserID, id.OrgID).
 		Scan(&u.ID, &u.Name, &u.Email, &u.Role, &org.Name, &org.TimeZone)
@@ -278,39 +279,21 @@ func (a *App) me(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		svc.Error(w, http.StatusUnauthorized, svc.CodeUnauthorized, "Sign in to continue.")
 		return
 	}
-	svc.JSON(w, http.StatusOK, map[string]any{"user": u, "organization": org})
+	svc.JSON(w, http.StatusOK, map[string]any{"user": u, "settings": org})
 }
 
-func (a *App) members(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	rows, err := a.DB.Query(r.Context(), `SELECT id, name, email, role FROM users WHERE org_id = $1 ORDER BY created_at`, id.OrgID)
-	if err != nil {
-		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not read the members.")
-		return
-	}
-	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (User, error) {
-		var u User
-		err := row.Scan(&u.ID, &u.Name, &u.Email, &u.Role)
-		return u, err
-	})
-	if err != nil {
-		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not read the members.")
-		return
-	}
-	svc.JSON(w, http.StatusOK, map[string]any{"members": members})
-}
-
-func (a *App) updateOrganization(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+func (a *App) updateSettings(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if !id.IsOwner() {
-		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Only the owner can change the organization.")
+		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Only the owner can change the settings.")
 		return
 	}
-	var in Organization
+	var in Settings
 	if !svc.Decode(w, r, &in) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The organization needs a name.")
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your business name.")
 		return
 	}
 	if _, err := time.LoadLocation(in.TimeZone); err != nil || in.TimeZone == "" {
@@ -318,7 +301,7 @@ func (a *App) updateOrganization(w http.ResponseWriter, r *http.Request, id svc.
 		return
 	}
 	if _, err := a.DB.Exec(r.Context(), `UPDATE organizations SET name = $1, time_zone = $2 WHERE id = $3`, in.Name, in.TimeZone, id.OrgID); err != nil {
-		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not save the organization.")
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not save the settings.")
 		return
 	}
 	svc.JSON(w, http.StatusOK, in)

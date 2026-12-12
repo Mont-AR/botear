@@ -3,8 +3,7 @@
 import type { Api, SetupInput } from './api';
 import { withDetectedEndpoints, withEndpoint, withoutEndpoint } from './apiEndpoints';
 import { ApiError } from './errors';
-import { OWNER_ROLE } from './types';
-import type { AiConnection, ApiConnection, ApiEndpoint, Bot, Conversation, Flow, Message, Organization, Snapshot, User } from './types';
+import type { AiConnection, ApiConnection, ApiEndpoint, Bot, Conversation, Flow, Message, Settings, Snapshot, User } from './types';
 
 const BASE = '/api';
 
@@ -64,15 +63,6 @@ async function connection(connectionId: string): Promise<ApiConnection> {
 const saveEndpoints = (connectionId: string, endpoints: ApiEndpoint[]) =>
   request<ApiConnection>('PUT', `/api-connections/${id(connectionId)}/endpoints`, { endpoints });
 
-interface ServerUser {
-  id: string;
-  name: string;
-  email: string;
-  role: string | null;
-}
-
-const toUser = (user: ServerUser): User => ({ ...user, role: user.role === 'owner' ? OWNER_ROLE : user.role });
-
 export const auth = {
   status: () => request<{ needsSetup: boolean; mode: string }>('GET', '/setup'),
   setup: async (input: SetupInput) => {
@@ -87,31 +77,26 @@ export const auth = {
 };
 
 async function snapshot(): Promise<Snapshot> {
-  const [me, team, flows, bots, inbox, apis, ais] = await Promise.all([
-    request<{ user: ServerUser; organization: Organization }>('GET', '/me'),
-    request<{ members: ServerUser[] }>('GET', '/members'),
+  const [me, flows, bots, inbox, apis, ais] = await Promise.all([
+    request<{ user: User; settings: Settings }>('GET', '/me'),
     request<{ flows: Flow[]; examples: Flow[] }>('GET', '/flows'),
     request<{ bots: Bot[] }>('GET', '/bots'),
     request<{ conversations: Conversation[]; messages: Message[] }>('GET', '/conversations'),
     request<{ connections: ApiConnection[] }>('GET', '/api-connections'),
     request<{ connections: AiConnection[] }>('GET', '/ai-connections'),
   ]);
-  const members = team.members.map(toUser);
-  const names = new Map(members.map((member) => [member.id, member.name]));
+  const user: User = { id: me.user.id, name: me.user.name, email: me.user.email };
   return {
-    user: toUser(me.user),
-    organization: me.organization,
-    roles: [],
-    members,
+    user,
+    settings: me.settings,
     examples: flows.examples,
     flows: flows.flows,
     flowOptions: flows.flows.map((flow) => ({ id: flow.id, name: flow.name })),
     bots: bots.bots,
     conversations: inbox.conversations,
+    // La única persona que responde es quien instaló Botear.
     messages: inbox.messages.map((message) =>
-      message.author.kind === 'human'
-        ? { ...message, author: { ...message.author, name: names.get(message.author.userId) ?? 'Team member' } }
-        : message,
+      message.author.kind === 'human' ? { ...message, author: { ...message.author, name: user.name } } : message,
     ),
     apiConnections: apis.connections,
     aiConnections: ais.connections,
@@ -129,16 +114,9 @@ export const realApi: Api = {
 
   snapshot,
 
-  updateOrganization: async (changes) => {
-    await request('PUT', '/organization', changes);
+  updateSettings: async (changes) => {
+    await request('PUT', '/settings', changes);
   },
-  addMember: unavailable,
-  removeMember: unavailable,
-  setMemberRole: unavailable,
-  createRole: unavailable,
-  updateRole: unavailable,
-  deleteRole: unavailable,
-  saveRoleAccess: unavailable,
 
   createFlow: (name) => request('POST', '/flows', { name }),
   saveFlow: (flowId, changes) => request('PUT', `/flows/${id(flowId)}`, changes),
@@ -203,7 +181,6 @@ export const realApi: Api = {
   deleteTemplate: unavailable,
   syncTemplates: unavailable,
 
-  assignConversation: unavailable,
   takeOverConversation: async (conversationId) => {
     await request('POST', `/conversations/${id(conversationId)}/take-over`);
   },

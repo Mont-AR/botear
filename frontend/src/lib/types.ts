@@ -1,46 +1,14 @@
 // Contrato de datos entre el frontend y la API.
 
-export const RESOURCES = ['flows', 'bots', 'conversations'] as const;
-export const ACTIONS = ['view', 'create', 'edit', 'delete'] as const;
-
-export type Resource = (typeof RESOURCES)[number];
-export type Action = (typeof ACTIONS)[number];
-export type Permission = `${Resource}.${Action}`;
-
-export const ALL_PERMISSIONS: Permission[] = RESOURCES.flatMap((resource) =>
-  ACTIONS.map((action) => `${resource}.${action}` as const),
-);
-
-/** El dueño es fijo: tiene todos los permisos en todos los bots, así que no se configura. */
-export const OWNER_ROLE = 'owner';
-
-/** Qué puede hacer un rol. */
-export interface RoleAccess {
-  /** Los que valen para toda la organización: flujos y bots. */
-  permissions: Permission[];
-  /** Sobre conversaciones, en cualquier bot sin permisos propios. Incluye a los que se creen después. */
-  conversationDefault: Permission[];
-  /** Sobre conversaciones, propios de cada bot. Reemplazan a `conversationDefault` en ese bot. */
-  conversationOverrides: Record<string, Permission[]>;
-}
-
-/** Los permisos los define la app; los roles los crea el dueño. */
-export interface Role extends RoleAccess {
-  id: string;
-  name: string;
-  description: string;
-}
-
+/** Botear local es para una sola persona: quien instaló Botear. */
 export interface User {
   id: string;
   name: string;
   email: string;
-  /** `OWNER_ROLE` o el id de un rol. `null` indica que todavía no tiene: no tiene permisos. */
-  role: string | null;
 }
 
-/** Cada instalación tiene una sola organización. */
-export interface Organization {
+/** Los datos del negocio. */
+export interface Settings {
   name: string;
   /** Zona horaria IANA con la que se muestran las fechas. */
   timeZone: string;
@@ -283,8 +251,6 @@ export interface Conversation {
   /** Lo guardado por el flujo: respuestas del contacto y resultados de APIs. */
   variables: Record<string, unknown>;
   handledBy: ConversationHandler;
-  /** Asesor asignado. Puede haberlo mientras atiende el bot. */
-  assignedTo: string | null;
   lastInboundAt: number | null;
 }
 
@@ -323,27 +289,18 @@ export interface SimulationResult {
   trace: string[];
 }
 
-/** Todo lo que necesita ver un usuario. */
+/** Todo lo que se muestra en la app. */
 export interface Snapshot {
   user: User;
-  organization: Organization;
-  /** Sin el dueño, que es fijo. */
-  roles: Role[];
-  members: User[];
+  settings: Settings;
   examples: Flow[];
-  /** Vacío sin `flows.view`. */
   flows: Flow[];
-  /** Nombres de los flujos para conectar a un bot. Vacío sin `bots.view`. */
+  /** Nombres de los flujos para conectar a un bot. */
   flowOptions: { id: string; name: string }[];
-  /** Vacío sin `bots.view` ni `conversations.view`. */
   bots: Bot[];
-  /** Vacío sin `conversations.view`. */
   conversations: Conversation[];
   messages: Message[];
-  /** Vacío sin `flows.view`. */
   apiConnections: ApiConnection[];
-  /** Vacío sin `flows.view`. */
   aiConnections: AiConnection[];
-  /** Vacío sin `bots.view`. */
   templates: MessageTemplate[];
 }

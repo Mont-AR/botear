@@ -13,7 +13,6 @@
   let replies = $state<Record<string, string>>({});
 
   const connections = $derived(store.data.aiConnections);
-  const canSee = $derived(store.can('flows.view'));
   const provider = (id: AiProviderId) => AI_PROVIDERS.find((item) => item.id === id) ?? AI_PROVIDERS[0];
   const current = $derived(draft ? provider(draft.provider) : null);
 
@@ -57,60 +56,45 @@
       <h1>AI connections</h1>
       <p>The AI that answers in AI steps of your flows and helps you build flows by chat. Keys stay here and never appear in a flow.</p>
     </div>
-    {#if store.isOwner}
-      <button class="btn primary" onclick={() => open()}>Add connection</button>
-    {/if}
+    <button class="btn primary" onclick={() => open()}>Add connection</button>
   </div>
 
-  {#if !canSee}
+  {#if connections.length === 0}
     <div class="card empty">
-      <h2>You don't have permission to view AI connections</h2>
-      <p>Ask the organization owner for access.</p>
+      <h2>No AI connections yet</h2>
+      <p>Connect Claude, ChatGPT, DeepSeek or a model running in LM Studio.</p>
     </div>
   {:else}
-    {#if !store.isOwner}
-      <p class="notice intro">Only the owner can change AI connections.</p>
-    {/if}
-
-    {#if connections.length === 0}
-      <div class="card empty">
-        <h2>No AI connections yet</h2>
-        <p>Connect Claude, ChatGPT, DeepSeek or a model running in LM Studio.</p>
-      </div>
-    {:else}
-      <div class="connections">
-        {#each connections as connection (connection.id)}
-          <section class="card connection" aria-label={connection.name}>
-            <header>
-              <div class="title">
-                <h2>{connection.name}</h2>
-                <p class="meta">{provider(connection.provider).name} · <code>{connection.model}</code></p>
-                {#if connection.baseUrl !== provider(connection.provider).defaultUrl}
-                  <p class="meta">{connection.baseUrl}</p>
-                {/if}
-              </div>
-              {#if connection.secretSet}
-                <span class="badge ok"><span class="dot"></span>Key saved</span>
-              {:else if provider(connection.provider).keyRequired}
-                <span class="badge">No key</span>
+    <div class="connections">
+      {#each connections as connection (connection.id)}
+        <section class="card connection" aria-label={connection.name}>
+          <header>
+            <div class="title">
+              <h2>{connection.name}</h2>
+              <p class="meta">{provider(connection.provider).name} · <code>{connection.model}</code></p>
+              {#if connection.baseUrl !== provider(connection.provider).defaultUrl}
+                <p class="meta">{connection.baseUrl}</p>
               {/if}
-              {#if store.isOwner}
-                <span class="buttons">
-                  <button class="btn small" aria-label={`Test ${connection.name}`} disabled={testing === connection.id} onclick={() => test(connection)}>
-                    {testing === connection.id ? 'Testing…' : 'Test'}
-                  </button>
-                  <button class="btn small" aria-label={`Edit ${connection.name}`} onclick={() => open(connection)}>Edit</button>
-                  <button class="btn small ghost" aria-label={`Delete ${connection.name}`} onclick={() => (removing = connection)}>Delete</button>
-                </span>
-              {/if}
-            </header>
-            {#if replies[connection.id]}
-              <p class="reply"><span class="hint">The model answered:</span> {replies[connection.id]}</p>
+            </div>
+            {#if connection.secretSet}
+              <span class="badge ok"><span class="dot"></span>Key saved</span>
+            {:else if provider(connection.provider).keyRequired}
+              <span class="badge">No key</span>
             {/if}
-          </section>
-        {/each}
-      </div>
-    {/if}
+            <span class="buttons">
+              <button class="btn small" aria-label={`Test ${connection.name}`} disabled={testing === connection.id} onclick={() => test(connection)}>
+                {testing === connection.id ? 'Testing…' : 'Test'}
+              </button>
+              <button class="btn small" aria-label={`Edit ${connection.name}`} onclick={() => open(connection)}>Edit</button>
+              <button class="btn small ghost" aria-label={`Delete ${connection.name}`} onclick={() => (removing = connection)}>Delete</button>
+            </span>
+          </header>
+          {#if replies[connection.id]}
+            <p class="reply"><span class="hint">The model answered:</span> {replies[connection.id]}</p>
+          {/if}
+        </section>
+      {/each}
+    </div>
   {/if}
 </div>
 
@@ -176,7 +160,6 @@
 {/if}
 
 <style>
-  .intro { margin-bottom: 1rem; }
   .connections { display: grid; gap: 1rem; }
   .connection { overflow: hidden; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.9rem 1rem; }

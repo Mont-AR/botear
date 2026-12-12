@@ -13,8 +13,6 @@
 
   const bots = $derived(store.data.bots);
   const flows = $derived(store.data.flowOptions);
-  const canView = $derived(store.can('bots.view'));
-  const canCreate = $derived(store.can('bots.create'));
   const flowName = (id: string) => flows.find((flow) => flow.id === id)?.name ?? 'Unknown flow';
 
   function openCreate() {
@@ -38,17 +36,10 @@
       <h1>Bots</h1>
       <p>A bot connects a flow to a service. Each bot uses one service and one flow.</p>
     </div>
-    {#if canCreate}
-      <button class="btn primary" disabled={flows.length === 0} onclick={openCreate}>Create bot</button>
-    {/if}
+    <button class="btn primary" disabled={flows.length === 0} onclick={openCreate}>Create bot</button>
   </div>
 
-  {#if !canView}
-    <div class="card empty">
-      <h2>You don't have permission to view bots</h2>
-      <p>Ask the organization owner for access.</p>
-    </div>
-  {:else if bots.length === 0}
+  {#if bots.length === 0}
     <div class="card empty">
       <h2>No bots yet</h2>
       <p>{flows.length === 0 ? 'Create a flow first so you can connect it.' : 'Create one and connect it to your flow.'}</p>

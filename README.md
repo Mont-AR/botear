@@ -26,7 +26,7 @@ make down              # baja los servicios (los datos quedan)
 make reset             # borra los datos locales (pide confirmación)
 ```
 
-Después abrí http://localhost:8080 (o el puerto de `BOTEAR_PORT` en `.env`). La primera vez te pide crear la cuenta del dueño y la organización.
+Después abrí http://localhost:8080 (o el puerto de `BOTEAR_PORT` en `.env`). La primera vez te pide crear tu cuenta y el nombre de tu negocio.
 
 Para trabajar en el frontend con recarga en caliente, con los servicios levantados:
 
@@ -42,7 +42,7 @@ Sin `VITE_API_MODE=real`, `npm run dev` abre la demo con backend simulado.
 No hace falta una dirección pública: sin `BOTEAR_PUBLIC_URL`, Botear le pregunta a Telegram por mensajes nuevos cada pocos segundos.
 
 1. En Telegram, abrí @BotFather, mandá `/newbot` y seguí los pasos. Te da el token del bot.
-2. `make up` y abrí http://localhost:8080. La primera vez creá tu cuenta y la organización.
+2. `make up` y abrí http://localhost:8080. La primera vez creá tu cuenta y poné el nombre de tu negocio.
 3. En **Flows**, tocá **Create flow**, armá el flujo y tocá **Save**.
 4. En **Bots**, tocá **Create bot**, elegí **Telegram** y el flujo.
 5. En la configuración del bot, pegá el token en **Bot token**, tocá **Save connection** y después **Test connection**. Tiene que decir que se conectó y mostrar el usuario del bot.

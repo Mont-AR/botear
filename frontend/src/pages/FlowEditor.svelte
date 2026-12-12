@@ -26,9 +26,8 @@
   let confirmingDelete = $state(false);
 
   const isExample = $derived(!!flow?.isExample);
-  const readonly = $derived(isExample || !store.can('flows.edit'));
-  const canDuplicate = $derived(store.can('flows.create'));
-  const canDelete = $derived(!isExample && store.can('flows.delete'));
+  const readonly = $derived(isExample);
+  const canDelete = $derived(!isExample);
   const issues = $derived(validateFlow(definition));
   const dirty = $derived(JSON.stringify([name, definition]) !== savedSnapshot);
   const selected = $derived(selectedId ? (definition.nodes[selectedId] ?? null) : null);
@@ -196,9 +195,7 @@
         {#if dirty}<span class="badge warn">Unsaved</span>{:else}<span class="badge ok">Saved</span>{/if}
       {/if}
       <div class="actions">
-        {#if canDuplicate}
-          <button class="btn" onclick={duplicate}>{isExample ? 'Copy to my flows' : 'Duplicate'}</button>
-        {/if}
+        <button class="btn" onclick={duplicate}>{isExample ? 'Copy to my flows' : 'Duplicate'}</button>
         {#if !readonly}
           <button class="btn primary" disabled={!dirty || issues.length > 0 || !name.trim()} onclick={save}>Save</button>
         {/if}
@@ -265,7 +262,7 @@
                   {/each}
                 </select>
                 {#if connections.length === 0}
-                  <span class="hint">The owner adds connections in Organization &gt; API connections.</span>
+                  <span class="hint">Add connections in Settings &gt; API connections.</span>
                 {:else}
                   {@const connection = connections.find((item) => item.id === selected.connectionId)}
                   {#if connection}<span class="hint">{connection.baseUrl}</span>{/if}
@@ -403,7 +400,7 @@
                   {/each}
                 </select>
                 {#if aiConnections.length === 0}
-                  <span class="hint">The owner adds connections in Organization &gt; AI connections.</span>
+                  <span class="hint">Add connections in Settings &gt; AI connections.</span>
                 {:else}
                   {@const connection = aiConnections.find((item) => item.id === selected.connectionId)}
                   {#if connection}<span class="hint">{connection.model}</span>{/if}

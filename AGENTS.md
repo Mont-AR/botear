@@ -57,7 +57,7 @@ Antes de abrir un PR, corre `npm test` y `npm run check` si tocaste el frontend.
 | Qué | Dónde |
 |---|---|
 | Requisitos e historias | `docs/PRD.md` |
-| Roles, permisos y formato de flujo | `PROYECTO.md`, secciones 6 y 7 |
+| Formato de flujo | `PROYECTO.md`, sección 7 (roles y permisos: solo en `Mont-AR/botear-cloud`) |
 | Llamadas del frontend al backend | `frontend/src/lib/api.ts` |
 | Motor de flujos actual (referencia) | `frontend/src/lib/mock/engine.ts` |
 | Tipos del dominio | `frontend/src/lib/types.ts` |

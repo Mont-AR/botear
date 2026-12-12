@@ -12,7 +12,7 @@
 | Ruta | Va a |
 |---|---|
 | `GET/POST /api/setup`, `POST /api/login`, `POST /api/logout` | `users` (crean o borran la cookie) |
-| `/api/me`, `/api/members`, `/api/organization` | `users` |
+| `/api/me`, `/api/settings` | `users` |
 | `/api/flows/...` | `flows` |
 | `/api/bots/...`, `/api/services` | `bots` |
 | `/api/conversations/...` | `conversations` |

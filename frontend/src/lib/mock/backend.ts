@@ -1,5 +1,5 @@
-// Backend simulado. Aplica las mismas reglas que tendrá `flows`, incluida la
-// validación de permisos, y guarda los datos en el navegador.
+// Backend simulado. Aplica las mismas reglas que los servicios y guarda los datos
+// en el navegador. Como Botear local, es para una sola persona.
 import type {
   AiConnection,
   AiConnectionInput,
@@ -15,25 +15,21 @@ import type {
   FlowDefinition,
   Message,
   MessageTemplate,
-  Organization,
-  Permission,
-  Role,
-  RoleAccess,
   ServiceId,
+  Settings,
   Snapshot,
   SimulationResult,
   SimulationState,
   TemplateContent,
 } from '../types';
 import { withDetectedEndpoints, withEndpoint, withoutEndpoint } from '../apiEndpoints';
-import { MAX_ROLE_NAME, normalizeAccess, roleCanOnBot, roleHas } from '../permissions';
 import { SERVICES, templateAccount } from '../services';
 import { templateVariables, validateTemplateContent, validateTemplateName } from '../templates';
-import { AI_PROVIDERS, OWNER_ROLE } from '../types';
+import { AI_PROVIDERS } from '../types';
 import { stepFlow, validateFlow } from './engine';
 import { createSeed, type MockDb } from './seed';
 
-const STORAGE_KEY = 'botear-demo-v10';
+const STORAGE_KEY = 'botear-demo-v11';
 
 import { ApiError } from '../errors';
 
@@ -75,65 +71,6 @@ const getTemplate = (id: string) => find(db.templates.find((template) => templat
 const getAiConnection = (id: string) => find(db.aiConnections.find((item) => item.id === id), 'the AI connection');
 const getApiConnection = (id: string) => find(db.apiConnections.find((item) => item.id === id), 'the API connection');
 const getUser = (id: string) => find(db.users.find((user) => user.id === id), 'the user');
-
-/** Los permisos de un usuario salen siempre de su rol. */
-function hasPermission(userId: string, permission: Permission): boolean {
-  return roleHas(db.roles, getUser(userId).role, permission);
-}
-
-const canOnBot = (userId: string, permission: Permission, botId: string) =>
-  roleCanOnBot(db.roles, getUser(userId).role, permission, botId);
-
-function requirePermission(userId: string, permission: Permission): void {
-  if (!hasPermission(userId, permission)) {
-    throw new ApiError('forbidden', "You don't have permission to do this.");
-  }
-}
-
-/** Los permisos de conversaciones se definen por cada bot. */
-function requireOnBot(userId: string, permission: Permission, botId: string): void {
-  if (!canOnBot(userId, permission, botId)) {
-    throw new ApiError('forbidden', "You don't have permission to do this on this bot.");
-  }
-}
-
-function requireOwner(userId: string): void {
-  if (getUser(userId).role !== OWNER_ROLE) {
-    throw new ApiError('forbidden', 'Only the organization owner can do this.');
-  }
-}
-
-/** El rol tiene que existir. El del dueño no se asigna. */
-function assignableRole(role: string | null): string | null {
-  if (role === OWNER_ROLE) throw new ApiError('invalid', "The owner's role can't be changed or assigned.");
-  if (role !== null && !db.roles.some((item) => item.id === role)) throw new ApiError('invalid', "That role doesn't exist.");
-  return role;
-}
-
-/**
- * Un asesor puede perder el acceso a un bot. Sus conversaciones vuelven a esperar a un
- * asesor, porque si no el contacto queda sin respuesta: el bot no contesta y él no puede.
- */
-function releaseLostAssignments(): void {
-  for (const conversation of db.conversations) {
-    if (!conversation.assignedTo) continue;
-    const assignee = db.users.find((user) => user.id === conversation.assignedTo);
-    if (assignee && roleCanOnBot(db.roles, assignee.role, 'conversations.create', conversation.botId)) continue;
-    conversation.assignedTo = null;
-    if (conversation.handledBy === 'agent') conversation.handledBy = 'waiting';
-  }
-}
-
-function roleDetails(input: { name: string; description: string }, roleId: string | null) {
-  const name = input.name.trim();
-  if (!name) throw new ApiError('invalid', 'The role needs a name.');
-  if (name.length > MAX_ROLE_NAME) throw new ApiError('invalid', `Keep the role name under ${MAX_ROLE_NAME} characters.`);
-  const taken = (other: string) => other.toLowerCase() === name.toLowerCase();
-  if (taken('Owner') || db.roles.some((role) => role.id !== roleId && taken(role.name))) {
-    throw new ApiError('conflict', 'A role with that name already exists.');
-  }
-  return { name, description: input.description.trim() };
-}
 
 /** Un token para el webhook. `getRandomValues` también existe fuera de HTTPS, a diferencia de `randomUUID`. */
 function newWebhookToken(): string {
@@ -247,119 +184,28 @@ export const backend = {
   },
 
   snapshot(userId: string): Snapshot {
-    const user = getUser(userId);
-    const can = (permission: Permission) => hasPermission(userId, permission);
-    const ownFlows = db.flows.filter((flow) => !flow.isExample);
-    const canSeeBots = can('bots.view');
-    // Quien solo ve las conversaciones de un bot no recibe sus datos de conexión.
-    const bots = db.bots
-      .filter((bot) => canSeeBots || canOnBot(userId, 'conversations.view', bot.id))
-      .map((bot) =>
-        canSeeBots
-          ? bot
-          : { ...bot, connection: { values: {}, secretsSet: [], status: bot.connection.status, address: null, webhookToken: '' } },
-      );
-    const conversations = db.conversations.filter((item) => canOnBot(userId, 'conversations.view', item.botId));
-    const conversationIds = conversations.map((item) => item.id);
     return {
-      user,
-      organization: db.organization,
-      roles: db.roles,
-      members: db.users,
+      user: getUser(userId),
+      settings: db.settings,
       examples: db.flows.filter((flow) => flow.isExample),
-      flows: can('flows.view') ? ownFlows : [],
-      flowOptions: canSeeBots ? ownFlows.map(({ id, name }) => ({ id, name })) : [],
-      bots,
-      conversations,
-      messages: db.messages.filter((message) => conversationIds.includes(message.conversationId)),
-      apiConnections: can('flows.view') ? db.apiConnections : [],
-      aiConnections: can('flows.view') ? db.aiConnections : [],
-      templates: canSeeBots ? db.templates : [],
+      flows: db.flows.filter((flow) => !flow.isExample),
+      flowOptions: db.flows.filter((flow) => !flow.isExample).map(({ id, name }) => ({ id, name })),
+      bots: db.bots,
+      conversations: db.conversations,
+      messages: db.messages,
+      apiConnections: db.apiConnections,
+      aiConnections: db.aiConnections,
+      templates: db.templates,
     };
   },
 
-  updateOrganization(userId: string, changes: Organization): void {
-    requireOwner(userId);
-    if (!changes.name.trim()) throw new ApiError('invalid', 'The organization needs a name.');
-    db.organization = { name: changes.name.trim(), timeZone: changes.timeZone };
-    persist();
-  },
-
-  addMember(userId: string, input: { name: string; email: string; role: string | null }): void {
-    requireOwner(userId);
-    const email = input.email.trim().toLowerCase();
-    if (!input.name.trim()) throw new ApiError('invalid', 'The member needs a name.');
-    if (!/^\S+@\S+\.\S+$/.test(email)) throw new ApiError('invalid', 'Enter a valid email address.');
-    assignableRole(input.role);
-    if (db.users.some((user) => user.email === email)) {
-      throw new ApiError('conflict', 'A member with that email already exists.');
-    }
-    db.users.push({ id: newId('u'), name: input.name.trim(), email, role: input.role });
-    persist();
-  },
-
-  removeMember(userId: string, memberId: string): void {
-    requireOwner(userId);
-    if (getUser(memberId).role === OWNER_ROLE) throw new ApiError('invalid', "The owner can't be removed.");
-    db.users = db.users.filter((user) => user.id !== memberId);
-    releaseLostAssignments();
-    persist();
-  },
-
-  setMemberRole(userId: string, memberId: string, role: string | null): void {
-    requireOwner(userId);
-    const member = getUser(memberId);
-    assignableRole(member.role);
-    member.role = assignableRole(role);
-    releaseLostAssignments();
-    persist();
-  },
-
-  /** Un rol nuevo no puede hacer nada hasta que el dueño le asigne permisos. */
-  createRole(userId: string, input: { name: string; description: string }): Role {
-    requireOwner(userId);
-    const role: Role = { id: newId('r'), ...roleDetails(input, null), permissions: [], conversationDefault: [], conversationOverrides: {} };
-    db.roles.push(role);
-    persist();
-    return role;
-  },
-
-  updateRole(userId: string, roleId: string, input: { name: string; description: string }): void {
-    requireOwner(userId);
-    const role = find(db.roles.find((item) => item.id === roleId), 'the role');
-    Object.assign(role, roleDetails(input, roleId));
-    persist();
-  },
-
-  deleteRole(userId: string, roleId: string): void {
-    requireOwner(userId);
-    find(db.roles.find((item) => item.id === roleId), 'the role');
-    const members = db.users.filter((user) => user.role === roleId).length;
-    if (members > 0) throw new ApiError('conflict', 'Change the role of its members before deleting it.');
-    db.roles = db.roles.filter((item) => item.id !== roleId);
-    persist();
-  },
-
-  /** Cambia los permisos de los roles incluidos, incluidos los de conversaciones por bot. Aplica a todos los usuarios con ese rol. */
-  saveRoleAccess(userId: string, changes: Record<string, Partial<RoleAccess>>): void {
-    requireOwner(userId);
-    const next = Object.entries(changes).map(([roleId, access]) => {
-      const role = db.roles.find((item) => item.id === roleId);
-      if (!role) throw new ApiError('invalid', "That role can't be changed.");
-      if (Object.keys(access.conversationOverrides ?? {}).some((id) => !db.bots.some((bot) => bot.id === id))) {
-        throw new ApiError('invalid', "One of those bots doesn't exist.");
-      }
-      return { role, access };
-    });
-    for (const { role, access } of next) {
-      Object.assign(role, normalizeAccess({ ...role, ...access }));
-    }
-    releaseLostAssignments();
+  updateSettings(changes: Settings): void {
+    if (!changes.name.trim()) throw new ApiError('invalid', 'Enter your business name.');
+    db.settings = { name: changes.name.trim(), timeZone: changes.timeZone };
     persist();
   },
 
   createFlow(userId: string, name: string): Flow {
-    requirePermission(userId, 'flows.create');
     if (!name.trim()) throw new ApiError('invalid', 'The flow needs a name.');
     const flow: Flow = {
       id: newId('f'),
@@ -392,7 +238,6 @@ export const backend = {
   saveFlow(userId: string, flowId: string, changes: { name: string; definition: FlowDefinition }): Flow {
     const flow = getFlow(flowId);
     if (flow.isExample) throw new ApiError('forbidden', 'Example flows are read-only.');
-    requirePermission(userId, 'flows.edit');
     if (!changes.name.trim()) throw new ApiError('invalid', 'The flow needs a name.');
     assertValid(changes.definition);
     for (const node of Object.values(changes.definition.nodes)) {
@@ -406,7 +251,6 @@ export const backend = {
   },
 
   duplicateFlow(userId: string, flowId: string): Flow {
-    requirePermission(userId, 'flows.create');
     const source = getFlow(flowId);
     const flow: Flow = {
       ...structuredClone(source),
@@ -424,7 +268,6 @@ export const backend = {
   deleteFlow(userId: string, flowId: string): void {
     const flow = getFlow(flowId);
     if (flow.isExample) throw new ApiError('forbidden', "Example flows can't be deleted.");
-    requirePermission(userId, 'flows.delete');
     if (db.bots.some((item) => item.flowId === flowId)) {
       throw new ApiError('conflict', "This flow can't be deleted because a bot uses it.");
     }
@@ -438,13 +281,11 @@ export const backend = {
     return stepFlow(definition, state, input, apiMode);
   },
 
-  /** La URL no se puede apuntar a otro servidor sin que lo decida el dueño: por eso solo él las administra. */
   saveApiConnection(
     userId: string,
     connectionId: string | null,
     input: { name: string; baseUrl: string; authHeader: string; secret: string },
   ): ApiConnection {
-    requireOwner(userId);
     const existing = connectionId ? getApiConnection(connectionId) : null;
     const values = apiConnectionInput(input, !!existing?.secretSet);
     // Otro servidor no recibe el secreto del anterior: hay que cargarlo de nuevo.
@@ -463,7 +304,6 @@ export const backend = {
   },
 
   deleteApiConnection(userId: string, connectionId: string): void {
-    requireOwner(userId);
     getApiConnection(connectionId);
     const used = db.flows.find(
       (flow) => !flow.isExample && Object.values(flow.definition.nodes).some((node) => node.kind === 'api' && node.connectionId === connectionId),
@@ -474,7 +314,6 @@ export const backend = {
   },
 
   saveAiConnection(userId: string, connectionId: string | null, input: AiConnectionInput): AiConnection {
-    requireOwner(userId);
     const existing = connectionId ? getAiConnection(connectionId) : null;
     const values = aiConnectionInput(input, !!existing?.secretSet);
     // Otro servidor no recibe la clave del anterior: hay que cargarla de nuevo.
@@ -493,7 +332,6 @@ export const backend = {
   },
 
   deleteAiConnection(userId: string, connectionId: string): void {
-    requireOwner(userId);
     getAiConnection(connectionId);
     const used = db.flows.find(
       (flow) => !flow.isExample && Object.values(flow.definition.nodes).some((node) => (node as { kind?: string; connectionId?: string }).kind === 'ai' && (node as { connectionId?: string }).connectionId === connectionId),
@@ -510,13 +348,11 @@ export const backend = {
     _messages: FlowAssistantMessage[],
     _definition: FlowDefinition | null,
   ): FlowAssistantResult {
-    requireOwner(userId);
     getAiConnection(connectionId);
     throw new ApiError('invalid', "The demo doesn't call AI providers. Install Botear to create flows with AI.");
   },
 
   testAiConnection(userId: string, connectionId: string): { reply: string } {
-    requireOwner(userId);
     getAiConnection(connectionId);
     throw new ApiError('invalid', "The demo doesn't call AI providers. Install Botear to test the connection.");
   },
@@ -528,14 +364,12 @@ export const backend = {
     endpointId: string | null,
     input: { method: ApiEndpoint['method']; path: string; description: string; responseExample: string },
   ): void {
-    requireOwner(userId);
     const connection = getApiConnection(connectionId);
     connection.endpoints = withEndpoint(connection.endpoints, endpointId, input, () => newId('ep'));
     persist();
   },
 
   deleteApiEndpoint(userId: string, connectionId: string, endpointId: string): void {
-    requireOwner(userId);
     const connection = getApiConnection(connectionId);
     connection.endpoints = withoutEndpoint(connection.endpoints, endpointId);
     persist();
@@ -543,7 +377,6 @@ export const backend = {
 
   /** El documento manda sobre lo detectado antes; lo que cargó el usuario no se toca. */
   detectApiEndpoints(userId: string, connectionId: string, document: string): { detected: number; skipped: number } {
-    requireOwner(userId);
     const connection = getApiConnection(connectionId);
     const result = withDetectedEndpoints(connection.endpoints, document, () => newId('ep'));
     connection.endpoints = result.endpoints;
@@ -556,7 +389,6 @@ export const backend = {
     botId: string,
     input: TemplateContent & { name: string; language: string },
   ): MessageTemplate {
-    requirePermission(userId, 'bots.edit');
     const accountId = requireTemplateAccount(getBot(botId));
     const name = input.name.trim();
     const nameIssue = validateTemplateName(name);
@@ -582,7 +414,6 @@ export const backend = {
 
   /** Meta no deja editar mientras revisa, ni cambiar la categoría de uno aprobado. Editar vuelve a revisión. */
   updateTemplate(userId: string, templateId: string, input: TemplateContent): void {
-    requirePermission(userId, 'bots.edit');
     const template = getTemplate(templateId);
     if (template.status === 'pending') throw new ApiError('conflict', "A template can't be edited while it's in review.");
     if (template.status === 'approved' && input.category !== template.category) {
@@ -593,7 +424,6 @@ export const backend = {
   },
 
   deleteTemplate(userId: string, templateId: string): void {
-    requirePermission(userId, 'bots.edit');
     getTemplate(templateId);
     db.templates = db.templates.filter((item) => item.id !== templateId);
     persist();
@@ -601,7 +431,6 @@ export const backend = {
 
   /** En el producto real, el estado llega de Meta. Acá solo verifica el acceso. */
   syncTemplates(userId: string, botId: string): void {
-    requirePermission(userId, 'bots.view');
     requireTemplateAccount(getBot(botId));
   },
 
@@ -615,7 +444,6 @@ export const backend = {
   },
 
   createBot(userId: string, input: { name: string; flowId: string; service: ServiceId }): Bot {
-    requirePermission(userId, 'bots.create');
     if (!input.name.trim()) throw new ApiError('invalid', 'The bot needs a name.');
     if (getFlow(input.flowId).isExample) throw new ApiError('invalid', 'Choose one of your flows.');
     if (!SERVICES[input.service]) throw new ApiError('invalid', 'Choose a service.');
@@ -634,7 +462,6 @@ export const backend = {
 
   updateBot(userId: string, botId: string, changes: { name: string; flowId: string }): void {
     const bot = getBot(botId);
-    requirePermission(userId, 'bots.edit');
     if (!changes.name.trim()) throw new ApiError('invalid', 'The bot needs a name.');
     if (getFlow(changes.flowId).isExample) throw new ApiError('invalid', 'Choose one of your flows.');
     bot.name = changes.name.trim();
@@ -649,7 +476,6 @@ export const backend = {
     input: { values: Record<string, string>; secrets: Record<string, string> },
   ): void {
     const bot = getBot(botId);
-    requirePermission(userId, 'bots.edit');
     const values: Record<string, string> = {};
     const secretsSet = new Set(bot.connection.secretsSet);
     for (const field of SERVICES[bot.service].fields) {
@@ -677,7 +503,6 @@ export const backend = {
   /** En la demo no se llama al servicio: cambia el estado e inventa un número reservado para ficción. */
   testBotConnection(userId: string, botId: string): void {
     const bot = getBot(botId);
-    requirePermission(userId, 'bots.edit');
     if (bot.connection.status === 'not_configured') {
       throw new ApiError('invalid', 'Complete the required connection details first.');
     }
@@ -688,55 +513,35 @@ export const backend = {
 
   deleteBot(userId: string, botId: string): void {
     getBot(botId);
-    requirePermission(userId, 'bots.delete');
     const removed = db.conversations.filter((item) => item.botId === botId).map((item) => item.id);
     db.messages = db.messages.filter((message) => !removed.includes(message.conversationId));
     db.conversations = db.conversations.filter((item) => item.botId !== botId);
     db.bots = db.bots.filter((bot) => bot.id !== botId);
-    for (const role of db.roles) {
-      delete role.conversationOverrides[botId];
-    }
     persist();
   },
 
   setBotStatus(userId: string, botId: string, status: Bot['status']): void {
     const bot = getBot(botId);
-    requireOwner(userId);
     bot.status = status;
-    persist();
-  },
-
-  /** Asignar no cambia quién atiende: una conversación con el bot sigue con el bot. */
-  assignConversation(userId: string, conversationId: string, assigneeId: string | null): void {
-    const conversation = getConversation(conversationId);
-    requireOnBot(userId, 'conversations.edit', conversation.botId);
-    if (assigneeId && !canOnBot(assigneeId, 'conversations.create', conversation.botId)) {
-      throw new ApiError('invalid', "That member can't answer conversations on this bot.");
-    }
-    conversation.assignedTo = assigneeId;
     persist();
   },
 
   takeOverConversation(userId: string, conversationId: string): void {
     const conversation = getConversation(conversationId);
-    requireOnBot(userId, 'conversations.edit', conversation.botId);
     conversation.handledBy = 'agent';
-    if (!conversation.assignedTo && canOnBot(userId, 'conversations.create', conversation.botId)) conversation.assignedTo = userId;
     persist();
   },
 
-  /** El bot sigue desde el próximo mensaje del contacto. La asignación se conserva. */
+  /** El bot sigue desde el próximo mensaje del contacto. */
   handBackConversation(userId: string, conversationId: string): void {
     const conversation = getConversation(conversationId);
-    requireOnBot(userId, 'conversations.edit', conversation.botId);
     conversation.handledBy = 'bot';
     persist();
   },
 
-  /** Responder toma la conversación: el bot deja de contestar y, si nadie la tenía, queda asignada a quien respondió. */
+  /** Responder toma la conversación: el bot deja de contestar. */
   reply(userId: string, conversationId: string, body: string): Message {
     const conversation = getConversation(conversationId);
-    requireOnBot(userId, 'conversations.create', conversation.botId);
     if (!body.trim()) throw new ApiError('invalid', 'Write a message.');
     const service = SERVICES[getBot(conversation.botId).service];
     const outsideWindow =
@@ -754,16 +559,12 @@ export const backend = {
     };
     db.messages.push(message);
     // Un mensaje rechazado nunca llegó, así que no cambia quién atiende.
-    if (!outsideWindow) {
-      conversation.handledBy = 'agent';
-      conversation.assignedTo ??= userId;
-    }
+    if (!outsideWindow) conversation.handledBy = 'agent';
     persist();
     return message;
   },
 
   deleteConversation(userId: string, conversationId: string): void {
-    requireOnBot(userId, 'conversations.delete', getConversation(conversationId).botId);
     db.messages = db.messages.filter((message) => message.conversationId !== conversationId);
     db.conversations = db.conversations.filter((item) => item.id !== conversationId);
     persist();
@@ -819,7 +620,6 @@ export const backend = {
       currentNode: null,
       variables: {},
       handledBy: 'bot',
-      assignedTo: null,
       lastInboundAt: null,
     };
     db.conversations.push(conversation);

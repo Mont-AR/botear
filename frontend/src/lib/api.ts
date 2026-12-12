@@ -16,10 +16,8 @@ import type {
   FlowAssistantResult,
   FlowDefinition,
   MessageTemplate,
-  Organization,
-  Role,
-  RoleAccess,
   ServiceId,
+  Settings,
   SimulationResult,
   SimulationState,
   Snapshot,
@@ -44,11 +42,8 @@ function call<T>(run: () => T): Promise<T> {
   });
 }
 
-/** En la demo no hay autenticación: se elige con qué usuario navegar. */
-let userId = 'u-ana';
-export const setDemoUser = (id: string) => {
-  userId = id;
-};
+/** En la demo no hay autenticación: se entra siempre como la persona de ejemplo. */
+const userId = 'u-ana';
 
 const mockApi = {
   demo: {
@@ -61,23 +56,8 @@ const mockApi = {
   /** GET /api/snapshot */
   snapshot: (): Promise<Snapshot> => call(() => backend.snapshot(userId)),
 
-  /** PUT /api/organization */
-  updateOrganization: (changes: Organization) => call(() => backend.updateOrganization(userId, changes)),
-  /** POST /api/members */
-  addMember: (input: { name: string; email: string; role: string | null }) =>
-    call(() => backend.addMember(userId, input)),
-  /** DELETE /api/members/:id */
-  removeMember: (memberId: string) => call(() => backend.removeMember(userId, memberId)),
-  /** PUT /api/members/:id/role */
-  setMemberRole: (memberId: string, role: string | null) => call(() => backend.setMemberRole(userId, memberId, role)),
-  /** POST /api/roles */
-  createRole: (input: { name: string; description: string }): Promise<Role> => call(() => backend.createRole(userId, input)),
-  /** PUT /api/roles/:id */
-  updateRole: (roleId: string, input: { name: string; description: string }) => call(() => backend.updateRole(userId, roleId, input)),
-  /** DELETE /api/roles/:id */
-  deleteRole: (roleId: string) => call(() => backend.deleteRole(userId, roleId)),
-  /** PUT /api/roles/access */
-  saveRoleAccess: (changes: Record<string, Partial<RoleAccess>>) => call(() => backend.saveRoleAccess(userId, changes)),
+  /** PUT /api/settings */
+  updateSettings: (changes: Settings) => call(() => backend.updateSettings(changes)),
 
   /** POST /api/flows */
   createFlow: (name: string): Promise<Flow> => call(() => backend.createFlow(userId, name)),
@@ -154,9 +134,6 @@ const mockApi = {
   /** POST /api/bots/:id/templates/sync */
   syncTemplates: (botId: string) => call(() => backend.syncTemplates(userId, botId)),
 
-  /** PUT /api/conversations/:id/assignee */
-  assignConversation: (conversationId: string, assigneeId: string | null) =>
-    call(() => backend.assignConversation(userId, conversationId, assigneeId)),
   /** POST /api/conversations/:id/take-over */
   takeOverConversation: (conversationId: string) => call(() => backend.takeOverConversation(userId, conversationId)),
   /** POST /api/conversations/:id/hand-back */
@@ -175,7 +152,7 @@ export interface SetupInput {
   name: string;
   email: string;
   password: string;
-  organization: string;
+  businessName: string;
   timeZone: string;
 }
 
