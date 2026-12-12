@@ -29,6 +29,17 @@ services:
       timeout: 3s
       retries: 30
 
+  # Única puerta hacia afuera: el frontend, /api y /webhooks.
+  gateway:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/gateway.Dockerfile }
+    environment:
+      BOTEAR_INTERNAL_TOKEN: ${BOTEAR_INTERNAL_TOKEN:?run make up}
+      BOTEAR_PUBLIC_URL: ${BOTEAR_PUBLIC_URL:-}
+    ports:
+      - "127.0.0.1:${BOTEAR_PORT:-8080}:8080"
+    depends_on: [users, flows, bots, conversations]
+
   users:
     <<: *go-service
     build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: users } }

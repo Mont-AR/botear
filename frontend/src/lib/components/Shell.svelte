@@ -10,6 +10,7 @@
   import Users from '@lucide/svelte/icons/users';
   import Workflow from '@lucide/svelte/icons/workflow';
   import type { Snippet } from 'svelte';
+  import { REAL_API } from '../config';
   import { roleLabel } from '../permissions';
   import { router } from '../router.svelte';
   import { SERVICES } from '../services';
@@ -59,7 +60,8 @@
     { id: 'roles', label: 'Roles and permissions', icon: ShieldCheck },
     { id: 'apis', label: 'API connections', icon: Cable },
     { id: 'settings', label: 'Settings', icon: Settings },
-  ];
+    // Con la API real todavía no hay roles ni APIs externas.
+  ].filter((link) => !REAL_API || link.id === 'team' || link.id === 'settings');
 
   const crumbs = $derived.by(() => {
     if (section === 'flows') {
@@ -149,6 +151,15 @@
         </div>
       </nav>
 
+      {#if REAL_API}
+        <div class="demo">
+          <span class="field">Signed in as {store.data.user.name}</span>
+          <div class="demo-links">
+            <button class="link" onclick={() => store.signOut()}>Sign out</button>
+            <a href="#/privacy">Privacy</a>
+          </div>
+        </div>
+      {:else}
       <div class="demo">
         <label class="field">
           <span>Demo: browsing as</span>
@@ -163,6 +174,7 @@
           <a href="#/privacy">Privacy</a>
         </div>
       </div>
+      {/if}
     </div>
   </aside>
 

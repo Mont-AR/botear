@@ -33,7 +33,7 @@ const STORAGE_KEY = 'botear-demo-v9';
 
 export class ApiError extends Error {
   constructor(
-    readonly code: 'forbidden' | 'not_found' | 'invalid' | 'conflict',
+    readonly code: 'forbidden' | 'not_found' | 'invalid' | 'conflict' | 'unauthorized' | 'unavailable',
     message: string,
   ) {
     super(message);

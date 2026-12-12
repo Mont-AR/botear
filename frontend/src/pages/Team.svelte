@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { REAL_API } from '../lib/config';
   import { api } from '../lib/api';
   import Modal from '../lib/components/Modal.svelte';
   import { OWNER_INFO, roleLabel } from '../lib/permissions';
@@ -42,7 +43,7 @@
       <h1>Team</h1>
       <p>Each member has one role, and the role decides what they can do.</p>
     </div>
-    {#if store.isOwner}
+    {#if store.isOwner && !REAL_API}
       <button class="btn primary" onclick={() => (adding = true)}>Add member</button>
     {/if}
   </div>

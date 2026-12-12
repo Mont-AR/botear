@@ -9,26 +9,37 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 
 | Carpeta | Contenido |
 |---|---|
-| `frontend/` | Interfaz en Svelte 5. Hoy es una demo con backend simulado. |
-| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes) y `connector-telegram` (primer canal). |
+| `frontend/` | Interfaz en Svelte 5. Con `VITE_API_MODE=real` usa la API de los servicios; sin esa variable es una demo con backend simulado. |
+| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `gateway` (puerta de entrada: frontend, API y webhooks), `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes) y `connector-telegram` (primer canal). |
 | `contracts/` | Contratos entre servicios: formato de flujo (`flow/v1.md`), API del motor y contrato de canales para plugins (`channel/v1.md`). |
 | `deploy/` | Archivos de despliegue local, como `docker-compose.yml`. |
 | `docs/` | Documentación del producto (`PRD.md`). |
 
 ## Cómo levantarlo
 
+Necesitás Docker con Compose.
+
 ```sh
-cp .env.example .env   # BOTEAR_MODE=local
-make up                # levanta los servicios con Docker
-make down              # los baja
+make up                # crea .env con claves aleatorias si no existe y levanta todo
+make down              # baja los servicios (los datos quedan)
+make reset             # borra los datos locales (pide confirmación)
 ```
 
-Todavía no hay servicios ni `deploy/docker-compose.yml`: `make up` y `make down` avisan y terminan sin error. El frontend se ejecuta aparte; ver [`frontend/README.md`](frontend/README.md).
+Después abrí http://localhost:8080 (o el puerto de `BOTEAR_PORT` en `.env`). La primera vez te pide crear la cuenta del dueño y la organización.
+
+Para trabajar en el frontend con recarga en caliente, con los servicios levantados:
+
+```sh
+cd frontend
+VITE_API_MODE=real npm run dev   # pasa /api a http://localhost:8080
+```
+
+Sin `VITE_API_MODE=real`, `npm run dev` abre la demo con backend simulado.
 
 ## Tareas
 
-- `make test`: corre `go test ./...` en cada módulo de `services/`.
-- `make lint`: corre `go vet ./...` en cada módulo de `services/`.
+- `make test`: corre `go test ./...` en cada módulo de `pkg/` y `services/`. Las pruebas con base usan `BOTEAR_TEST_DATABASE_URL`; sin ella, se saltan.
+- `make lint`: corre `go vet ./...` y `gofmt` en cada módulo.
 
 ## Convenciones
 

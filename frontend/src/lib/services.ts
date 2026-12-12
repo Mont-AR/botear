@@ -1,5 +1,6 @@
-// Registro de servicios. Sumar otro (por ejemplo, Telegram) es agregar su entrada
-// acá y su carpeta `sender/<servicio>` en el backend: las pantallas salen de estos datos.
+// Registro de servicios. Sumar otro es agregar su entrada acá y su conector en el backend
+// (contracts/channel/v1.md, BOTEAR_CONNECTORS): las pantallas salen de estos datos.
+import { REAL_API } from './config';
 import type { Bot, ServiceId } from './types';
 
 export interface ServiceField {
@@ -22,6 +23,8 @@ export interface ServiceDefinition {
   addressHelp: string;
   /** Cómo llama el servicio al token que Botear genera para el webhook. */
   webhookTokenLabel: string;
+  /** Botear configura el webhook solo al probar la conexión: no hay nada que copiar en el servicio. */
+  webhookAuto: boolean;
   /** Tiempo para responder con texto libre. `null` indica que no hay límite. */
   replyWindowMs: number | null;
   webhookPath: (botId: string) => string;
@@ -43,6 +46,7 @@ export const SERVICES: Record<ServiceId, ServiceDefinition> = {
     addressLabel: 'Phone number',
     addressHelp: 'Read from Meta when you test the connection.',
     webhookTokenLabel: 'Verify token',
+    webhookAuto: false,
     replyWindowMs: 24 * 60 * 60 * 1000,
     webhookPath: (botId) => `/webhooks/meta/${botId}`,
     setupHelp: 'You can find these values in your app at Meta for Developers, under WhatsApp.',
@@ -77,9 +81,35 @@ export const SERVICES: Record<ServiceId, ServiceDefinition> = {
       managerLabel: 'WhatsApp Manager',
     },
   },
+  telegram: {
+    id: 'telegram',
+    label: 'Telegram',
+    shortLabel: 'Telegram',
+    provider: 'Telegram',
+    addressLabel: 'Username',
+    addressHelp: 'Read from Telegram when you test the connection.',
+    webhookTokenLabel: 'Secret token',
+    webhookAuto: true,
+    replyWindowMs: null,
+    webhookPath: (botId) => `/webhooks/${botId}`,
+    setupHelp: 'In Telegram, open @BotFather, send /newbot, and follow the steps. It gives you the bot token.',
+    webhookHelp:
+      'Botear sets this up in Telegram when you test the connection. Without a public HTTPS address, Botear checks for new messages every few seconds instead.',
+    fields: [
+      {
+        id: 'botToken',
+        label: 'Bot token',
+        help: 'The token @BotFather gives you, like 123456789:AA…',
+        secret: true,
+        required: true,
+      },
+    ],
+    templates: null,
+  },
 };
 
-export const SERVICE_IDS = Object.keys(SERVICES) as ServiceId[];
+/** Los que se pueden elegir al crear un bot. Con la API real, los conectores instalados. */
+export const SERVICE_IDS: ServiceId[] = REAL_API ? ['telegram'] : ['meta'];
 
 export const CONNECTION_LABELS: Record<Bot['connection']['status'], { label: string; tone: string }> = {
   not_configured: { label: 'Not connected', tone: 'warn' },
