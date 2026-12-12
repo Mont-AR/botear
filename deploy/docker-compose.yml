@@ -37,6 +37,15 @@ services:
       DATABASE_URL: postgres://users_svc:${USERS_DB_PASSWORD}@postgres:5432/botear
     depends_on: { postgres: { condition: service_healthy } }
 
+  flows:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: flows } }
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgres://flows_svc:${FLOWS_DB_PASSWORD}@postgres:5432/botear
+      ENGINE_URL: http://engine:8081
+    depends_on: { postgres: { condition: service_healthy }, engine: { condition: service_started } }
+
   engine:
     <<: *go-service
     build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: engine } }

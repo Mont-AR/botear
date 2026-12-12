@@ -1,0 +1,378 @@
+// Package app tiene la lógica del servicio flows: los flujos de cada organización
+// y los de ejemplo. Valida y simula con el servicio engine.
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Mont-AR/botear/pkg/svc"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// MaxNameLength es el largo máximo del nombre de un flujo.
+const MaxNameLength = 100
+
+// App es el servicio flows.
+type App struct {
+	DB     *pgxpool.Pool
+	Engine *svc.Client
+	// BotUsage cuenta los bots de la organización que usan un flujo. Si es nil, no se controla.
+	BotUsage func(ctx context.Context, orgID, flowID string) (int, error)
+}
+
+// Flow es un flujo tal como lo usa el frontend.
+type Flow struct {
+	ID          string          `json:"id"`
+	IsExample   bool            `json:"isExample"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Definition  json.RawMessage `json:"definition"`
+	CreatedBy   *string         `json:"createdBy"`
+	UpdatedAt   int64           `json:"updatedAt"`
+}
+
+// Issue es un problema de un flujo, tal como lo devuelve engine.
+type Issue struct {
+	NodeID  *string `json:"nodeId"`
+	Message string  `json:"message"`
+}
+
+// Routes arma las rutas del servicio.
+func (a *App) Routes() *http.ServeMux {
+	mux := http.NewServeMux()
+	svc.Health(mux)
+	mux.HandleFunc("GET /v1/flows", svc.Authed(a.list))
+	mux.HandleFunc("POST /v1/flows", svc.Authed(a.create))
+	mux.HandleFunc("POST /v1/flows/validate", svc.Authed(a.validate))
+	mux.HandleFunc("POST /v1/flows/simulate", svc.Authed(a.simulate))
+	mux.HandleFunc("GET /v1/flows/{id}", svc.Authed(a.get))
+	mux.HandleFunc("PUT /v1/flows/{id}", svc.Authed(a.save))
+	mux.HandleFunc("POST /v1/flows/{id}/duplicate", svc.Authed(a.duplicate))
+	mux.HandleFunc("DELETE /v1/flows/{id}", svc.Authed(a.delete))
+	mux.HandleFunc("GET /internal/orgs/{org}/flows/{id}", a.internalGet)
+	return mux
+}
+
+const columns = `id, is_example, name, description, definition, created_by, updated_at`
+
+func scanFlow(row pgx.Row) (Flow, error) {
+	var f Flow
+	var updated time.Time
+	var def []byte
+	err := row.Scan(&f.ID, &f.IsExample, &f.Name, &f.Description, &def, &f.CreatedBy, &updated)
+	f.Definition = def
+	f.UpdatedAt = updated.UnixMilli()
+	return f, err
+}
+
+// find busca un flujo de la organización o de ejemplo.
+func (a *App) find(ctx context.Context, orgID, flowID string) (Flow, error) {
+	return scanFlow(a.DB.QueryRow(ctx, `SELECT `+columns+` FROM flows
+		WHERE id = $1 AND (org_id = $2 OR is_example)`, flowID, orgID))
+}
+
+func notFound(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, pgx.ErrNoRows) {
+		svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "That flow doesn't exist.")
+		return true
+	}
+	if err != nil {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not read the flow.")
+		return true
+	}
+	return false
+}
+
+// requireOwner: por ahora solo el dueño cambia flujos. Los roles con permisos vienen después.
+func requireOwner(w http.ResponseWriter, id svc.Identity) bool {
+	if !id.IsOwner() {
+		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Only the owner can change flows.")
+		return false
+	}
+	return true
+}
+
+func cleanName(w http.ResponseWriter, name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The flow needs a name.")
+		return "", false
+	}
+	if utf8.RuneCountInString(name) > MaxNameLength {
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, fmt.Sprintf("The name can have up to %d characters.", MaxNameLength))
+		return "", false
+	}
+	return name, true
+}
+
+func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	rows, err := a.DB.Query(r.Context(), `SELECT `+columns+` FROM flows
+		WHERE org_id = $1 OR is_example ORDER BY is_example, updated_at DESC, id`, id.OrgID)
+	if err != nil {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not read the flows.")
+		return
+	}
+	defer rows.Close()
+	out := struct {
+		Flows    []Flow `json:"flows"`
+		Examples []Flow `json:"examples"`
+	}{Flows: []Flow{}, Examples: []Flow{}}
+	for rows.Next() {
+		f, err := scanFlow(rows)
+		if err != nil {
+			svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not read the flows.")
+			return
+		}
+		if f.IsExample {
+			out.Examples = append(out.Examples, f)
+		} else {
+			out.Flows = append(out.Flows, f)
+		}
+	}
+	if rows.Err() != nil {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not read the flows.")
+		return
+	}
+	svc.JSON(w, http.StatusOK, out)
+}
+
+func (a *App) get(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	f, err := a.find(r.Context(), id.OrgID, r.PathValue("id"))
+	if notFound(w, err) {
+		return
+	}
+	svc.JSON(w, http.StatusOK, f)
+}
+
+// DefaultDefinition es el flujo con el que arranca uno nuevo.
+const DefaultDefinition = `{"start":"start","nodes":{
+"start":{"message":"Hi! How can we help you?","position":{"x":0,"y":40},"options":[{"label":"I want more information","next":"reply"}]},
+"reply":{"message":"Tell us what you need and we'll answer here.","position":{"x":340,"y":40},"options":[]}}}`
+
+func (a *App) insert(ctx context.Context, id svc.Identity, name, description string, definition []byte) (Flow, error) {
+	return scanFlow(a.DB.QueryRow(ctx, `INSERT INTO flows (id, org_id, name, description, definition, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+columns,
+		svc.NewID("f"), id.OrgID, name, description, definition, id.UserID))
+}
+
+func (a *App) create(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	if !requireOwner(w, id) {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !svc.Decode(w, r, &req) {
+		return
+	}
+	name, ok := cleanName(w, req.Name)
+	if !ok {
+		return
+	}
+	f, err := a.insert(r.Context(), id, name, "", []byte(DefaultDefinition))
+	if err != nil {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not create the flow.")
+		return
+	}
+	svc.JSON(w, http.StatusCreated, f)
+}
+
+// check valida la definición con engine. Si responde false, ya escribió el error.
+func (a *App) check(w http.ResponseWriter, ctx context.Context, definition json.RawMessage) bool {
+	issues, err := a.issues(ctx, definition)
+	if err != nil {
+		svc.Pass(w, err)
+		return false
+	}
+	if len(issues) > 0 {
+		noun := "issues"
+		if len(issues) == 1 {
+			noun = "issue"
+		}
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, fmt.Sprintf("This flow has %d %s to fix.", len(issues), noun))
+		return false
+	}
+	return true
+}
+
+func (a *App) issues(ctx context.Context, definition json.RawMessage) ([]Issue, error) {
+	if len(definition) == 0 || string(definition) == "null" {
+		return []Issue{{Message: "The flow is empty."}}, nil
+	}
+	var res struct {
+		Issues []Issue `json:"issues"`
+	}
+	if err := a.Engine.Do(ctx, http.MethodPost, "/v1/flows/validate", nil, map[string]any{"flow": definition}, &res); err != nil {
+		var call *svc.CallError
+		if errors.As(err, &call) && call.Status == http.StatusBadRequest {
+			return []Issue{{Message: "The flow is not in a valid format."}}, nil
+		}
+		return nil, err
+	}
+	// Las llamadas a APIs externas todavía no están disponibles en el backend.
+	var shape struct {
+		Nodes map[string]struct {
+			Kind string `json:"kind"`
+		} `json:"nodes"`
+	}
+	if json.Unmarshal(definition, &shape) == nil {
+		for nodeID, node := range shape.Nodes {
+			if node.Kind == "api" {
+				id := nodeID
+				res.Issues = append(res.Issues, Issue{NodeID: &id, Message: "API steps are not available in this installation yet."})
+			}
+		}
+	}
+	if res.Issues == nil {
+		res.Issues = []Issue{}
+	}
+	return res.Issues, nil
+}
+
+func (a *App) save(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	current, err := a.find(r.Context(), id.OrgID, r.PathValue("id"))
+	if notFound(w, err) {
+		return
+	}
+	if current.IsExample {
+		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Example flows are read-only.")
+		return
+	}
+	if !requireOwner(w, id) {
+		return
+	}
+	var req struct {
+		Name       string          `json:"name"`
+		Definition json.RawMessage `json:"definition"`
+	}
+	if !svc.Decode(w, r, &req) {
+		return
+	}
+	name, ok := cleanName(w, req.Name)
+	if !ok || !a.check(w, r.Context(), req.Definition) {
+		return
+	}
+	f, err := scanFlow(a.DB.QueryRow(r.Context(), `UPDATE flows SET name = $3, definition = $4, updated_at = now()
+		WHERE id = $1 AND org_id = $2 RETURNING `+columns, current.ID, id.OrgID, name, []byte(req.Definition)))
+	if notFound(w, err) {
+		return
+	}
+	svc.JSON(w, http.StatusOK, f)
+}
+
+func (a *App) duplicate(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	if !requireOwner(w, id) {
+		return
+	}
+	source, err := a.find(r.Context(), id.OrgID, r.PathValue("id"))
+	if notFound(w, err) {
+		return
+	}
+	name := source.Name + " (copy)"
+	if utf8.RuneCountInString(name) > MaxNameLength {
+		name = string([]rune(name)[:MaxNameLength])
+	}
+	f, err := a.insert(r.Context(), id, name, source.Description, source.Definition)
+	if err != nil {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not copy the flow.")
+		return
+	}
+	svc.JSON(w, http.StatusCreated, f)
+}
+
+func (a *App) delete(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	current, err := a.find(r.Context(), id.OrgID, r.PathValue("id"))
+	if notFound(w, err) {
+		return
+	}
+	if current.IsExample {
+		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Example flows can't be deleted.")
+		return
+	}
+	if !requireOwner(w, id) {
+		return
+	}
+	if a.BotUsage != nil {
+		n, err := a.BotUsage(r.Context(), id.OrgID, current.ID)
+		if err != nil {
+			svc.Pass(w, err)
+			return
+		}
+		if n > 0 {
+			svc.Error(w, http.StatusConflict, svc.CodeConflict, "This flow can't be deleted because a bot uses it.")
+			return
+		}
+	}
+	if _, err := a.DB.Exec(r.Context(), `DELETE FROM flows WHERE id = $1 AND org_id = $2`, current.ID, id.OrgID); err != nil {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not delete the flow.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *App) validate(w http.ResponseWriter, r *http.Request, _ svc.Identity) {
+	var req struct {
+		Definition json.RawMessage `json:"definition"`
+	}
+	if !svc.Decode(w, r, &req) {
+		return
+	}
+	issues, err := a.issues(r.Context(), req.Definition)
+	if err != nil {
+		svc.Pass(w, err)
+		return
+	}
+	svc.JSON(w, http.StatusOK, map[string]any{"issues": issues})
+}
+
+// simulate es el chat de prueba: nunca llama a APIs ni guarda nada.
+func (a *App) simulate(w http.ResponseWriter, r *http.Request, _ svc.Identity) {
+	var req struct {
+		Definition json.RawMessage `json:"definition"`
+		State      json.RawMessage `json:"state"`
+		Input      string          `json:"input"`
+		APIMode    string          `json:"apiMode"`
+	}
+	if !svc.Decode(w, r, &req) {
+		return
+	}
+	if !a.check(w, r.Context(), req.Definition) {
+		return
+	}
+	state := req.State
+	if len(state) == 0 {
+		state = json.RawMessage(`{"nodeId":null}`)
+	}
+	var out json.RawMessage
+	err := a.Engine.Do(r.Context(), http.MethodPost, "/v1/flows/step", nil,
+		map[string]any{"flow": req.Definition, "state": state, "input": req.Input, "apiMode": req.APIMode}, &out)
+	if err != nil {
+		var call *svc.CallError
+		if errors.As(err, &call) && call.Status < 500 {
+			svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, call.Message)
+			return
+		}
+		svc.Pass(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(out)
+}
+
+// internalGet lo usan bots y conversations. Solo devuelve flujos propios de la organización.
+func (a *App) internalGet(w http.ResponseWriter, r *http.Request) {
+	f, err := scanFlow(a.DB.QueryRow(r.Context(), `SELECT `+columns+` FROM flows
+		WHERE id = $1 AND org_id = $2`, r.PathValue("id"), r.PathValue("org")))
+	if notFound(w, err) {
+		return
+	}
+	svc.JSON(w, http.StatusOK, f)
+}
