@@ -1,20 +1,29 @@
-COMPOSE_FILE := deploy/docker-compose.yml
-GO_MODULES := $(patsubst %/go.mod,%,$(wildcard services/*/go.mod))
+COMPOSE := docker compose --env-file .env -f deploy/docker-compose.yml
+GO_MODULES := $(patsubst %/go.mod,%,$(wildcard pkg/*/go.mod services/*/go.mod))
 
-.PHONY: up down test lint
+.PHONY: up down logs reset test lint
 
-up:
-	@if [ -f $(COMPOSE_FILE) ]; then docker compose -f $(COMPOSE_FILE) up -d; \
-	else echo "No hay $(COMPOSE_FILE) todavía; no hay nada que levantar."; fi
+up: .env
+	$(COMPOSE) up -d --build
+	@echo "Botear: http://localhost:$$(grep '^BOTEAR_PORT=' .env | cut -d= -f2)"
+
+.env:
+	./scripts/init-env.sh
 
 down:
-	@if [ -f $(COMPOSE_FILE) ]; then docker compose -f $(COMPOSE_FILE) down; \
-	else echo "No hay $(COMPOSE_FILE) todavía; no hay nada que bajar."; fi
+	$(COMPOSE) down
 
+logs:
+	$(COMPOSE) logs -f
+
+# Borra la base local. Pide confirmación porque no se puede deshacer.
+reset:
+	@printf "Esto borra todos los datos locales de Botear. Escribí 'borrar' para seguir: "; \
+	read answer; [ "$$answer" = "borrar" ] && $(COMPOSE) down -v || echo "Cancelado."
+
+# Las pruebas de servicios con base usan BOTEAR_TEST_DATABASE_URL; sin ella, se saltan.
 test:
-	@if [ -z "$(GO_MODULES)" ]; then echo "No hay servicios Go todavía."; fi
 	@for m in $(GO_MODULES); do echo "==> $$m"; (cd $$m && go test ./...) || exit 1; done
 
 lint:
-	@if [ -z "$(GO_MODULES)" ]; then echo "No hay servicios Go todavía."; fi
-	@for m in $(GO_MODULES); do echo "==> $$m"; (cd $$m && go vet ./...) || exit 1; done
+	@for m in $(GO_MODULES); do echo "==> $$m"; (cd $$m && go vet ./... && test -z "$$(gofmt -l .)") || exit 1; done
