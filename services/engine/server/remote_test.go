@@ -1,0 +1,56 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+const apiFlow = `{"schemaVersion":1,"start":"inicio","nodes":{
+  "inicio":{"message":"Hola","options":[{"label":"Turnos","next":"api"}],"position":{"x":0,"y":0}},
+  "api":{"kind":"api","connectionId":"api_1","method":"GET","path":"/turnos","saveAs":"t","listPath":"turnos","itemTemplate":"{{hora}}","maxItems":3,"onSuccess":"lista","onEmpty":"nada","onError":"fallo","position":{"x":0,"y":0}},
+  "lista":{"message":"Hay: {{t.list}}","options":[],"position":{"x":0,"y":0}},
+  "nada":{"message":"No hay","options":[],"position":{"x":0,"y":0}},
+  "fallo":{"message":"Falló","options":[],"position":{"x":0,"y":0}}}}`
+
+func TestLive(t *testing.T) {
+	fail := false
+	var gotToken, gotPath string
+	integrations := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotToken, gotPath = r.Header.Get("X-Botear-Internal-Token"), r.URL.Path
+		if fail {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"error":{"code":"upstream","message":"The API didn't answer."}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":200,"response":{"turnos":[{"hora":"10:00"},{"hora":"11:00"}]}}`))
+	}))
+	defer integrations.Close()
+	h := New(&Remote{IntegrationsURL: integrations.URL, InternalToken: "tok"})
+	step := func() map[string]any {
+		body := `{"flow":` + apiFlow + `,"state":{"nodeId":"inicio"},"input":"1","apiMode":"live","orgId":"o1"}`
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/flows/step", strings.NewReader(body)))
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	out := step()
+	if r := out["replies"].([]any)[0].(string); r != "Hay: 10:00\n\n11:00" {
+		t.Fatalf("respuesta: %q", r)
+	}
+	if gotToken != "tok" || gotPath != "/internal/orgs/o1/api-connections/api_1/call" {
+		t.Fatalf("pedido: %q %q", gotToken, gotPath)
+	}
+	fail = true
+	if r := step()["replies"].([]any)[0].(string); r != "Falló" {
+		t.Fatalf("con error: %q", r)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/flows/step", strings.NewReader(`{"flow":`+apiFlow+`,"apiMode":"live"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("live sin orgId: %d", rec.Code)
+	}
+}

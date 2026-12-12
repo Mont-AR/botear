@@ -1,6 +1,6 @@
 # Prueba de punta a punta (scripts/e2e.sh). Se suma a docker-compose.yml.
 # Usa su propio proyecto y su propia base, así que no toca los datos de `make up`,
-# y cambia Telegram por un servidor simulado (tools/fake-telegram).
+# y cambia Telegram y las APIs externas por servidores simulados (tools/fake-telegram, tools/fake-apis).
 name: botear-e2e
 
 services:
@@ -17,6 +17,11 @@ services:
     environment:
       FAKE_TELEGRAM_TOKEN: 123456:TEST-TOKEN
 
+  fake-apis:
+    build: { context: ../tools/fake-apis }
+    environment:
+      FAKE_API_KEY: test-api-key
+
   e2e:
     build: { context: ../tools/e2e }
     profiles: [e2e]
@@ -24,3 +29,5 @@ services:
       GATEWAY_URL: http://gateway:8080
       TELEGRAM_URL: http://fake-telegram:8090
       TELEGRAM_TOKEN: 123456:TEST-TOKEN
+      FAKE_APIS_URL: http://fake-apis:8091
+      FAKE_API_KEY: test-api-key

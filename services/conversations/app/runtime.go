@@ -119,9 +119,10 @@ func (a *App) Process(ctx context.Context, bot RuntimeBot, ev Event) error {
 	def, err := a.Deps.Flow(ctx, bot.OrgID, bot.FlowID)
 	var res stepResult
 	if err == nil {
-		// Las llamadas a APIs todavía no se hacen de verdad: salen por su salida de error.
+		// Los pasos de API llaman de verdad a la API con la conexión de la organización del bot.
 		err = a.Engine.Do(ctx, http.MethodPost, "/v1/flows/step", nil, map[string]any{
-			"flow": def, "state": map[string]any{"nodeId": node, "variables": variables}, "input": ev.Text, "apiMode": "error",
+			"flow": def, "state": map[string]any{"nodeId": node, "variables": variables}, "input": ev.Text,
+			"apiMode": "live", "orgId": bot.OrgID,
 		}, &res)
 	}
 	if err != nil {

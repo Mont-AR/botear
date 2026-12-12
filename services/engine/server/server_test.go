@@ -15,7 +15,7 @@ const flowJSON = `{"schemaVersion":1,"start":"inicio","nodes":{
 func post(t *testing.T, path, body string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	New().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+	New(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec, out
@@ -23,7 +23,7 @@ func post(t *testing.T, path, body string) (*httptest.ResponseRecorder, map[stri
 
 func TestHealthz(t *testing.T) {
 	rec := httptest.NewRecorder()
-	New().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	New(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {
 		t.Fatalf("got %d %s", rec.Code, rec.Body)
 	}

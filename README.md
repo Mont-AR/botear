@@ -10,10 +10,10 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 | Carpeta | Contenido |
 |---|---|
 | `frontend/` | Interfaz en Svelte 5. Con `VITE_API_MODE=real` usa la API de los servicios; sin esa variable es una demo con backend simulado. |
-| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `gateway` (puerta de entrada: frontend, API y webhooks), `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes) y `connector-telegram` (primer canal). |
+| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `gateway` (puerta de entrada: frontend, API y webhooks), `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes), `integrations` (conexiones a APIs externas) y `connector-telegram` (primer canal). |
 | `contracts/` | Contratos entre servicios: formato de flujo (`flow/v1.md`), API del motor y contrato de canales para plugins (`channel/v1.md`). |
 | `deploy/` | Archivos de despliegue local, como `docker-compose.yml`. |
-| `tools/` | Herramientas de prueba: `fake-telegram` (Telegram simulado) y `e2e` (prueba de punta a punta). |
+| `tools/` | Herramientas de prueba: `fake-telegram` (Telegram simulado), `fake-apis` (APIs externas simuladas) y `e2e` (prueba de punta a punta). |
 | `docs/` | Documentación del producto (`PRD.md`). |
 
 ## Cómo levantarlo
@@ -21,7 +21,7 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 Necesitás Docker con Compose.
 
 ```sh
-make up                # crea .env con claves aleatorias si no existe y levanta todo
+make up                # crea .env con claves aleatorias (o le agrega las que falten) y levanta todo
 make down              # baja los servicios (los datos quedan)
 make reset             # borra los datos locales (pide confirmación)
 ```
@@ -50,13 +50,25 @@ No hace falta una dirección pública: sin `BOTEAR_PUBLIC_URL`, Botear le pregun
 
 El token queda cifrado en tu base local (`BOTEAR_SECRET_KEY` en `.env`) y la interfaz nunca lo vuelve a mostrar. Si querés usar webhook en vez de consultas, poné en `BOTEAR_PUBLIC_URL` una dirección https que llegue a tu puerto 8080 y volvé a probar la conexión.
 
+## Conectar una API externa
+
+Un flujo puede consultar una API tuya (por ejemplo, el stock de un producto) con un paso de API.
+
+1. En **API connections**, tocá **Add connection**. Poné la URL base (por ejemplo `https://api.tuempresa.com`) y, si la API pide una clave, el encabezado (por ejemplo `Authorization`) y el valor (por ejemplo `Bearer tu-clave`).
+2. Agregá los endpoints que vas a usar, a mano o pegando un OpenAPI, con un ejemplo de respuesta.
+3. En el flujo, agregá un paso de API, elegí la conexión y el endpoint, y guardá.
+
+El chat de prueba usa la respuesta de ejemplo y nunca llama a la API. Con el bot en Telegram, la llamada es real. La clave queda cifrada en tu base local y la interfaz nunca la vuelve a mostrar.
+
+En modo local (`BOTEAR_MODE=local`) se puede llamar a la red local y a tu computadora. Para un servidor que corre en tu computadora usá `http://host.docker.internal:PUERTO` en lugar de `localhost`. En modo `cloud` solo se permiten direcciones públicas con https.
+
 ## Prueba de punta a punta
 
 ```sh
 make e2e
 ```
 
-Levanta una instalación aparte (proyecto `botear-e2e`, con su propia base) y cambia Telegram por un servidor simulado (`tools/fake-telegram`). Recorre: instalar, crear el usuario, crear y guardar un flujo, crear un bot, conectarlo a Telegram y que responda a un contacto. Después reinicia los servicios y la base, y comprueba que el flujo y el bot siguen guardados y que el bot sigue respondiendo. Al final borra todo. No toca los datos de `make up`; con `KEEP=1 make e2e` deja los contenedores levantados para mirarlos. Necesita Docker Compose 2.24 o más nuevo.
+Levanta una instalación aparte (proyecto `botear-e2e`, con su propia base) y cambia Telegram y las APIs externas por servidores simulados (`tools/fake-telegram`, `tools/fake-apis`). Recorre: instalar, crear el usuario, crear y guardar un flujo, crear un bot, conectarlo a Telegram y que responda a un contacto, y conectar una API externa para que el bot responda con sus datos. Después reinicia los servicios y la base, y comprueba que el flujo, el bot y la conexión siguen guardados y que el bot sigue respondiendo. Al final borra todo. No toca los datos de `make up`; con `KEEP=1 make e2e` deja los contenedores levantados para mirarlos. Necesita Docker Compose 2.24 o más nuevo.
 
 ## Tareas
 

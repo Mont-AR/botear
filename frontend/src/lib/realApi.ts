@@ -1,9 +1,10 @@
 // API real: los servicios de Botear a través del gateway (`/api`). La sesión va en una
 // cookie HttpOnly que pone el gateway; el JavaScript nunca ve el token.
 import type { Api, SetupInput } from './api';
-import { ApiError } from './mock/backend';
+import { withDetectedEndpoints, withEndpoint, withoutEndpoint } from './apiEndpoints';
+import { ApiError } from './errors';
 import { OWNER_ROLE } from './types';
-import type { Bot, Conversation, Flow, Message, Organization, Snapshot, User } from './types';
+import type { ApiConnection, ApiEndpoint, Bot, Conversation, Flow, Message, Organization, Snapshot, User } from './types';
 
 const BASE = '/api';
 
@@ -50,6 +51,19 @@ const unavailable = async (): Promise<never> => {
 
 const id = encodeURIComponent;
 
+// El servidor pone el id de los endpoints nuevos.
+const serverId = () => '';
+
+async function connection(connectionId: string): Promise<ApiConnection> {
+  const { connections } = await request<{ connections: ApiConnection[] }>('GET', '/api-connections');
+  const found = connections.find((item) => item.id === connectionId);
+  if (!found) throw new ApiError('not_found', "Couldn't find the API connection.");
+  return found;
+}
+
+const saveEndpoints = (connectionId: string, endpoints: ApiEndpoint[]) =>
+  request<ApiConnection>('PUT', `/api-connections/${id(connectionId)}/endpoints`, { endpoints });
+
 interface ServerUser {
   id: string;
   name: string;
@@ -73,12 +87,13 @@ export const auth = {
 };
 
 async function snapshot(): Promise<Snapshot> {
-  const [me, team, flows, bots, inbox] = await Promise.all([
+  const [me, team, flows, bots, inbox, apis] = await Promise.all([
     request<{ user: ServerUser; organization: Organization }>('GET', '/me'),
     request<{ members: ServerUser[] }>('GET', '/members'),
     request<{ flows: Flow[]; examples: Flow[] }>('GET', '/flows'),
     request<{ bots: Bot[] }>('GET', '/bots'),
     request<{ conversations: Conversation[]; messages: Message[] }>('GET', '/conversations'),
+    request<{ connections: ApiConnection[] }>('GET', '/api-connections'),
   ]);
   const members = team.members.map(toUser);
   const names = new Map(members.map((member) => [member.id, member.name]));
@@ -97,7 +112,7 @@ async function snapshot(): Promise<Snapshot> {
         ? { ...message, author: { ...message.author, name: names.get(message.author.userId) ?? 'Team member' } }
         : message,
     ),
-    apiConnections: [],
+    apiConnections: apis.connections,
     templates: [],
   };
 }
@@ -131,11 +146,27 @@ export const realApi: Api = {
   },
   simulate: (definition, state, input, apiMode) => request('POST', '/flows/simulate', { definition, state, input, apiMode }),
 
-  saveApiConnection: unavailable,
-  deleteApiConnection: unavailable,
-  saveApiEndpoint: unavailable,
-  deleteApiEndpoint: unavailable,
-  detectApiEndpoints: unavailable,
+  saveApiConnection: (connectionId, input) =>
+    connectionId
+      ? request('PUT', `/api-connections/${id(connectionId)}`, input)
+      : request('POST', '/api-connections', input),
+  deleteApiConnection: async (connectionId) => {
+    await request('DELETE', `/api-connections/${id(connectionId)}`);
+  },
+  saveApiEndpoint: async (connectionId, endpointId, input) => {
+    const current = await connection(connectionId);
+    await saveEndpoints(connectionId, withEndpoint(current.endpoints, endpointId, input, serverId));
+  },
+  deleteApiEndpoint: async (connectionId, endpointId) => {
+    const current = await connection(connectionId);
+    await saveEndpoints(connectionId, withoutEndpoint(current.endpoints, endpointId));
+  },
+  detectApiEndpoints: async (connectionId, document) => {
+    const current = await connection(connectionId);
+    const result = withDetectedEndpoints(current.endpoints, document, serverId);
+    await saveEndpoints(connectionId, result.endpoints);
+    return { detected: result.detected, skipped: result.skipped };
+  },
 
   createBot: (input) => request('POST', '/bots', input),
   updateBot: async (botId, changes) => {

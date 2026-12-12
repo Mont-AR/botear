@@ -13,11 +13,15 @@ import (
 func main() {
 	addr := ":" + envOr("PORT", "8081")
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           server.New(),
+		Addr: addr,
+		Handler: server.New(&server.Remote{
+			IntegrationsURL: envOr("INTEGRATIONS_URL", "http://integrations:8087"),
+			InternalToken:   os.Getenv("BOTEAR_INTERNAL_TOKEN"),
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		// Un mensaje puede encadenar hasta 5 llamadas a APIs.
+		WriteTimeout: 90 * time.Second,
 	}
 	slog.Info("engine escuchando", "addr", addr)
 	if err := srv.ListenAndServe(); err != nil {

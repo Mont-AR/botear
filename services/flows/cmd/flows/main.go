@@ -40,5 +40,16 @@ func main() {
 			return res.Bots, err
 		}
 	}
+	// Sin INTEGRATIONS_URL no se controla que las conexiones de los pasos de API existan.
+	if integrationsURL := os.Getenv("INTEGRATIONS_URL"); integrationsURL != "" {
+		integrations := svc.NewClient(integrationsURL, token)
+		a.APIConnections = func(ctx context.Context, orgID string) ([]string, error) {
+			var res struct {
+				IDs []string `json:"ids"`
+			}
+			err := integrations.Do(ctx, "GET", "/internal/orgs/"+url.PathEscape(orgID)+"/api-connections", nil, nil, &res)
+			return res.IDs, err
+		}
+	}
 	svc.Serve("flows", ":"+svc.Env("PORT", "8084"), svc.RequireInternalToken(token, a.Routes()))
 }

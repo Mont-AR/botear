@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { REAL_API } from '../lib/config';
   import { DEMO_OPENAPI, api } from '../lib/api';
   import { schemaExample, schemaFields, schemaSummary } from '../lib/apiSchema';
   import Modal from '../lib/components/Modal.svelte';
@@ -214,7 +215,10 @@
     <label class="field">
       Base URL
       <input bind:value={draft.baseUrl} type="url" spellcheck="false" placeholder="https://api.example.com/v1" />
-      <span class="hint">Flows can only call paths under this URL.</span>
+      <span class="hint">
+        Flows can only call paths under this URL.{#if REAL_API}
+          For a server on this computer, use host.docker.internal instead of localhost.{/if}
+      </span>
     </label>
     <label class="field">
       <span>Authentication header <span class="hint">(optional)</span></span>

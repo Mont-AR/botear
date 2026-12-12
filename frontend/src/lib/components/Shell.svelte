@@ -60,8 +60,8 @@
     { id: 'roles', label: 'Roles and permissions', icon: ShieldCheck },
     { id: 'apis', label: 'API connections', icon: Cable },
     { id: 'settings', label: 'Settings', icon: Settings },
-    // Con la API real todavía no hay roles ni APIs externas.
-  ].filter((link) => !REAL_API || link.id === 'team' || link.id === 'settings');
+    // Con la API real todavía no hay roles personalizados.
+  ].filter((link) => !REAL_API || link.id !== 'roles');
 
   const crumbs = $derived.by(() => {
     if (section === 'flows') {

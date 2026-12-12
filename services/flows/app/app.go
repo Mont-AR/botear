@@ -26,6 +26,8 @@ type App struct {
 	Engine *svc.Client
 	// BotUsage cuenta los bots de la organización que usan un flujo. Si es nil, no se controla.
 	BotUsage func(ctx context.Context, orgID, flowID string) (int, error)
+	// APIConnections da los ids de las conexiones a APIs de la organización. Si es nil, no se controla.
+	APIConnections func(ctx context.Context, orgID string) ([]string, error)
 }
 
 // Flow es un flujo tal como lo usa el frontend.
@@ -58,6 +60,7 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/flows/{id}/duplicate", svc.Authed(a.duplicate))
 	mux.HandleFunc("DELETE /v1/flows/{id}", svc.Authed(a.delete))
 	mux.HandleFunc("GET /internal/orgs/{org}/flows/{id}", a.internalGet)
+	mux.HandleFunc("GET /internal/orgs/{org}/api-connections/{id}/usage", a.connectionUsage)
 	return mux
 }
 
@@ -186,8 +189,8 @@ func (a *App) create(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 }
 
 // check valida la definición con engine. Si responde false, ya escribió el error.
-func (a *App) check(w http.ResponseWriter, ctx context.Context, definition json.RawMessage) bool {
-	issues, err := a.issues(ctx, definition)
+func (a *App) check(w http.ResponseWriter, ctx context.Context, orgID string, definition json.RawMessage) bool {
+	issues, err := a.issues(ctx, orgID, definition)
 	if err != nil {
 		svc.Pass(w, err)
 		return false
@@ -203,7 +206,7 @@ func (a *App) check(w http.ResponseWriter, ctx context.Context, definition json.
 	return true
 }
 
-func (a *App) issues(ctx context.Context, definition json.RawMessage) ([]Issue, error) {
+func (a *App) issues(ctx context.Context, orgID string, definition json.RawMessage) ([]Issue, error) {
 	if len(definition) == 0 || string(definition) == "null" {
 		return []Issue{{Message: "The flow is empty."}}, nil
 	}
@@ -217,17 +220,32 @@ func (a *App) issues(ctx context.Context, definition json.RawMessage) ([]Issue, 
 		}
 		return nil, err
 	}
-	// Las llamadas a APIs externas todavía no están disponibles en el backend.
+	// Cada paso de API tiene que usar una conexión de la organización.
 	var shape struct {
 		Nodes map[string]struct {
-			Kind string `json:"kind"`
+			Kind         string `json:"kind"`
+			ConnectionID string `json:"connectionId"`
 		} `json:"nodes"`
 	}
-	if json.Unmarshal(definition, &shape) == nil {
+	if a.APIConnections != nil && json.Unmarshal(definition, &shape) == nil {
+		var known map[string]bool
 		for nodeID, node := range shape.Nodes {
-			if node.Kind == "api" {
+			if node.Kind != "api" || node.ConnectionID == "" {
+				continue
+			}
+			if known == nil {
+				ids, err := a.APIConnections(ctx, orgID)
+				if err != nil {
+					return nil, err
+				}
+				known = map[string]bool{}
+				for _, id := range ids {
+					known[id] = true
+				}
+			}
+			if !known[node.ConnectionID] {
 				id := nodeID
-				res.Issues = append(res.Issues, Issue{NodeID: &id, Message: "API steps are not available in this installation yet."})
+				res.Issues = append(res.Issues, Issue{NodeID: &id, Message: "This API connection no longer exists. Choose another one."})
 			}
 		}
 	}
@@ -257,7 +275,7 @@ func (a *App) save(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		return
 	}
 	name, ok := cleanName(w, req.Name)
-	if !ok || !a.check(w, r.Context(), req.Definition) {
+	if !ok || !a.check(w, r.Context(), id.OrgID, req.Definition) {
 		return
 	}
 	f, err := scanFlow(a.DB.QueryRow(r.Context(), `UPDATE flows SET name = $3, definition = $4, updated_at = now()
@@ -318,14 +336,14 @@ func (a *App) delete(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *App) validate(w http.ResponseWriter, r *http.Request, _ svc.Identity) {
+func (a *App) validate(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	var req struct {
 		Definition json.RawMessage `json:"definition"`
 	}
 	if !svc.Decode(w, r, &req) {
 		return
 	}
-	issues, err := a.issues(r.Context(), req.Definition)
+	issues, err := a.issues(r.Context(), id.OrgID, req.Definition)
 	if err != nil {
 		svc.Pass(w, err)
 		return
@@ -334,7 +352,7 @@ func (a *App) validate(w http.ResponseWriter, r *http.Request, _ svc.Identity) {
 }
 
 // simulate es el chat de prueba: nunca llama a APIs ni guarda nada.
-func (a *App) simulate(w http.ResponseWriter, r *http.Request, _ svc.Identity) {
+func (a *App) simulate(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	var req struct {
 		Definition json.RawMessage `json:"definition"`
 		State      json.RawMessage `json:"state"`
@@ -344,7 +362,13 @@ func (a *App) simulate(w http.ResponseWriter, r *http.Request, _ svc.Identity) {
 	if !svc.Decode(w, r, &req) {
 		return
 	}
-	if !a.check(w, r.Context(), req.Definition) {
+	switch req.APIMode {
+	case "", "sample", "empty", "error":
+	default:
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The test chat can only simulate API answers.")
+		return
+	}
+	if !a.check(w, r.Context(), id.OrgID, req.Definition) {
 		return
 	}
 	state := req.State
@@ -375,4 +399,18 @@ func (a *App) internalGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc.JSON(w, http.StatusOK, f)
+}
+
+// connectionUsage lo usa integrations antes de borrar una conexión: devuelve un flujo que la usa.
+func (a *App) connectionUsage(w http.ResponseWriter, r *http.Request) {
+	var name string
+	err := a.DB.QueryRow(r.Context(), `SELECT name FROM flows WHERE org_id = $1 AND EXISTS (
+		SELECT 1 FROM jsonb_each(definition->'nodes') AS n(id, node)
+		WHERE node->>'kind' = 'api' AND node->>'connectionId' = $2) ORDER BY name LIMIT 1`,
+		r.PathValue("org"), r.PathValue("id")).Scan(&name)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not check the flows.")
+		return
+	}
+	svc.JSON(w, http.StatusOK, map[string]string{"flow": name})
 }

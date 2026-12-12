@@ -22,7 +22,7 @@ import type {
   TemplateContent,
 } from './types';
 
-export { ApiError } from './mock/backend';
+export { ApiError } from './errors';
 
 const LATENCY_MS = 60;
 

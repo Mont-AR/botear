@@ -21,7 +21,7 @@ import type {
   SimulationState,
   TemplateContent,
 } from '../types';
-import { detectOpenApi, inferResponse, validateEndpointPath } from '../apiSchema';
+import { withDetectedEndpoints, withEndpoint, withoutEndpoint } from '../apiEndpoints';
 import { MAX_ROLE_NAME, normalizeAccess, roleCanOnBot, roleHas } from '../permissions';
 import { SERVICES, templateAccount } from '../services';
 import { templateVariables, validateTemplateContent, validateTemplateName } from '../templates';
@@ -31,14 +31,9 @@ import { createSeed, type MockDb } from './seed';
 
 const STORAGE_KEY = 'botear-demo-v9';
 
-export class ApiError extends Error {
-  constructor(
-    readonly code: 'forbidden' | 'not_found' | 'invalid' | 'conflict' | 'unauthorized' | 'unavailable',
-    message: string,
-  ) {
-    super(message);
-  }
-}
+import { ApiError } from '../errors';
+
+export { ApiError };
 
 function load(): MockDb {
   try {
@@ -452,34 +447,14 @@ export const backend = {
   ): void {
     requireOwner(userId);
     const connection = getApiConnection(connectionId);
-    const path = input.path.trim();
-    const pathIssue = validateEndpointPath(path);
-    if (pathIssue) throw new ApiError('invalid', pathIssue);
-    if (input.method !== 'GET' && input.method !== 'POST') throw new ApiError('invalid', 'Flows can only call GET and POST endpoints.');
-    if (connection.endpoints.some((item) => item.id !== endpointId && item.method === input.method && item.path === path)) {
-      throw new ApiError('conflict', 'This connection already has that endpoint.');
-    }
-    let response: ApiEndpoint['response'];
-    try {
-      response = inferResponse(input.responseExample);
-    } catch {
-      throw new ApiError('invalid', 'The example response must be valid JSON.');
-    }
-    const values = { method: input.method, path, description: input.description.trim(), source: 'manual' as const, response };
-    if (endpointId) {
-      const endpoint = find(connection.endpoints.find((item) => item.id === endpointId), 'the endpoint');
-      Object.assign(endpoint, values);
-    } else {
-      connection.endpoints.push({ id: newId('ep'), ...values });
-    }
+    connection.endpoints = withEndpoint(connection.endpoints, endpointId, input, () => newId('ep'));
     persist();
   },
 
   deleteApiEndpoint(userId: string, connectionId: string, endpointId: string): void {
     requireOwner(userId);
     const connection = getApiConnection(connectionId);
-    find(connection.endpoints.find((item) => item.id === endpointId), 'the endpoint');
-    connection.endpoints = connection.endpoints.filter((item) => item.id !== endpointId);
+    connection.endpoints = withoutEndpoint(connection.endpoints, endpointId);
     persist();
   },
 
@@ -487,19 +462,10 @@ export const backend = {
   detectApiEndpoints(userId: string, connectionId: string, document: string): { detected: number; skipped: number } {
     requireOwner(userId);
     const connection = getApiConnection(connectionId);
-    let result: ReturnType<typeof detectOpenApi>;
-    try {
-      result = detectOpenApi(document);
-    } catch (error) {
-      throw new ApiError('invalid', (error as Error).message);
-    }
-    const manual = connection.endpoints.filter((item) => item.source === 'manual');
-    const detected = result.endpoints
-      .filter((item) => !manual.some((own) => own.method === item.method && own.path === item.path))
-      .map((item): ApiEndpoint => ({ id: newId('ep'), source: 'detected', ...item }));
-    connection.endpoints = [...detected, ...manual];
+    const result = withDetectedEndpoints(connection.endpoints, document, () => newId('ep'));
+    connection.endpoints = result.endpoints;
     persist();
-    return { detected: detected.length, skipped: result.skipped };
+    return { detected: result.detected, skipped: result.skipped };
   },
 
   createTemplate(

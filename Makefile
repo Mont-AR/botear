@@ -3,12 +3,11 @@ GO_MODULES := $(patsubst %/go.mod,%,$(wildcard pkg/*/go.mod services/*/go.mod to
 
 .PHONY: up down logs reset test lint e2e
 
-up: .env
+# init-env.sh crea .env la primera vez y después solo agrega las claves de servicios nuevos.
+up:
+	./scripts/init-env.sh
 	$(COMPOSE) up -d --build
 	@echo "Botear: http://localhost:$$(grep '^BOTEAR_PORT=' .env | cut -d= -f2)"
-
-.env:
-	./scripts/init-env.sh
 
 down:
 	$(COMPOSE) down

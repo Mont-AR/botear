@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from './mock/backend';
+import { ApiError } from './errors';
 import { auth, realApi } from './realApi';
 import { OWNER_ROLE } from './types';
 
@@ -26,6 +26,7 @@ describe('realApi', () => {
       'GET /api/members': { body: { members: [{ id: 'u1', name: 'Ana', email: 'a@b.c', role: 'owner' }] } },
       'GET /api/flows': { body: { flows: [{ id: 'f1', name: 'Uno' }], examples: [{ id: 'ex', name: 'Ej' }] } },
       'GET /api/bots': { body: { bots: [] } },
+      'GET /api/api-connections': { body: { connections: [{ id: 'api_1', name: 'Stock', baseUrl: 'https://x', authHeader: '', secretSet: false, endpoints: [] }] } },
       'GET /api/conversations': {
         body: {
           conversations: [],
@@ -39,6 +40,43 @@ describe('realApi', () => {
     expect(snapshot.examples).toHaveLength(1);
     expect(snapshot.messages[0].author).toEqual({ kind: 'human', userId: 'u1', name: 'Ana' });
     expect(snapshot.roles).toEqual([]);
+    expect(snapshot.apiConnections.map((item) => item.id)).toEqual(['api_1']);
+  });
+
+  it('guarda los endpoints como lista completa, sin ids nuevos', async () => {
+    const existing = { id: 'ep_1', method: 'GET', path: '/a', description: '', source: 'manual', response: null };
+    const calls = mockFetch({
+      'GET /api/api-connections': {
+        body: { connections: [{ id: 'api_1', name: 'Stock', baseUrl: 'https://x', authHeader: '', secretSet: false, endpoints: [existing] }] },
+      },
+      'PUT /api/api-connections/api_1/endpoints': { body: {} },
+    });
+    await realApi.saveApiEndpoint('api_1', null, { method: 'GET', path: '/b', description: ' Lista ', responseExample: '{"items":[{"id":1}]}' });
+    const sent = JSON.parse(calls[1].init.body as string);
+    expect(sent.endpoints).toHaveLength(2);
+    expect(sent.endpoints[0]).toEqual(existing);
+    expect(sent.endpoints[1]).toMatchObject({ id: '', method: 'GET', path: '/b', description: 'Lista', source: 'manual' });
+    expect(sent.endpoints[1].response).not.toBeNull();
+    await expect(
+      realApi.saveApiEndpoint('api_1', null, { method: 'GET', path: '/a', description: '', responseExample: '' }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+  });
+
+  it('crea y cambia conexiones', async () => {
+    const calls = mockFetch({
+      'POST /api/api-connections': { status: 201, body: { id: 'api_1' } },
+      'PUT /api/api-connections/api_1': { body: { id: 'api_1' } },
+      'DELETE /api/api-connections/api_1': { status: 204 },
+    });
+    const input = { name: 'Stock', baseUrl: 'https://x', authHeader: 'Authorization', secret: 'k' };
+    await realApi.saveApiConnection(null, input);
+    await realApi.saveApiConnection('api_1', input);
+    await realApi.deleteApiConnection('api_1');
+    expect(calls.map((call) => `${call.init.method} ${call.url}`)).toEqual([
+      'POST /api/api-connections',
+      'PUT /api/api-connections/api_1',
+      'DELETE /api/api-connections/api_1',
+    ]);
   });
 
   it('manda el encabezado del cliente y convierte los errores', async () => {

@@ -20,12 +20,14 @@ type stepRequest struct {
 	Flow  flow.Definition `json:"flow"`
 	State flow.State      `json:"state"`
 	Input string          `json:"input"`
-	// APIMode elige cómo se simulan las llamadas a APIs: sample, empty o error.
+	// APIMode elige cómo se hacen las llamadas a APIs: sample, empty o error las simulan;
+	// live las hace de verdad con el servicio integrations, para la organización OrgID.
 	APIMode string `json:"apiMode"`
+	OrgID   string `json:"orgId"`
 }
 
-// New arma el manejador HTTP del servicio.
-func New() http.Handler {
+// New arma el manejador HTTP del servicio. Sin remote, el modo live no está disponible.
+func New(remote *Remote) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "schemaVersion": flow.SchemaVersion})
@@ -50,8 +52,14 @@ func New() http.Handler {
 			caller = flow.EmptyCaller{}
 		case "error":
 			caller = flow.ErrorCaller{}
+		case "live":
+			if remote == nil || remote.IntegrationsURL == "" || req.OrgID == "" {
+				writeError(w, http.StatusBadRequest, "invalid_api_mode", "apiMode live needs orgId and the integrations service.")
+				return
+			}
+			caller = liveCaller{remote: remote, orgID: req.OrgID}
 		default:
-			writeError(w, http.StatusBadRequest, "invalid_api_mode", "apiMode must be sample, empty or error.")
+			writeError(w, http.StatusBadRequest, "invalid_api_mode", "apiMode must be sample, empty, error or live.")
 			return
 		}
 		if req.Flow.SchemaVersion != 0 && req.Flow.SchemaVersion != flow.SchemaVersion {
