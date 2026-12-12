@@ -2,6 +2,7 @@ import { inferSchema } from '../apiSchema';
 import { defaultRoles } from '../permissions';
 import { OWNER_ROLE } from '../types';
 import type {
+  AiConnection,
   ApiConnection,
   Bot,
   Conversation,
@@ -26,6 +27,7 @@ export interface MockDb {
   conversations: Conversation[];
   messages: Message[];
   apiConnections: ApiConnection[];
+  aiConnections: AiConnection[];
   templates: MessageTemplate[];
 }
 
@@ -532,6 +534,7 @@ export function createSeed(now = Date.now()): MockDb {
     bots,
     conversations,
     messages,
+    aiConnections: [],
     apiConnections: [
       {
         id: 'api-catalog',

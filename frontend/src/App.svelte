@@ -3,6 +3,7 @@
   import Shell from './lib/components/Shell.svelte';
   import { router } from './lib/router.svelte';
   import { store } from './lib/store.svelte';
+  import AiConnections from './pages/AiConnections.svelte';
   import ApiConnections from './pages/ApiConnections.svelte';
   import BotOverview from './pages/BotOverview.svelte';
   import BotSettings from './pages/BotSettings.svelte';
@@ -61,6 +62,8 @@
       {/key}
     {:else if section === 'organization' && param === 'apis'}
       <ApiConnections />
+    {:else if section === 'organization' && param === 'ai'}
+      <AiConnections />
     {:else if section === 'organization' && (!param || param === 'team')}
       <Team />
     {:else}

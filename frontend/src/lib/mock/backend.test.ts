@@ -484,6 +484,42 @@ describe('quién atiende y asignación', () => {
   });
 });
 
+describe('conexiones a la IA', () => {
+  const input = { name: 'Asistente', provider: 'anthropic' as const, model: 'claude-opus-5-5', baseUrl: '', secret: 'sk-ant-secreta' };
+
+  it('solo el dueño las administra y la clave nunca se devuelve', () => {
+    expect(code(() => backend.saveAiConnection(MEMBER, null, input))).toBe('forbidden');
+    const saved = backend.saveAiConnection(OWNER, null, input);
+    expect(saved).toMatchObject({ baseUrl: 'https://api.anthropic.com', secretSet: true });
+    expect(JSON.stringify(backend.snapshot(OWNER).aiConnections)).not.toContain('sk-ant');
+    expect(backend.snapshot('u-eli').aiConnections).toEqual([]);
+  });
+
+  it('pide modelo, clave y, para LM Studio, la URL', () => {
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, model: '' }))).toBe('invalid');
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, model: 'claude opus' }))).toBe('invalid');
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, secret: '' }))).toBe('invalid');
+    const local = { ...input, provider: 'lmstudio' as const, model: 'qwen3-4b', secret: '' };
+    expect(code(() => backend.saveAiConnection(OWNER, null, local))).toBe('invalid');
+    const saved = backend.saveAiConnection(OWNER, null, { ...local, baseUrl: 'http://host.docker.internal:1234/v1' });
+    expect(saved.secretSet).toBe(false);
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...local, baseUrl: 'http://lm.example.com/v1' }))).toBe('invalid');
+  });
+
+  it('cambiar de URL pide de nuevo la clave', () => {
+    const saved = backend.saveAiConnection(OWNER, null, input);
+    const moved = { ...input, baseUrl: 'https://proxy.example.com', secret: '' };
+    expect(code(() => backend.saveAiConnection(OWNER, saved.id, moved))).toBe('invalid');
+    expect(code(() => backend.saveAiConnection(OWNER, saved.id, { ...input, name: 'Otro', secret: '' }))).toBeNull();
+  });
+
+  it('la demo no llama al proveedor', () => {
+    const saved = backend.saveAiConnection(OWNER, null, input);
+    expect(code(() => backend.testAiConnection(OWNER, saved.id))).toBe('invalid');
+    expect(code(() => backend.deleteAiConnection(OWNER, saved.id))).toBeNull();
+  });
+});
+
 describe('conexiones a APIs', () => {
   const input = { name: 'CRM', baseUrl: 'https://crm.example.com/', authHeader: 'X-Key', secret: 'abc' };
 

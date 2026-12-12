@@ -4,7 +4,7 @@ import type { Api, SetupInput } from './api';
 import { withDetectedEndpoints, withEndpoint, withoutEndpoint } from './apiEndpoints';
 import { ApiError } from './errors';
 import { OWNER_ROLE } from './types';
-import type { ApiConnection, ApiEndpoint, Bot, Conversation, Flow, Message, Organization, Snapshot, User } from './types';
+import type { AiConnection, ApiConnection, ApiEndpoint, Bot, Conversation, Flow, Message, Organization, Snapshot, User } from './types';
 
 const BASE = '/api';
 
@@ -87,13 +87,14 @@ export const auth = {
 };
 
 async function snapshot(): Promise<Snapshot> {
-  const [me, team, flows, bots, inbox, apis] = await Promise.all([
+  const [me, team, flows, bots, inbox, apis, ais] = await Promise.all([
     request<{ user: ServerUser; organization: Organization }>('GET', '/me'),
     request<{ members: ServerUser[] }>('GET', '/members'),
     request<{ flows: Flow[]; examples: Flow[] }>('GET', '/flows'),
     request<{ bots: Bot[] }>('GET', '/bots'),
     request<{ conversations: Conversation[]; messages: Message[] }>('GET', '/conversations'),
     request<{ connections: ApiConnection[] }>('GET', '/api-connections'),
+    request<{ connections: AiConnection[] }>('GET', '/ai-connections'),
   ]);
   const members = team.members.map(toUser);
   const names = new Map(members.map((member) => [member.id, member.name]));
@@ -113,6 +114,7 @@ async function snapshot(): Promise<Snapshot> {
         : message,
     ),
     apiConnections: apis.connections,
+    aiConnections: ais.connections,
     templates: [],
   };
 }
@@ -145,6 +147,15 @@ export const realApi: Api = {
     await request('DELETE', `/flows/${id(flowId)}`);
   },
   simulate: (definition, state, input, apiMode) => request('POST', '/flows/simulate', { definition, state, input, apiMode }),
+
+  saveAiConnection: (connectionId, input) =>
+    connectionId
+      ? request('PUT', `/ai-connections/${id(connectionId)}`, input)
+      : request('POST', '/ai-connections', input),
+  deleteAiConnection: async (connectionId) => {
+    await request('DELETE', `/ai-connections/${id(connectionId)}`);
+  },
+  testAiConnection: (connectionId) => request('POST', `/ai-connections/${id(connectionId)}/test`),
 
   saveApiConnection: (connectionId, input) =>
     connectionId

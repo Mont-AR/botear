@@ -10,7 +10,7 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 | Carpeta | Contenido |
 |---|---|
 | `frontend/` | Interfaz en Svelte 5. Con `VITE_API_MODE=real` usa la API de los servicios; sin esa variable es una demo con backend simulado. |
-| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `gateway` (puerta de entrada: frontend, API y webhooks), `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes), `integrations` (conexiones a APIs externas) y `connector-telegram` (primer canal). |
+| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `gateway` (puerta de entrada: frontend, API y webhooks), `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes), `integrations` (conexiones a APIs externas), `ai` (conexiones a modelos de IA) y `connector-telegram` (primer canal). |
 | `contracts/` | Contratos entre servicios: formato de flujo (`flow/v1.md`), API del motor y contrato de canales para plugins (`channel/v1.md`). |
 | `deploy/` | Archivos de despliegue local, como `docker-compose.yml`. |
 | `tools/` | Herramientas de prueba: `fake-telegram` (Telegram simulado), `fake-apis` (APIs externas simuladas) y `e2e` (prueba de punta a punta). |
@@ -62,13 +62,25 @@ El chat de prueba usa la respuesta de ejemplo y nunca llama a la API. Con el bot
 
 En modo local (`BOTEAR_MODE=local`) se puede llamar a la red local y a tu computadora. Para un servidor que corre en tu computadora usá `http://host.docker.internal:PUERTO` en lugar de `localhost`. En modo `cloud` solo se permiten direcciones públicas con https.
 
+## Conectar la IA
+
+Botear puede usar Claude, ChatGPT, DeepSeek o un modelo que corra en tu computadora con LM Studio.
+
+1. En **AI connections**, tocá **Add connection** y elegí el proveedor.
+2. Poné el modelo tal como lo muestra el proveedor (por ejemplo `claude-opus-5-5` o `deepseek-chat`) y la clave de la API. La URL queda vacía, salvo para LM Studio.
+3. Tocá **Test**: el modelo responde una frase corta si la clave y el modelo están bien.
+
+Para LM Studio: cargá un modelo, prendé el servidor local (pestaña Developer, puerto 1234) y usá la URL `http://host.docker.internal:1234/v1` y el identificador del modelo que muestra LM Studio. No hace falta clave.
+
+La clave queda cifrada en tu base local y la interfaz nunca la vuelve a mostrar. Cada prueba y cada respuesta del modelo se cobran en tu cuenta del proveedor.
+
 ## Prueba de punta a punta
 
 ```sh
 make e2e
 ```
 
-Levanta una instalación aparte (proyecto `botear-e2e`, con su propia base) y cambia Telegram y las APIs externas por servidores simulados (`tools/fake-telegram`, `tools/fake-apis`). Recorre: instalar, crear el usuario, crear y guardar un flujo, crear un bot, conectarlo a Telegram y que responda a un contacto, y conectar una API externa para que el bot responda con sus datos. Después reinicia los servicios y la base, y comprueba que el flujo, el bot y la conexión siguen guardados y que el bot sigue respondiendo. Al final borra todo. No toca los datos de `make up`; con `KEEP=1 make e2e` deja los contenedores levantados para mirarlos. Necesita Docker Compose 2.24 o más nuevo.
+Levanta una instalación aparte (proyecto `botear-e2e`, con su propia base) y cambia Telegram y las APIs externas por servidores simulados (`tools/fake-telegram`, `tools/fake-apis`). Recorre: instalar, crear el usuario, crear y guardar un flujo, crear un bot, conectarlo a Telegram y que responda a un contacto, conectar una API externa para que el bot responda con sus datos, y conectar la IA con modelos simulados con la forma de Claude y de OpenAI. Después reinicia los servicios y la base, y comprueba que el flujo, el bot y las conexiones siguen guardados y que el bot sigue respondiendo. Al final borra todo. No toca los datos de `make up`; con `KEEP=1 make e2e` deja los contenedores levantados para mirarlos. Necesita Docker Compose 2.24 o más nuevo.
 
 ## Tareas
 

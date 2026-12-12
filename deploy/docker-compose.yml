@@ -39,6 +39,7 @@ services:
       BOTS_DB_PASSWORD: ${BOTS_DB_PASSWORD}
       CONVERSATIONS_DB_PASSWORD: ${CONVERSATIONS_DB_PASSWORD}
       INTEGRATIONS_DB_PASSWORD: ${INTEGRATIONS_DB_PASSWORD:?run make up}
+      AI_DB_PASSWORD: ${AI_DB_PASSWORD:?run make up}
     volumes:
       - ./postgres/01-botear.sh:/setup/01-botear.sh:ro
     depends_on: { postgres: { condition: service_healthy } }
@@ -52,7 +53,7 @@ services:
       BOTEAR_PUBLIC_URL: ${BOTEAR_PUBLIC_URL:-}
     ports:
       - "127.0.0.1:${BOTEAR_PORT:-8080}:8080"
-    depends_on: [users, flows, bots, conversations, integrations]
+    depends_on: [users, flows, bots, conversations, integrations, ai]
 
   users:
     <<: *go-service
@@ -110,6 +111,20 @@ services:
       BOTEAR_SECRET_KEY: ${BOTEAR_SECRET_KEY:?run make up}
       FLOWS_URL: http://flows:8084
       # En modo local se permite llamar a la red local y a tu computadora (host.docker.internal).
+      BOTEAR_ALLOW_LOCAL_NETWORK: ${BOTEAR_ALLOW_LOCAL_NETWORK:-}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: { db-setup: { condition: service_completed_successfully } }
+
+  # Conexiones a proveedores de IA (Claude, ChatGPT, DeepSeek, LM Studio) y sus respuestas.
+  ai:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: ai } }
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgres://ai_svc:${AI_DB_PASSWORD}@postgres:5432/botear
+      BOTEAR_SECRET_KEY: ${BOTEAR_SECRET_KEY:?run make up}
+      FLOWS_URL: http://flows:8084
+      # En modo local se permite llamar a LM Studio en tu computadora (http://host.docker.internal:1234/v1).
       BOTEAR_ALLOW_LOCAL_NETWORK: ${BOTEAR_ALLOW_LOCAL_NETWORK:-}
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on: { db-setup: { condition: service_completed_successfully } }

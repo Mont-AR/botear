@@ -7,6 +7,7 @@
   import Menu from '@lucide/svelte/icons/menu';
   import Settings from '@lucide/svelte/icons/settings';
   import ShieldCheck from '@lucide/svelte/icons/shield-check';
+  import Sparkles from '@lucide/svelte/icons/sparkles';
   import Users from '@lucide/svelte/icons/users';
   import Workflow from '@lucide/svelte/icons/workflow';
   import type { Snippet } from 'svelte';
@@ -59,6 +60,7 @@
     { id: 'team', label: 'Team', icon: Users },
     { id: 'roles', label: 'Roles and permissions', icon: ShieldCheck },
     { id: 'apis', label: 'API connections', icon: Cable },
+    { id: 'ai', label: 'AI connections', icon: Sparkles },
     { id: 'settings', label: 'Settings', icon: Settings },
     // Con la API real todavía no hay roles personalizados.
   ].filter((link) => !REAL_API || link.id !== 'roles');

@@ -2,14 +2,22 @@
 // claves reales. Nunca se usa en producción.
 //
 //	GET /stock   API de ejemplo de un negocio. Pide "Authorization: Bearer <FAKE_API_KEY>".
-//	GET /test/calls  pedidos que recibió, sin los encabezados.
+//	POST /anthropic/v1/messages  imita la API de Claude. Pide "x-api-key: <FAKE_API_KEY>".
+//	POST /openai/v1/chat/completions  imita las APIs con la forma de OpenAI (ChatGPT,
+//	   DeepSeek, LM Studio). Pide "Authorization: Bearer <FAKE_API_KEY>".
+//	GET /test/calls  pedidos que recibió, sin los encabezados ni las claves.
+//
+// El modelo simulado contesta con reglas fijas (ver answer), para que las pruebas
+// sepan qué esperar.
 package main
 
 import (
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 )
 
@@ -25,14 +33,94 @@ func reply(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func (s *state) record(r *http.Request) {
+func (s *state) record(r *http.Request, extra map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.calls = append(s.calls, map[string]string{"method": r.Method, "path": r.URL.RequestURI()})
+	call := map[string]string{"method": r.Method, "path": r.URL.RequestURI()}
+	for k, v := range extra {
+		call[k] = v
+	}
+	s.calls = append(s.calls, call)
+}
+
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type chatRequest struct {
+	Model    string        `json:"model"`
+	System   string        `json:"system"`
+	Messages []chatMessage `json:"messages"`
+}
+
+// readChat lee el pedido de un modelo. En la forma de OpenAI, la instrucción del
+// sistema viaja como primer mensaje.
+func readChat(r *http.Request) (chatRequest, bool) {
+	var in chatRequest
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil || json.Unmarshal(body, &in) != nil || in.Model == "" || len(in.Messages) == 0 {
+		return in, false
+	}
+	if in.Messages[0].Role == "system" {
+		in.System = in.Messages[0].Content
+		in.Messages = in.Messages[1:]
+	}
+	return in, len(in.Messages) > 0
+}
+
+// answer es el "modelo": reglas fijas para que las pruebas sepan qué esperar.
+func answer(in chatRequest) string {
+	last := in.Messages[len(in.Messages)-1].Content
+	switch {
+	case strings.Contains(last, "Connection OK"):
+		return "Connection OK."
+	default:
+		return "Respuesta de prueba a: " + last
+	}
+}
+
+func llmCall(in chatRequest) map[string]string {
+	if len(in.Messages) == 0 {
+		return map[string]string{"model": in.Model}
+	}
+	return map[string]string{"model": in.Model, "system": in.System, "last": in.Messages[len(in.Messages)-1].Content}
+}
+
+func (s *state) anthropic(w http.ResponseWriter, r *http.Request) {
+	in, ok := readChat(r)
+	s.record(r, llmCall(in))
+	switch {
+	case r.Header.Get("x-api-key") != s.key:
+		reply(w, http.StatusUnauthorized, map[string]any{"type": "error", "error": map[string]string{"type": "authentication_error", "message": "invalid x-api-key"}})
+	case r.Header.Get("anthropic-version") == "" || !ok:
+		reply(w, http.StatusBadRequest, map[string]any{"type": "error", "error": map[string]string{"type": "invalid_request_error", "message": "bad request"}})
+	default:
+		reply(w, http.StatusOK, map[string]any{
+			"type": "message", "role": "assistant", "model": in.Model, "stop_reason": "end_turn",
+			"content": []map[string]string{{"type": "text", "text": answer(in)}},
+		})
+	}
+}
+
+func (s *state) openai(w http.ResponseWriter, r *http.Request) {
+	in, ok := readChat(r)
+	s.record(r, llmCall(in))
+	switch {
+	case r.Header.Get("Authorization") != "Bearer "+s.key:
+		reply(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"message": "Incorrect API key provided."}})
+	case !ok:
+		reply(w, http.StatusBadRequest, map[string]any{"error": map[string]string{"message": "bad request"}})
+	default:
+		reply(w, http.StatusOK, map[string]any{
+			"object": "chat.completion", "model": in.Model,
+			"choices": []map[string]any{{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": answer(in)}}},
+		})
+	}
 }
 
 func (s *state) stock(w http.ResponseWriter, r *http.Request) {
-	s.record(r)
+	s.record(r, nil)
 	if r.Header.Get("Authorization") != "Bearer "+s.key {
 		reply(w, http.StatusUnauthorized, map[string]string{"error": "invalid key"})
 		return
@@ -54,6 +142,8 @@ func Handler(key string) http.Handler {
 	s := &state{key: key, calls: []map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /stock", s.stock)
+	mux.HandleFunc("POST /anthropic/v1/messages", s.anthropic)
+	mux.HandleFunc("POST /openai/v1/chat/completions", s.openai)
 	mux.HandleFunc("GET /test/calls", s.list)
 	return mux
 }

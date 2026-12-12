@@ -17,11 +17,12 @@
 | `/api/bots/...`, `/api/services` | `bots` |
 | `/api/conversations/...` | `conversations` |
 | `/api/api-connections/...` | `integrations` |
+| `/api/ai-connections/...` | `ai` |
 | `POST /webhooks/{botId}` | `conversations` (público; lo valida el conector) |
 | Todo lo demás | archivos de `STATIC_DIR`, con `index.html` como respaldo |
 
 ## Variables
 
-`BOTEAR_INTERNAL_TOKEN`, `BOTEAR_PUBLIC_URL`, `USERS_URL`, `FLOWS_URL`, `BOTS_URL`, `CONVERSATIONS_URL`, `INTEGRATIONS_URL`, `STATIC_DIR` (por defecto `/srv/web`) y `PORT` (por defecto 8080).
+`BOTEAR_INTERNAL_TOKEN`, `BOTEAR_PUBLIC_URL`, `USERS_URL`, `FLOWS_URL`, `BOTS_URL`, `CONVERSATIONS_URL`, `INTEGRATIONS_URL`, `AI_URL`, `STATIC_DIR` (por defecto `/srv/web`) y `PORT` (por defecto 8080).
 
 La imagen (`deploy/gateway.Dockerfile`) compila el frontend con `VITE_API_MODE=real` y lo copia a `/srv/web`.
