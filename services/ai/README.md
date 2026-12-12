@@ -36,7 +36,7 @@ Claude usa `POST {url}/v1/messages` con `anthropic-version: 2026-10-21`. Los dem
 | `DELETE /v1/ai-connections/{id}` | Borra si ningún flujo la usa (409 si alguno la usa). Solo el dueño. |
 | `POST /v1/ai-connections/{id}/test` | Pide una respuesta corta al modelo: `{reply}`. Solo el dueño. |
 | `GET /internal/orgs/{org}/ai-connections` | Para `flows`: `{ids}` de las conexiones de la organización. |
-| `POST /internal/orgs/{org}/ai-connections/{id}/complete` | Para otros servicios: `{system, messages, maxTokens}` devuelve `{text}`. |
+| `POST /internal/orgs/{org}/ai-connections/{id}/complete` | Para `engine` (paso de IA) y `flows` (crear un flujo): `{system, messages, maxTokens, timeoutSeconds?}` devuelve `{text}`. Espera al proveedor 45 s, o lo que pida `timeoutSeconds` hasta 110 s. |
 
 ## Variables
 

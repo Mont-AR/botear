@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -66,6 +67,20 @@ func main() {
 			err := ai.Do(ctx, "GET", "/internal/orgs/"+url.PathEscape(orgID)+"/ai-connections", nil, nil, &res)
 			return res.IDs, err
 		}
+		// Crear un flujo conversando espera más que otras llamadas: lo corta el contexto del pedido.
+		slow := &svc.Client{BaseURL: aiURL, Token: token, HTTP: &http.Client{}}
+		a.Complete = func(ctx context.Context, orgID, connectionID string, req app.AIRequest) (string, error) {
+			var res struct {
+				Text string `json:"text"`
+			}
+			path := "/internal/orgs/" + url.PathEscape(orgID) + "/ai-connections/" + url.PathEscape(connectionID) + "/complete"
+			err := slow.Do(ctx, "POST", path, nil, req, &res)
+			if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return "", &app.AIError{Message: "The AI took too long to answer. Try again, or ask for a smaller flow."}
+			}
+			return res.Text, err
+		}
 	}
-	svc.ServeWith("flows", ":"+svc.Env("PORT", "8084"), svc.RequireInternalToken(token, a.Routes()), 65*time.Second)
+	// El servidor espera al chat de prueba y a la charla para crear flujos con la IA.
+	svc.ServeWith("flows", ":"+svc.Env("PORT", "8084"), svc.RequireInternalToken(token, a.Routes()), app.AssistantBudget+10*time.Second)
 }

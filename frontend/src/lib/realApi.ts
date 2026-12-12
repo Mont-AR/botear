@@ -147,6 +147,8 @@ export const realApi: Api = {
     await request('DELETE', `/flows/${id(flowId)}`);
   },
   simulate: (definition, state, input, apiMode) => request('POST', '/flows/simulate', { definition, state, input, apiMode }),
+  flowAssistant: (connectionId, messages, definition) =>
+    request('POST', '/flows/assistant', { connectionId, messages, definition }),
 
   saveAiConnection: (connectionId, input) =>
     connectionId

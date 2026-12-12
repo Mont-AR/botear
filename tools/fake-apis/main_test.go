@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -98,5 +99,34 @@ func TestRespuestasDelModelo(t *testing.T) {
 		if got := answer(in); got != want {
 			t.Errorf("%q: %q", want, got)
 		}
+	}
+}
+
+func TestBorradorDeFlujo(t *testing.T) {
+	type nodo struct {
+		Message string `json:"message"`
+	}
+	leer := func(system, last string) map[string]nodo {
+		t.Helper()
+		text := answer(chatRequest{System: system, Messages: []chatMessage{{Role: "user", Content: last}}})
+		text = strings.TrimSuffix(strings.TrimPrefix(text, "```json\n"), "\n```")
+		var out struct {
+			Flow struct {
+				Nodes map[string]nodo `json:"nodes"`
+			} `json:"flow"`
+		}
+		if err := json.Unmarshal([]byte(text), &out); err != nil {
+			t.Fatalf("%v: %s", err, text)
+		}
+		return out.Flow.Nodes
+	}
+	if nodes := leer("<flow_format>", "Una pizzería"); nodes["menu"].Message != "" {
+		t.Fatal("la primera versión tenía que traer un paso vacío")
+	}
+	if nodes := leer("<flow_format>", "These problems were found"); nodes["menu"].Message == "" {
+		t.Fatal("la corrección sigue con el paso vacío")
+	}
+	if nodes := leer("<flow_format><current_flow>", "Agregá las promos"); nodes["promos"].Message == "" {
+		t.Fatal("no agregó las promos")
 	}
 }

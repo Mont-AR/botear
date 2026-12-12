@@ -30,6 +30,6 @@ func main() {
 		StaticDir:     svc.Env("STATIC_DIR", "/srv/web"),
 		SecureCookie:  strings.HasPrefix(os.Getenv("BOTEAR_PUBLIC_URL"), "https://"),
 	}
-	// El chat de prueba puede esperar a un modelo de IA.
-	svc.ServeWith("gateway", ":"+svc.Env("PORT", "8080"), a.Routes(), 70*time.Second)
+	// El chat de prueba y crear un flujo con la IA pueden esperar a un modelo.
+	svc.ServeWith("gateway", ":"+svc.Env("PORT", "8080"), a.Routes(), 170*time.Second)
 }

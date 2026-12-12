@@ -532,6 +532,9 @@ describe('conexiones a la IA', () => {
   it('la demo no llama al proveedor', () => {
     const saved = backend.saveAiConnection(OWNER, null, input);
     expect(code(() => backend.testAiConnection(OWNER, saved.id))).toBe('invalid');
+    const messages = [{ role: 'user' as const, content: 'Una pizzería' }];
+    expect(code(() => backend.flowAssistant(OWNER, saved.id, messages, null))).toBe('invalid');
+    expect(code(() => backend.flowAssistant(MEMBER, saved.id, messages, null))).toBe('forbidden');
     expect(code(() => backend.deleteAiConnection(OWNER, saved.id))).toBeNull();
   });
 });

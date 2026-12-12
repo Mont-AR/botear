@@ -20,18 +20,20 @@ import (
 
 // Límites de lo que se guarda y de lo que se le manda al modelo.
 const (
-	MaxNameLength     = 80
-	MaxModelLength    = 200
-	MaxURLLength      = 2048
-	MaxSecretLength   = 1000
-	MaxMessages       = 60
-	MaxPromptBytes    = 256 << 10
-	DefaultMaxTokens  = 2048
-	MaxTokens         = 16000
-	TestMaxTokens     = 1024
-	ProviderTimeout   = 45 * time.Second
-	MaxResponseBytes  = 2 << 20
-	MaxRequestBodyLen = MaxPromptBytes + 64<<10
+	MaxNameLength    = 80
+	MaxModelLength   = 200
+	MaxURLLength     = 2048
+	MaxSecretLength  = 1000
+	MaxMessages      = 60
+	MaxPromptBytes   = 256 << 10
+	DefaultMaxTokens = 2048
+	MaxTokens        = 16000
+	TestMaxTokens    = 1024
+	ProviderTimeout  = 45 * time.Second
+	// MaxProviderTimeout es lo más que puede pedir esperar quien llama, como flows al crear un flujo.
+	MaxProviderTimeout = 110 * time.Second
+	MaxResponseBytes   = 2 << 20
+	MaxRequestBodyLen  = MaxPromptBytes + 64<<10
 )
 
 // App es el servicio ai.
@@ -293,7 +295,9 @@ func (a *App) test(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if !ok {
 		return
 	}
-	text, err := a.run(r.Context(), c, CompleteRequest{
+	ctx, cancel := context.WithTimeout(r.Context(), ProviderTimeout)
+	defer cancel()
+	text, err := a.run(ctx, c, CompleteRequest{
 		System:    "You check that a connection works. Answer with one short sentence.",
 		Messages:  []Message{{Role: "user", Content: "Reply with: Connection OK."}},
 		MaxTokens: TestMaxTokens,
@@ -348,7 +352,13 @@ func (a *App) complete(w http.ResponseWriter, r *http.Request) {
 		in.MaxTokens = DefaultMaxTokens
 	}
 	in.MaxTokens = min(in.MaxTokens, MaxTokens)
-	text, err := a.run(r.Context(), c, in)
+	timeout := ProviderTimeout
+	if in.TimeoutSeconds > 0 {
+		timeout = min(time.Duration(in.TimeoutSeconds)*time.Second, MaxProviderTimeout)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	text, err := a.run(ctx, c, in)
 	if err != nil {
 		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
 		return

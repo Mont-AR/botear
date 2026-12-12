@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
 	"github.com/Mont-AR/botear/pkg/svc/svctest"
@@ -105,6 +106,12 @@ func (f *fakeProviders) server(t *testing.T) *httptest.Server {
 			if f.last["model"] == "no-existe" {
 				w.WriteHeader(404)
 				return
+			}
+			if f.last["model"] == "lento" {
+				select {
+				case <-time.After(3 * time.Second):
+				case <-r.Context().Done():
+				}
 			}
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"<think>pienso</think>Hola desde el modelo."}}]}`))
 		default:
@@ -240,6 +247,16 @@ func TestProbarYResponder(t *testing.T) {
 	}
 	if code, _ := h.do("POST", "/internal/orgs/o1/ai-connections/"+gpt.ID+"/complete", nil, map[string]any{"messages": []Message{{Role: "system", Content: "x"}}}, nil); code != 400 {
 		t.Fatal("aceptó un rol desconocido")
+	}
+
+	// Quien llama elige cuánto esperar, y ese dato no llega al proveedor.
+	slow := h.create(map[string]string{"name": "L", "provider": "openai", "model": "lento", "secret": "k", "baseUrl": srv.URL + "/v1"})
+	waitReq := map[string]any{"messages": []Message{{Role: "user", Content: "hola"}}, "timeoutSeconds": 1}
+	if code, body := h.do("POST", "/internal/orgs/o1/ai-connections/"+slow.ID+"/complete", nil, waitReq, nil); code != 502 || !strings.Contains(body, "took too long") {
+		t.Fatalf("modelo lento: %d %s", code, body)
+	}
+	if _, sent := fake.last["timeoutSeconds"]; sent {
+		t.Fatal("el tiempo de espera llegó al proveedor")
 	}
 }
 

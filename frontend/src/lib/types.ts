@@ -134,6 +134,20 @@ export interface FlowIssue {
   message: string;
 }
 
+/** Un mensaje de la charla para crear un flujo con la IA. */
+export interface FlowAssistantMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** Respuesta de la IA: el borrador ya validado, que todavía no se guardó. */
+export interface FlowAssistantResult {
+  reply: string;
+  name: string;
+  definition: FlowDefinition | null;
+  issues: FlowIssue[];
+}
+
 export type BotStatus = 'active' | 'paused';
 /** Los datos de cada servicio están en `services.ts`. */
 export type ServiceId = 'meta' | 'telegram';

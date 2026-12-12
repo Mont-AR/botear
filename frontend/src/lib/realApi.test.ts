@@ -101,6 +101,14 @@ describe('realApi', () => {
     ]);
   });
 
+  it('pide a la IA un borrador de flujo con la charla y el borrador actual', async () => {
+    const result = { reply: 'Listo', name: 'Pizzería', definition: null, issues: [] };
+    const calls = mockFetch({ 'POST /api/flows/assistant': { body: result } });
+    const messages = [{ role: 'user' as const, content: 'Una pizzería' }];
+    expect(await realApi.flowAssistant('ai_1', messages, null)).toEqual(result);
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ connectionId: 'ai_1', messages, definition: null });
+  });
+
   it('manda el encabezado del cliente y convierte los errores', async () => {
     const calls = mockFetch({
       'PUT /api/flows/f%2F1': { status: 400, body: { error: { code: 'invalid', message: 'This flow has 1 issue to fix.' } } },

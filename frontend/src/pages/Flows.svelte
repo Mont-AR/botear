@@ -1,11 +1,13 @@
 <script lang="ts">
   import { api } from '../lib/api';
+  import FlowAssistant from '../lib/components/FlowAssistant.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import { router } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import type { Flow } from '../lib/types';
 
   let creating = $state(false);
+  let withAi = $state(false);
   let name = $state('');
 
   const flows = $derived(store.data.flows);
@@ -17,8 +19,10 @@
   const stats = (flow: Flow) => {
     const nodes = Object.values(flow.definition.nodes);
     const calls = nodes.filter((node) => node.kind === 'api').length;
-    const messages = nodes.length - calls;
+    const ai = nodes.filter((node) => node.kind === 'ai').length;
+    const messages = nodes.length - calls - ai;
     const parts = [`${messages} ${messages === 1 ? 'message' : 'messages'}`];
+    if (ai > 0) parts.push(`${ai} AI ${ai === 1 ? 'step' : 'steps'}`);
     if (calls > 0) parts.push(`${calls} API ${calls === 1 ? 'call' : 'calls'}`);
     return parts.join(' · ');
   };
@@ -41,7 +45,10 @@
       <p>A flow defines how the bot answers: a start message, its options, and the reply to each one.</p>
     </div>
     {#if canCreate}
-      <button class="btn primary" onclick={() => (creating = true)}>Create flow</button>
+      <div class="head-actions">
+        <button class="btn" onclick={() => (withAi = true)}>Create with AI</button>
+        <button class="btn primary" onclick={() => (creating = true)}>Create flow</button>
+      </div>
     {/if}
   </div>
 
@@ -89,6 +96,10 @@
   </section>
 </div>
 
+{#if withAi}
+  <FlowAssistant onclose={() => (withAi = false)} />
+{/if}
+
 {#if creating}
   <Modal title="Create flow" onclose={() => (creating = false)}>
     <label class="field">
@@ -120,4 +131,5 @@
   .title { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; }
   .meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.4rem; font-size: 0.8rem; color: var(--text-3); margin-top: 0.3rem; }
   .intro { margin-bottom: 2.2rem; }
+  .head-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 </style>

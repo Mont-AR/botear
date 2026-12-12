@@ -1,5 +1,5 @@
 // Salidas de cada paso de un flujo. El lienzo, el editor y el motor las leen de acá.
-import type { FlowNode } from './types';
+import type { FlowDefinition, FlowNode } from './types';
 
 export interface FlowPort {
   id: string;
@@ -61,3 +61,37 @@ export const newAiNode = (position: FlowNode['position']): FlowNode => ({
   onError: null,
   position,
 });
+
+/** Un paso del flujo tal como se resume en la vista previa de la IA. */
+export interface FlowPreviewStep {
+  id: string;
+  kind: 'message' | 'ai' | 'api';
+  text: string;
+  exits: string[];
+  handoff: boolean;
+}
+
+/** Recorre el flujo desde el inicio, como lo leería alguien, y deja al final lo que no se alcanza. */
+export function previewSteps(definition: FlowDefinition): FlowPreviewStep[] {
+  const order: string[] = [];
+  const seen = new Set<string>();
+  const visit = (id: string | null) => {
+    if (!id || seen.has(id) || !definition.nodes[id]) return;
+    seen.add(id);
+    order.push(id);
+  };
+  visit(definition.start);
+  for (let i = 0; i < order.length; i++) {
+    for (const port of flowPorts(definition.nodes[order[i]])) visit(port.next);
+  }
+  for (const id of Object.keys(definition.nodes).sort()) visit(id);
+  return order.map((id) => {
+    const node = definition.nodes[id];
+    const exits = flowPorts(node).map((port) => {
+      const target = port.next && definition.nodes[port.next] ? port.next : null;
+      return target ? `${port.label} → ${target}` : `${port.label} → (nothing)`;
+    });
+    if (node.kind === 'api') return { id, kind: 'api', text: `${node.method} ${node.path}`, exits, handoff: false };
+    return { id, kind: node.kind === 'ai' ? 'ai' : 'message', text: node.message, exits, handoff: node.kind !== 'ai' && !!node.handoff };
+  });
+}

@@ -37,7 +37,7 @@ func main() {
 		Sealer: sealer,
 		Outbound: svc.Outbound{
 			AllowLocal:       svc.AllowLocalNetwork(),
-			Timeout:          app.ProviderTimeout,
+			Timeout:          app.MaxProviderTimeout,
 			MaxResponseBytes: app.MaxResponseBytes,
 		},
 		InUse: func(ctx context.Context, orgID, connectionID string) (string, error) {
@@ -49,6 +49,6 @@ func main() {
 		},
 	}
 	slog.Info("ai: red local", "permitida", a.Outbound.AllowLocal)
-	// Una respuesta espera al proveedor hasta ProviderTimeout.
-	svc.ServeWith("ai", ":"+svc.Env("PORT", "8088"), svc.RequireInternalToken(token, a.Routes()), 60*time.Second)
+	// Una respuesta espera al proveedor hasta ProviderTimeout, o lo que pida quien llama hasta MaxProviderTimeout.
+	svc.ServeWith("ai", ":"+svc.Env("PORT", "8088"), svc.RequireInternalToken(token, a.Routes()), app.MaxProviderTimeout+10*time.Second)
 }

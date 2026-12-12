@@ -10,6 +10,8 @@ import type {
   BotConnection,
   Conversation,
   Flow,
+  FlowAssistantMessage,
+  FlowAssistantResult,
   FlowDefinition,
   Message,
   MessageTemplate,
@@ -502,6 +504,17 @@ export const backend = {
   },
 
   /** La demo no llama a proveedores de IA: no tiene dónde guardar una clave de forma segura. */
+  flowAssistant(
+    userId: string,
+    connectionId: string,
+    _messages: FlowAssistantMessage[],
+    _definition: FlowDefinition | null,
+  ): FlowAssistantResult {
+    requireOwner(userId);
+    getAiConnection(connectionId);
+    throw new ApiError('invalid', "The demo doesn't call AI providers. Install Botear to create flows with AI.");
+  },
+
   testAiConnection(userId: string, connectionId: string): { reply: string } {
     requireOwner(userId);
     getAiConnection(connectionId);
