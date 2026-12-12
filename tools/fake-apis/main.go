@@ -77,6 +77,9 @@ func answer(in chatRequest) string {
 	switch {
 	case strings.Contains(last, "Connection OK"):
 		return "Connection OK."
+	// Crear un flujo conversando: la primera versión trae un paso vacío para probar la corrección.
+	case strings.Contains(in.System, "<flow_format>"):
+		return flowDraft(lower, strings.Contains(in.System, "<current_flow>"))
 	// En un paso de IA con salidas, pedir una persona elige la primera.
 	case strings.Contains(in.System, "OPTION") && (strings.Contains(lower, "asesor") || strings.Contains(lower, "persona")):
 		return "OPTION 1"
@@ -87,6 +90,38 @@ func answer(in chatRequest) string {
 	default:
 		return "Respuesta de prueba a: " + last
 	}
+}
+
+// flowDraft arma la respuesta del modelo con un flujo de pizzería en el formato que pide flows.
+func flowDraft(last string, hasDraft bool) string {
+	options := []map[string]string{
+		{"label": "Ver el menú", "next": "menu"},
+		{"label": "Hacer una consulta", "next": "consulta"},
+	}
+	nodes := map[string]any{
+		"menu": map[string]any{"message": "Muzzarella y napolitana.", "options": []any{}},
+		"consulta": map[string]any{
+			"kind": "ai", "message": "Contame qué querés saber.", "instructions": "Respondé corto.",
+			"knowledge": "Abrimos de martes a domingo de 19 a 24.", "onError": "persona",
+			"options": []map[string]string{{"label": "Hablar con alguien", "next": "persona"}},
+		},
+		"persona": map[string]any{"message": "Te paso con alguien del local.", "options": []any{}, "handoff": true},
+	}
+	reply := "Armé el flujo de la pizzería."
+	switch {
+	case !hasDraft && !strings.HasPrefix(last, "these problems"):
+		nodes["menu"] = map[string]any{"message": "", "options": []any{}}
+	case strings.Contains(last, "promo"):
+		options = append(options, map[string]string{"label": "Promos", "next": "promos"})
+		nodes["promos"] = map[string]any{"message": "Martes 2x1 en muzzarella.", "options": []any{}}
+		reply = "Agregué las promos."
+	}
+	nodes["inicio"] = map[string]any{"message": "¡Hola! Somos la pizzería.", "options": options}
+	out, _ := json.Marshal(map[string]any{
+		"reply": reply, "name": "Pizzería",
+		"flow": map[string]any{"start": "inicio", "nodes": nodes},
+	})
+	return "```json\n" + string(out) + "\n```"
 }
 
 func llmCall(in chatRequest) map[string]string {

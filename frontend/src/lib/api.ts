@@ -12,6 +12,8 @@ import type {
   Bot,
   Conversation,
   Flow,
+  FlowAssistantMessage,
+  FlowAssistantResult,
   FlowDefinition,
   MessageTemplate,
   Organization,
@@ -89,6 +91,13 @@ const mockApi = {
   /** POST /api/flows/simulate. Sin estado en el servidor ni conexión con servicios. */
   simulate: (definition: FlowDefinition, state: SimulationState, input: string, apiMode: ApiTestMode): Promise<SimulationResult> =>
     call(() => backend.simulate(definition, state, input, apiMode)),
+
+  /** POST /api/flows/assistant. La IA arma o cambia un borrador; no guarda nada. */
+  flowAssistant: (
+    connectionId: string,
+    messages: FlowAssistantMessage[],
+    definition: FlowDefinition | null,
+  ): Promise<FlowAssistantResult> => call(() => backend.flowAssistant(userId, connectionId, messages, definition)),
 
   /** POST /api/ai-connections o PUT /api/ai-connections/:id */
   saveAiConnection: (connectionId: string | null, input: AiConnectionInput): Promise<AiConnection> =>

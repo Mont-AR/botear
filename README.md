@@ -86,6 +86,12 @@ En el editor, **+ Add AI step** agrega un paso que conversa con el modelo:
 
 Además de esas instrucciones e información, el modelo ve un resumen del flujo, los datos que guardó el contacto y los últimos mensajes de la charla en ese paso. En **Test** del editor, los pasos de IA usan el modelo de verdad, así que también se cobran.
 
+### Crear un flujo conversando con la IA
+
+En **Flows**, tocá **Create with AI** y contale a la IA de tu negocio y de lo que tiene que hacer el bot. La IA arma el flujo, Botear lo revisa y, si encuentra problemas, le pide a la IA que los corrija. A la derecha ves cada paso. Podés pedir cambios en la misma charla y, cuando te convenza, tocá **Create flow**: se guarda y se abre en el editor. Nada se guarda antes.
+
+Conviene darle los datos reales (horarios, precios, zonas de envío): la IA tiene indicado no inventarlos. Con un modelo local chico, el flujo puede salir con problemas o tardar; los modelos grandes de Claude, ChatGPT o DeepSeek funcionan mejor para esto.
+
 ## Prueba de punta a punta
 
 ```sh

@@ -34,6 +34,9 @@ type App struct {
 	// Simulator llama a engine para el chat de prueba, que puede esperar a un modelo de IA.
 	// Si es nil, se usa Engine.
 	Simulator *svc.Client
+	// Complete pide una respuesta a una conexión de IA de la organización, para crear flujos
+	// conversando. Si es nil, esa función no está disponible.
+	Complete func(ctx context.Context, orgID, connectionID string, req AIRequest) (string, error)
 }
 
 // Flow es un flujo tal como lo usa el frontend.
@@ -61,6 +64,7 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/flows", svc.Authed(a.create))
 	mux.HandleFunc("POST /v1/flows/validate", svc.Authed(a.validate))
 	mux.HandleFunc("POST /v1/flows/simulate", svc.Authed(a.simulate))
+	mux.HandleFunc("POST /v1/flows/assistant", svc.Authed(a.assistant))
 	mux.HandleFunc("GET /v1/flows/{id}", svc.Authed(a.get))
 	mux.HandleFunc("PUT /v1/flows/{id}", svc.Authed(a.save))
 	mux.HandleFunc("POST /v1/flows/{id}/duplicate", svc.Authed(a.duplicate))

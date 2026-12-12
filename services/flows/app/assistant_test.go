@@ -1,0 +1,144 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+type assistantReply struct {
+	Reply      string          `json:"reply"`
+	Name       string          `json:"name"`
+	Definition json.RawMessage `json:"definition"`
+	Issues     []Issue         `json:"issues"`
+}
+
+func user(text string) []AIMessage { return []AIMessage{{Role: "user", Content: text}} }
+
+func TestAsistenteCorrigeUnaVez(t *testing.T) {
+	h := newHarness(t)
+	var calls []AIRequest
+	h.app.Complete = func(_ context.Context, org, conn string, req AIRequest) (string, error) {
+		if org != "o1" || conn != "ai_ok" {
+			t.Fatalf("conexión: %s %s", org, conn)
+		}
+		calls = append(calls, req)
+		if len(calls) == 1 {
+			// Un paso vacío: el motor lo marca y se pide la corrección.
+			return "```json\n" + `{"reply":"Listo","name":"Pizzería","flow":{"start":"inicio","nodes":{
+				"inicio":{"message":"Hola","options":[{"label":"Menú","next":"menu"}]},
+				"menu":{"message":""}}}}` + "\n```", nil
+		}
+		return `{"reply":"Corregido","name":"Pizzería","flow":{"start":"inicio","nodes":{
+			"inicio":{"message":"Hola","options":[{"label":"Menú","next":"menu"},{"label":"Consultas","next":"ia"}]},
+			"menu":{"message":"Muzza y napo"},
+			"ia":{"kind":"ai","connectionId":"otra","message":"Preguntá","options":[],"onError":"menu"}}}}`, nil
+	}
+	var out assistantReply
+	code := h.do("POST", "/v1/flows/assistant", owner, map[string]any{"connectionId": "ai_ok", "messages": user("Una pizzería")}, &out)
+	if code != 200 || out.Reply != "Corregido" || out.Name != "Pizzería" || len(out.Issues) != 0 {
+		t.Fatalf("respuesta: %d %+v", code, out)
+	}
+	if len(calls) != 2 || calls[0].MaxTokens != AssistantMaxTokens || calls[0].TimeoutSeconds == 0 {
+		t.Fatalf("llamadas: %+v", calls)
+	}
+	fix := calls[1].Messages
+	if len(fix) != 3 || fix[1].Role != "assistant" || !strings.Contains(fix[2].Content, `step "menu": Write a message.`) {
+		t.Fatalf("corrección: %+v", fix)
+	}
+	if !strings.Contains(calls[0].System, "<flow_format>") || strings.Contains(calls[0].System, "<current_flow>") {
+		t.Fatal("prompt del sistema sin formato o con un borrador que no existe")
+	}
+	var def struct {
+		SchemaVersion int `json:"schemaVersion"`
+		Nodes         map[string]struct {
+			ConnectionID string          `json:"connectionId"`
+			Options      json.RawMessage `json:"options"`
+			Position     struct{ X, Y int }
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(out.Definition, &def); err != nil {
+		t.Fatal(err)
+	}
+	if def.SchemaVersion != 1 || def.Nodes["ia"].ConnectionID != "ai_ok" || string(def.Nodes["menu"].Options) != "[]" {
+		t.Fatalf("borrador: %s", out.Definition)
+	}
+	if def.Nodes["inicio"].Position.X != 0 || def.Nodes["menu"].Position.X != 340 || def.Nodes["ia"].Position.Y != 200 {
+		t.Fatalf("posiciones: %s", out.Definition)
+	}
+}
+
+func TestAsistentePreguntaYConservaBorrador(t *testing.T) {
+	h := newHarness(t)
+	var system string
+	calls := 0
+	h.app.Complete = func(_ context.Context, _, _ string, req AIRequest) (string, error) {
+		calls++
+		system = req.System
+		return "¿Qué horario tienen?", nil
+	}
+	var compact bytes.Buffer
+	_ = json.Compact(&compact, []byte(DefaultDefinition))
+	draft := json.RawMessage(compact.Bytes())
+	msgs := []AIMessage{{Role: "user", Content: "Una pizzería"}, {Role: "assistant", Content: "Listo"}, {Role: "user", Content: "Agregá horarios"}}
+	var out assistantReply
+	if code := h.do("POST", "/v1/flows/assistant", owner, map[string]any{"connectionId": "ai_ok", "messages": msgs, "definition": draft}, &out); code != 200 {
+		t.Fatalf("pregunta: %d", code)
+	}
+	// Texto sin el formato: se pide una vez más y queda el borrador anterior con la respuesta.
+	if calls != 2 || out.Reply != "¿Qué horario tienen?" || string(out.Definition) != string(draft) || out.Issues == nil {
+		t.Fatalf("respuesta: %d %+v", calls, out)
+	}
+	if !strings.Contains(system, "<current_flow>") || !strings.Contains(system, "Tell us what you need") {
+		t.Fatal("el prompt no tiene el borrador")
+	}
+}
+
+func TestAsistenteValidaElPedido(t *testing.T) {
+	h := newHarness(t)
+	h.app.Complete = func(context.Context, string, string, AIRequest) (string, error) {
+		t.Fatal("no tenía que llamar a la IA")
+		return "", nil
+	}
+	ok := map[string]any{"connectionId": "ai_ok", "messages": user("hola")}
+	if code := h.do("POST", "/v1/flows/assistant", agent, ok, nil); code != 403 {
+		t.Fatalf("un miembro crea con IA: %d", code)
+	}
+	if code := h.do("POST", "/v1/flows/assistant", other, ok, nil); code != 404 {
+		t.Fatalf("conexión de otra organización: %d", code)
+	}
+	bad := []map[string]any{
+		{"connectionId": "", "messages": user("hola")},
+		{"connectionId": "ai_ok", "messages": []AIMessage{}},
+		{"connectionId": "ai_ok", "messages": []AIMessage{{Role: "assistant", Content: "hola"}}},
+		{"connectionId": "ai_ok", "messages": []AIMessage{{Role: "user", Content: "a"}, {Role: "assistant", Content: "b"}}},
+		{"connectionId": "ai_ok", "messages": user(strings.Repeat("x", MaxAssistantMessageLength+1))},
+	}
+	for i, body := range bad {
+		if code := h.do("POST", "/v1/flows/assistant", owner, body, nil); code != 400 {
+			t.Fatalf("pedido %d: %d", i, code)
+		}
+	}
+	h.app.Complete = nil
+	if code := h.do("POST", "/v1/flows/assistant", owner, ok, nil); code != 503 {
+		t.Fatalf("sin IA: %d", code)
+	}
+}
+
+func TestAsistenteFallaDelProveedor(t *testing.T) {
+	h := newHarness(t)
+	h.app.Complete = func(context.Context, string, string, AIRequest) (string, error) {
+		return "", &AIError{Message: "The AI took too long to answer."}
+	}
+	var out struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	code := h.do("POST", "/v1/flows/assistant", owner, map[string]any{"connectionId": "ai_ok", "messages": user("hola")}, &out)
+	if code != 502 || out.Error.Message != "The AI took too long to answer." {
+		t.Fatalf("fallo: %d %+v", code, out)
+	}
+}

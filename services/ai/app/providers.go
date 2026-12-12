@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/Mont-AR/botear/pkg/svc"
@@ -59,6 +60,8 @@ type CompleteRequest struct {
 	System    string    `json:"system"`
 	Messages  []Message `json:"messages"`
 	MaxTokens int       `json:"maxTokens"`
+	// TimeoutSeconds es lo que se espera al proveedor; 0 es ProviderTimeout. No se le manda al proveedor.
+	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
 }
 
 // ProviderError es un fallo del proveedor, con un mensaje para la interfaz que nunca trae la clave.
@@ -135,6 +138,9 @@ func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model,
 		}
 		if errors.Is(err, svc.ErrBlockedAddress) {
 			return "", &ProviderError{Message: "This address isn't allowed."}
+		}
+		if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+			return "", &ProviderError{Message: "The provider took too long to answer. Try again."}
 		}
 		if p.ID == "lmstudio" {
 			return "", &ProviderError{Message: "LM Studio didn't answer. Check that its local server is running and the URL is right."}

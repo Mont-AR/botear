@@ -255,6 +255,7 @@ func crear() {
 	conectarAPI(botID, flowID)
 	aiID := conectarIA()
 	pasoIA(botID, flowID, aiID)
+	crearConIA(aiID)
 }
 
 // llamadas cuenta los pedidos que recibieron las APIs simuladas en una ruta.
@@ -399,6 +400,78 @@ func pasoIA(botID, flowID, aiID string) {
 		}
 		return expect(api("PUT", "/bots/"+botID, map[string]any{"name": botName, "flowId": flowID}), 200, "volver al flujo del bot")
 	})
+}
+
+// crearConIA arma un flujo conversando con la IA: la primera versión del modelo simulado trae
+// un paso vacío, flows le pide la corrección, después se agrega un cambio y se guarda el flujo.
+func crearConIA(aiID string) {
+	criterio("Crear un flujo conversando con la IA: arma el borrador, corrige sus problemas y se guarda", func() error {
+		if aiID == "" {
+			return fmt.Errorf("no hay conexión a la IA")
+		}
+		type borrador struct {
+			Reply      string
+			Name       string
+			Definition json.RawMessage
+			Issues     []map[string]any
+		}
+		pedido := "Armá un flujo para una pizzería: menú, consultas y pasar con una persona."
+		msgs := []map[string]string{{"role": "user", "content": pedido}}
+		antes := llamadasConFormato()
+		var b borrador
+		r := api("POST", "/flows/assistant", map[string]any{"connectionId": aiID, "messages": msgs, "definition": nil})
+		if err := expect(r, 200, "POST /api/flows/assistant"); err != nil {
+			return err
+		}
+		r.json(&b)
+		if len(b.Issues) != 0 || b.Name != "Pizzería" || !strings.Contains(string(b.Definition), "Muzzarella") {
+			return fmt.Errorf("primer borrador: %+v", b)
+		}
+		if n := llamadasConFormato() - antes; n != 2 {
+			return fmt.Errorf("se esperaban 2 llamadas al modelo (borrador y corrección), hubo %d", n)
+		}
+		msgs = append(msgs, map[string]string{"role": "assistant", "content": b.Reply}, map[string]string{"role": "user", "content": "Agregá las promos"})
+		r = api("POST", "/flows/assistant", map[string]any{"connectionId": aiID, "messages": msgs, "definition": b.Definition})
+		if err := expect(r, 200, "pedir un cambio"); err != nil {
+			return err
+		}
+		r.json(&b)
+		if len(b.Issues) != 0 || !strings.Contains(string(b.Definition), "2x1") {
+			return fmt.Errorf("el cambio no llegó al borrador: %+v", b)
+		}
+		r = api("POST", "/flows", map[string]any{"name": b.Name})
+		if err := expect(r, 201, "crear el flujo de la IA"); err != nil {
+			return err
+		}
+		var f flow
+		r.json(&f)
+		if err := expect(api("PUT", "/flows/"+f.ID, map[string]any{"name": b.Name, "definition": b.Definition}), 200, "guardar el flujo de la IA"); err != nil {
+			return err
+		}
+		var sim struct{ Replies []string }
+		r = api("POST", "/flows/simulate", map[string]any{"definition": b.Definition, "input": "hola"})
+		if err := expect(r, 200, "probar el flujo de la IA"); err != nil {
+			return err
+		}
+		r.json(&sim)
+		if len(sim.Replies) != 1 || !strings.Contains(sim.Replies[0], "¡Hola! Somos la pizzería.") || !strings.Contains(sim.Replies[0], "Promos") {
+			return fmt.Errorf("el flujo de la IA respondió %q", sim.Replies)
+		}
+		return nil
+	})
+}
+
+// llamadasConFormato cuenta las veces que se le pidió un flujo al modelo simulado.
+func llamadasConFormato() int {
+	var calls struct{ Calls []map[string]string }
+	do("GET", apisURL+"/test/calls", nil).json(&calls)
+	n := 0
+	for _, c := range calls.Calls {
+		if strings.Contains(c["system"], "<flow_format>") {
+			n++
+		}
+	}
+	return n
 }
 
 // conectarAPI recorre las APIs externas: conexión con secreto cifrado, endpoints, un flujo con
