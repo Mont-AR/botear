@@ -1,0 +1,51 @@
+# Botear en local: una base PostgreSQL con un schema por servicio y un contenedor por servicio.
+# Se levanta con `make up` desde la raíz del repositorio.
+name: botear
+
+x-go-service: &go-service
+  restart: unless-stopped
+  environment: &service-env
+    BOTEAR_MODE: ${BOTEAR_MODE:-local}
+    BOTEAR_INTERNAL_TOKEN: ${BOTEAR_INTERNAL_TOKEN:?run make up}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: botear
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make up}
+      USERS_DB_PASSWORD: ${USERS_DB_PASSWORD}
+      FLOWS_DB_PASSWORD: ${FLOWS_DB_PASSWORD}
+      BOTS_DB_PASSWORD: ${BOTS_DB_PASSWORD}
+      CONVERSATIONS_DB_PASSWORD: ${CONVERSATIONS_DB_PASSWORD}
+    volumes:
+      - botear-data:/var/lib/postgresql/data
+      - ./postgres/01-botear.sh:/docker-entrypoint-initdb.d/01-botear.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d botear"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  users:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: users } }
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgres://users_svc:${USERS_DB_PASSWORD}@postgres:5432/botear
+    depends_on: { postgres: { condition: service_healthy } }
+
+  engine:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: engine } }
+
+  connector-telegram:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: connector-telegram } }
+    environment:
+      BOTEAR_CONNECTOR_TOKEN: ${BOTEAR_INTERNAL_TOKEN}
+
+volumes:
+  botear-data:

@@ -1,0 +1,93 @@
+package svc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+)
+
+// Client llama a otro servicio de Botear con el token interno.
+type Client struct {
+	BaseURL string
+	Token   string
+	HTTP    *http.Client
+}
+
+// NewClient arma un cliente con tiempo límite.
+func NewClient(baseURL, token string) *Client {
+	return &Client{BaseURL: baseURL, Token: token, HTTP: &http.Client{Timeout: 15 * time.Second}}
+}
+
+// CallError es una respuesta de error de otro servicio.
+type CallError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *CallError) Error() string {
+	return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Message)
+}
+
+// Do hace un pedido JSON. Si id no es nil, pasa la identidad. out puede ser nil.
+func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body, out any) error {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reader)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(HeaderInternalToken, c.Token)
+	if id != nil {
+		req.Header.Set(HeaderUser, id.UserID)
+		req.Header.Set(HeaderOrg, id.OrgID)
+		req.Header.Set(HeaderRole, id.Role)
+	}
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return &CallError{Status: http.StatusBadGateway, Code: CodeUnavailable, Message: "A Botear service is not available."}
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	if err != nil {
+		return err
+	}
+	if res.StatusCode >= 300 {
+		var e struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		return &CallError{Status: res.StatusCode, Code: e.Error.Code, Message: e.Error.Message}
+	}
+	if out != nil && len(raw) > 0 {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+
+// Pass reenvía al cliente el error de otro servicio, o uno genérico.
+func Pass(w http.ResponseWriter, err error) {
+	if e, ok := err.(*CallError); ok && e.Code != "" {
+		status := e.Status
+		if status >= 500 {
+			status = http.StatusBadGateway
+		}
+		Error(w, status, e.Code, e.Message)
+		return
+	}
+	Error(w, http.StatusBadGateway, CodeUnavailable, "A Botear service is not available.")
+}
