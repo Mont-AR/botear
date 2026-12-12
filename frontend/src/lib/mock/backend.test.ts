@@ -258,15 +258,15 @@ describe('conexiones a APIs', () => {
     });
 
     it('detectar reemplaza lo detectado y conserva lo cargado a mano', () => {
-      const result = backend.detectApiEndpoints(OWNER, 'api-catalog', DEMO_OPENAPI);
-      expect(result).toEqual({ detected: 2, skipped: 1 });
+      const result = backend.detectApiEndpoints(OWNER, 'api-catalog', { document: DEMO_OPENAPI });
+      expect(result).toEqual({ detected: 2, skipped: 1, url: null });
       expect(pathsOf().sort()).toEqual(['GET /properties', 'GET /zones', 'POST /contacts']);
       expect(endpoints().find((item) => item.path === '/zones')?.source).toBe('manual');
     });
 
     it('editar uno detectado lo vuelve propio y detectar ya no lo pisa', () => {
       backend.saveApiEndpoint(OWNER, 'api-catalog', 'ep-search', { method: 'GET', path: '/properties', description: 'Mía', responseExample: '[]' });
-      backend.detectApiEndpoints(OWNER, 'api-catalog', DEMO_OPENAPI);
+      backend.detectApiEndpoints(OWNER, 'api-catalog', { document: DEMO_OPENAPI });
       const own = endpoints().filter((item) => item.path === '/properties');
       expect(own).toHaveLength(1);
       expect(own[0]).toMatchObject({ description: 'Mía', source: 'manual' });
@@ -274,9 +274,16 @@ describe('conexiones a APIs', () => {
 
     it('un documento inválido no borra nada', () => {
       const before = pathsOf();
-      expect(code(() => backend.detectApiEndpoints(OWNER, 'api-catalog', 'nope'))).toBe('invalid');
-      expect(code(() => backend.detectApiEndpoints(OWNER, 'api-catalog', '{"a":1}'))).toBe('invalid');
+      expect(code(() => backend.detectApiEndpoints(OWNER, 'api-catalog', { document: 'nope' }))).toBe('invalid');
+      expect(code(() => backend.detectApiEndpoints(OWNER, 'api-catalog', { document: '{"a":1}' }))).toBe('invalid');
+      expect(code(() => backend.detectApiEndpoints(OWNER, 'api-catalog', { url: 'https://pokeapi.co/api/v2' }))).toBe('not_found');
       expect(pathsOf()).toEqual(before);
+    });
+
+    it('detecta desde la URL de la conexión', () => {
+      const result = backend.detectApiEndpoints(OWNER, 'api-catalog', { url: '' });
+      expect(result).toEqual({ detected: 2, skipped: 1, url: 'https://api.example.com/openapi.json' });
+      expect(pathsOf()).toContain('GET /properties');
     });
 
     it('una conexión nueva arranca sin endpoints y los conserva al editarla', () => {

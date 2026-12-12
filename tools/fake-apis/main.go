@@ -184,11 +184,23 @@ func (s *state) list(w http.ResponseWriter, _ *http.Request) {
 	reply(w, http.StatusOK, map[string]any{"calls": s.calls})
 }
 
+// openAPI publica el documento de la API de stock, para probar la detección de endpoints.
+func openAPI(w http.ResponseWriter, _ *http.Request) {
+	reply(w, http.StatusOK, map[string]any{
+		"openapi": "3.0.3",
+		"info":    map[string]any{"title": "Stock", "version": "1.0.0"},
+		"paths": map[string]any{
+			"/stock": map[string]any{"get": map[string]any{"summary": "Stock", "responses": map[string]any{"200": map[string]any{"description": "OK"}}}},
+		},
+	})
+}
+
 // Handler arma el servidor con la clave que aceptan las APIs simuladas.
 func Handler(key string) http.Handler {
 	s := &state{key: key, calls: []map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /stock", s.stock)
+	mux.HandleFunc("GET /openapi.json", openAPI)
 	mux.HandleFunc("POST /anthropic/v1/messages", s.anthropic)
 	mux.HandleFunc("POST /openai/v1/chat/completions", s.openai)
 	mux.HandleFunc("GET /test/calls", s.list)

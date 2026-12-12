@@ -43,6 +43,21 @@ describe('realApi', () => {
     expect(snapshot.aiConnections.map((item) => item.id)).toEqual(['ai_1']);
   });
 
+  it('detecta endpoints con el documento que busca el servidor, ajustando las rutas', async () => {
+    const document = JSON.stringify({ openapi: '3.0.0', paths: { '/api/v2/pokemon': { get: { responses: {} } } } });
+    const calls = mockFetch({
+      'GET /api/api-connections': {
+        body: { connections: [{ id: 'api_1', name: 'Poke', baseUrl: 'https://x.example/api/v2', authHeader: '', secretSet: false, endpoints: [] }] },
+      },
+      'POST /api/api-connections/api_1/openapi': { body: { url: 'https://x.example/openapi.json', document } },
+      'PUT /api/api-connections/api_1/endpoints': { body: {} },
+    });
+    const result = await realApi.detectApiEndpoints('api_1', { url: '' });
+    expect(result).toEqual({ detected: 1, skipped: 0, url: 'https://x.example/openapi.json' });
+    expect(JSON.parse(calls[1].init.body as string)).toEqual({ url: '' });
+    expect(JSON.parse(calls[2].init.body as string).endpoints[0]).toMatchObject({ method: 'GET', path: '/pokemon', source: 'detected' });
+  });
+
   it('guarda los endpoints como lista completa, sin ids nuevos', async () => {
     const existing = { id: 'ep_1', method: 'GET', path: '/a', description: '', source: 'manual', response: null };
     const calls = mockFetch({

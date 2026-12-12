@@ -152,11 +152,21 @@ export const realApi: Api = {
     const current = await connection(connectionId);
     await saveEndpoints(connectionId, withoutEndpoint(current.endpoints, endpointId));
   },
-  detectApiEndpoints: async (connectionId, document) => {
+  detectApiEndpoints: async (connectionId, source) => {
     const current = await connection(connectionId);
-    const result = withDetectedEndpoints(current.endpoints, document, serverId);
+    let document: string;
+    let url: string | null = null;
+    if ('url' in source) {
+      // El servidor busca el documento: el navegador no puede pedirlo a otro sitio.
+      const found = await request<{ url: string; document: string }>('POST', `/api-connections/${id(connectionId)}/openapi`, { url: source.url });
+      document = found.document;
+      url = found.url;
+    } else {
+      document = source.document;
+    }
+    const result = withDetectedEndpoints(current.endpoints, document, serverId, { baseUrl: current.baseUrl, documentUrl: url ?? undefined });
     await saveEndpoints(connectionId, result.endpoints);
-    return { detected: result.detected, skipped: result.skipped };
+    return { detected: result.detected, skipped: result.skipped, url };
   },
 
   createBot: (input) => request('POST', '/bots', input),

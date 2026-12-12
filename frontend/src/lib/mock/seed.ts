@@ -244,6 +244,9 @@ const propertySearch: FlowDefinition = {
   },
 };
 
+/** El servidor de la API de ejemplo. La demo encuentra ahí su documento OpenAPI. */
+export const DEMO_API_HOST = 'api.example.com';
+
 /** Para probar la detección de endpoints sin tener un documento a mano. */
 export const DEMO_OPENAPI = JSON.stringify(
   {

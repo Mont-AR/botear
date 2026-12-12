@@ -488,6 +488,16 @@ func conectarAPI(botID, flowID string) {
 		}
 		var c struct{ ID string }
 		r.json(&c)
+		// El servidor busca el documento OpenAPI desde la URL de la conexión.
+		var found struct{ URL, Document string }
+		d := api("POST", "/api-connections/"+c.ID+"/openapi", map[string]any{})
+		if err := expect(d, 200, "buscar el documento OpenAPI"); err != nil {
+			return err
+		}
+		d.json(&found)
+		if found.URL != strings.TrimRight(apisURL, "/")+"/openapi.json" || !strings.Contains(found.Document, `"/stock"`) {
+			return fmt.Errorf("documento OpenAPI inesperado en %s", found.URL)
+		}
 		endpoints := []map[string]any{{"method": "GET", "path": "/stock", "description": "Stock", "source": "manual", "response": nil}}
 		if err := expect(api("PUT", "/api-connections/"+c.ID+"/endpoints", map[string]any{"endpoints": endpoints}), 200, "guardar endpoints"); err != nil {
 			return err
