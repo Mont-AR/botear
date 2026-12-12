@@ -1,0 +1,44 @@
+// Servicio flows: guarda los flujos de cada organización y los de ejemplo.
+package main
+
+import (
+	"context"
+	"log/slog"
+	"net/url"
+	"os"
+
+	"github.com/Mont-AR/botear/pkg/svc"
+	"github.com/Mont-AR/botear/services/flows/app"
+	"github.com/Mont-AR/botear/services/flows/migrations"
+)
+
+func main() {
+	ctx := context.Background()
+	token := os.Getenv("BOTEAR_INTERNAL_TOKEN")
+	db, err := svc.OpenDB(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		slog.Error("base de datos", "error", err)
+		os.Exit(1)
+	}
+	if err := svc.Migrate(ctx, db, migrations.FS); err != nil {
+		slog.Error("migraciones", "error", err)
+		os.Exit(1)
+	}
+	a := &app.App{DB: db, Engine: svc.NewClient(svc.Env("ENGINE_URL", "http://engine:8081"), token)}
+	if err := a.SeedExamples(ctx); err != nil {
+		slog.Error("flujos de ejemplo", "error", err)
+		os.Exit(1)
+	}
+	// Sin BOTS_URL no se controla si un bot usa el flujo antes de borrarlo.
+	if botsURL := os.Getenv("BOTS_URL"); botsURL != "" {
+		bots := svc.NewClient(botsURL, token)
+		a.BotUsage = func(ctx context.Context, orgID, flowID string) (int, error) {
+			var res struct {
+				Bots int `json:"bots"`
+			}
+			err := bots.Do(ctx, "GET", "/internal/orgs/"+url.PathEscape(orgID)+"/flows/"+url.PathEscape(flowID)+"/usage", nil, nil, &res)
+			return res.Bots, err
+		}
+	}
+	svc.Serve("flows", ":"+svc.Env("PORT", "8084"), svc.RequireInternalToken(token, a.Routes()))
+}
