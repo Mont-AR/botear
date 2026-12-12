@@ -1,13 +1,15 @@
 #!/bin/sh
-# Crea .env con claves aleatorias si todavía no existe. No pisa un .env existente.
+# Crea .env (u otro archivo, si se pasa como argumento) con claves aleatorias si todavía no existe.
+# No pisa un archivo existente.
 set -eu
 cd "$(dirname "$0")/.."
-if [ -f .env ]; then
+out=${1:-.env}
+if [ -f "$out" ]; then
   exit 0
 fi
 random() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 key=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
-cat > .env <<ENV
+cat > "$out" <<ENV
 # Generado por scripts/init-env.sh. No lo subas al repositorio.
 BOTEAR_MODE=local
 BOTEAR_PORT=8080
@@ -22,4 +24,4 @@ FLOWS_DB_PASSWORD=$(random 16)
 BOTS_DB_PASSWORD=$(random 16)
 CONVERSATIONS_DB_PASSWORD=$(random 16)
 ENV
-echo "Se creó .env con claves nuevas."
+echo "Se creó $out con claves nuevas."
