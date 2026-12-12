@@ -168,7 +168,7 @@ func crear() {
 		if !s.NeedsSetup {
 			return fmt.Errorf("la instalación ya tenía una cuenta; la prueba necesita una base nueva")
 		}
-		r := api("POST", "/setup", map[string]any{"name": "Ana Dueña", "organization": "Peluquería Prueba", "email": email, "password": password, "timeZone": "America/Argentina/Buenos_Aires"})
+		r := api("POST", "/setup", map[string]any{"name": "Ana Dueña", "businessName": "Peluquería Prueba", "email": email, "password": password, "timeZone": "America/Argentina/Buenos_Aires"})
 		if r.Code != 200 && r.Code != 201 {
 			return expect(r, 201, "POST /api/setup")
 		}

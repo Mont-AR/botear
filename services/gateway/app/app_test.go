@@ -36,7 +36,7 @@ func fakeService(t *testing.T, name string, got *[]seen) *httptest.Server {
 				svc.JSON(w, 200, map[string]any{"needsSetup": true, "mode": "local"})
 				return
 			}
-			svc.JSON(w, 200, map[string]any{"token": "good-session", "expiresAt": time.Now().Add(time.Hour), "user": map[string]string{"id": "u1"}, "organization": map[string]string{"name": "Org"}})
+			svc.JSON(w, 200, map[string]any{"token": "good-session", "expiresAt": time.Now().Add(time.Hour), "user": map[string]string{"id": "u1"}, "settings": map[string]string{"name": "Negocio"}})
 		default:
 			svc.JSON(w, 200, map[string]string{"service": name})
 		}

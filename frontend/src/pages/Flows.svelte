@@ -12,9 +12,6 @@
 
   const flows = $derived(store.data.flows);
   const examples = $derived(store.data.examples);
-  const canView = $derived(store.can('flows.view'));
-  const canCreate = $derived(store.can('flows.create'));
-  const canEdit = $derived(store.can('flows.edit'));
 
   const stats = (flow: Flow) => {
     const nodes = Object.values(flow.definition.nodes);
@@ -44,43 +41,34 @@
       <h1>Flows</h1>
       <p>A flow defines how the bot answers: a start message, its options, and the reply to each one.</p>
     </div>
-    {#if canCreate}
-      <div class="head-actions">
-        <button class="btn" onclick={() => (withAi = true)}>Create with AI</button>
-        <button class="btn primary" onclick={() => (creating = true)}>Create flow</button>
-      </div>
-    {/if}
+    <div class="head-actions">
+      <button class="btn" onclick={() => (withAi = true)}>Create with AI</button>
+      <button class="btn primary" onclick={() => (creating = true)}>Create flow</button>
+    </div>
   </div>
 
-  {#if !canView}
-    <p class="notice intro">You don't have permission to view your organization's flows. You can still try the examples.</p>
-  {:else}
-    <section>
-      <h2>Your flows</h2>
-      {#if !canEdit}
-        <p class="notice">You can view and test these flows, but you don't have permission to edit them.</p>
-      {/if}
-      {#if flows.length === 0}
-        <div class="card empty">
-          <h3>No flows yet</h3>
-          <p>Create one from scratch or start from an example.</p>
-        </div>
-      {:else}
-        <div class="grid">
-          {#each flows as flow (flow.id)}
-            <a class="card flow" href={`#/flows/${flow.id}`}>
-              <h3>{flow.name}</h3>
-              <p>{flow.description || 'No description'}</p>
-              <div class="meta">
-                <span>{stats(flow)}</span>
-                {#if botUsing(flow)}<span class="badge ok">In use: {botUsing(flow)?.name}</span>{/if}
-              </div>
-            </a>
-          {/each}
-        </div>
-      {/if}
-    </section>
-  {/if}
+  <section>
+    <h2>Your flows</h2>
+    {#if flows.length === 0}
+      <div class="card empty">
+        <h3>No flows yet</h3>
+        <p>Create one from scratch or start from an example.</p>
+      </div>
+    {:else}
+      <div class="grid">
+        {#each flows as flow (flow.id)}
+          <a class="card flow" href={`#/flows/${flow.id}`}>
+            <h3>{flow.name}</h3>
+            <p>{flow.description || 'No description'}</p>
+            <div class="meta">
+              <span>{stats(flow)}</span>
+              {#if botUsing(flow)}<span class="badge ok">In use: {botUsing(flow)?.name}</span>{/if}
+            </div>
+          </a>
+        {/each}
+      </div>
+    {/if}
+  </section>
 
   <section>
     <h2>Examples</h2>
@@ -130,6 +118,5 @@
   .flow p { color: var(--text-2); font-size: 0.9rem; flex: 1; }
   .title { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; }
   .meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.4rem; font-size: 0.8rem; color: var(--text-3); margin-top: 0.3rem; }
-  .intro { margin-bottom: 2.2rem; }
   .head-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 </style>

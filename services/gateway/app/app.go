@@ -137,7 +137,7 @@ func (a *App) passPublic(upstreamPath string) http.HandlerFunc {
 func route(rest string) (string, bool) {
 	first, _, _ := strings.Cut(rest, "/")
 	switch first {
-	case "me", "members", "organization":
+	case "me", "settings":
 		return "users", true
 	case "flows":
 		return "flows", true
@@ -219,17 +219,17 @@ func (a *App) startSession(upstreamPath string) http.HandlerFunc {
 			return
 		}
 		var out struct {
-			Token        string          `json:"token"`
-			ExpiresAt    time.Time       `json:"expiresAt"`
-			User         json.RawMessage `json:"user"`
-			Organization json.RawMessage `json:"organization"`
+			Token     string          `json:"token"`
+			ExpiresAt time.Time       `json:"expiresAt"`
+			User      json.RawMessage `json:"user"`
+			Settings  json.RawMessage `json:"settings"`
 		}
 		if err := a.users.Do(r.Context(), http.MethodPost, upstreamPath, nil, body, &out); err != nil {
 			svc.Pass(w, err)
 			return
 		}
 		a.setCookie(w, out.Token, out.ExpiresAt)
-		svc.JSON(w, http.StatusOK, map[string]any{"user": out.User, "organization": out.Organization})
+		svc.JSON(w, http.StatusOK, map[string]any{"user": out.User, "settings": out.Settings})
 	}
 }
 
