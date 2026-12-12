@@ -58,6 +58,20 @@ services:
       # Conectores de canales instalados: id=url, separados por coma.
       BOTEAR_CONNECTORS: telegram=http://connector-telegram:8082
       FLOWS_URL: http://flows:8084
+      CONVERSATIONS_URL: http://conversations:8086
+    depends_on: { postgres: { condition: service_healthy } }
+
+  conversations:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: conversations } }
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgres://conversations_svc:${CONVERSATIONS_DB_PASSWORD}@postgres:5432/botear
+      ENGINE_URL: http://engine:8081
+      BOTS_URL: http://bots:8085
+      FLOWS_URL: http://flows:8084
+      # Cada cuánto se consultan los bots sin URL pública (por ejemplo Telegram en local).
+      BOTEAR_POLL_INTERVAL: 2s
     depends_on: { postgres: { condition: service_healthy } }
 
   engine:
