@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
 	"github.com/Mont-AR/botear/services/ai/app"
@@ -48,5 +49,6 @@ func main() {
 		},
 	}
 	slog.Info("ai: red local", "permitida", a.Outbound.AllowLocal)
-	svc.Serve("ai", ":"+svc.Env("PORT", "8088"), svc.RequireInternalToken(token, a.Routes()))
+	// Una respuesta espera al proveedor hasta ProviderTimeout.
+	svc.ServeWith("ai", ":"+svc.Env("PORT", "8088"), svc.RequireInternalToken(token, a.Routes()), 60*time.Second)
 }

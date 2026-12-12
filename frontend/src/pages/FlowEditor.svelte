@@ -1,14 +1,14 @@
 <script lang="ts">
   import { SvelteFlowProvider } from '@xyflow/svelte';
-  import { api, MAX_MESSAGE_LENGTH, validateFlow } from '../lib/api';
+  import { api, MAX_INSTRUCTIONS_LENGTH, MAX_KNOWLEDGE_LENGTH, MAX_MESSAGE_LENGTH, validateFlow } from '../lib/api';
   import ChatTester from '../lib/components/ChatTester.svelte';
   import FlowCanvas from '../lib/components/FlowCanvas.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import MoreMenu from '../lib/components/MoreMenu.svelte';
-  import { connectPort, flowPorts, newApiNode } from '../lib/flow';
+  import { connectPort, flowPorts, newAiNode, newApiNode } from '../lib/flow';
   import { router } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
-  import type { ApiNode, Flow, FlowDefinition, FlowNode, MessageNode } from '../lib/types';
+  import type { AiNode, ApiNode, Flow, FlowDefinition, FlowNode, MessageNode } from '../lib/types';
 
   let { flowId }: { flowId: string } = $props();
 
@@ -36,10 +36,15 @@
   const nodeIds = $derived(Object.keys(definition.nodes));
 
   const connections = $derived(store.data.apiConnections);
+  const aiConnections = $derived(store.data.aiConnections);
 
   const summary = (id: string) => {
     const node = definition.nodes[id];
     if (node?.kind === 'api') return `API call: ${node.method} ${node.path}`;
+    if (node?.kind === 'ai') {
+      const text = node.message.trim() || 'No message';
+      return `AI: ${text.length > 42 ? `${text.slice(0, 42)}…` : text}`;
+    }
     const text = node?.message.trim() || 'No message';
     const label = text.length > 42 ? `${text.slice(0, 42)}…` : text;
     return id === definition.start ? `Start: ${label}` : label;
@@ -61,6 +66,15 @@
     setNode(id, { ...(definition.nodes[id] as ApiNode), ...changes });
   }
 
+  function updateAi(id: string, changes: Partial<AiNode>) {
+    setNode(id, { ...(definition.nodes[id] as AiNode), ...changes });
+  }
+
+  function updateAiOption(id: string, index: number, label: string) {
+    const node = definition.nodes[id] as AiNode;
+    updateAi(id, { options: node.options.map((option, i) => (i === index ? { ...option, label } : option)) });
+  }
+
   function updateOption(id: string, index: number, changes: { label?: string; value?: string }) {
     const node = definition.nodes[id] as MessageNode;
     updateMessage(id, { options: node.options.map((option, i) => (i === index ? { ...option, ...changes } : option)) });
@@ -80,7 +94,7 @@
     setNode(id, connectPort(definition.nodes[id], portId, target));
   }
 
-  function addNode(kind: 'message' | 'api', from?: { nodeId: string; portId: string }): string {
+  function addNode(kind: 'message' | 'api' | 'ai', from?: { nodeId: string; portId: string }): string {
     const id = `n-${crypto.randomUUID().slice(0, 8)}`;
     const origin = from ? definition.nodes[from.nodeId] : null;
     const portIndex = origin ? flowPorts(origin).findIndex((port) => port.id === from!.portId) : 0;
@@ -88,7 +102,8 @@
     const position = origin
       ? { x: origin.position.x + 340, y: origin.position.y + portIndex * 150 }
       : { x: Math.max(0, ...positions.map((p) => p.x)) + 80, y: Math.max(0, ...positions.map((p) => p.y)) + 170 };
-    const node: FlowNode = kind === 'api' ? newApiNode(position) : { message: '', options: [], position };
+    const node: FlowNode =
+      kind === 'api' ? newApiNode(position) : kind === 'ai' ? newAiNode(position) : { message: '', options: [], position };
     definition = { ...definition, nodes: { ...definition.nodes, [id]: node } };
     if (from) connect(from.nodeId, from.portId, id);
     selectedId = id;
@@ -150,6 +165,7 @@
       const target = event.currentTarget.value;
       if (target === '__new') addNode('message', { nodeId: id, portId });
       else if (target === '__api') addNode('api', { nodeId: id, portId });
+      else if (target === '__ai') addNode('ai', { nodeId: id, portId });
       else connect(id, portId, target || null);
     }}
   >
@@ -159,6 +175,7 @@
     {/each}
     <option value="__new">+ Create new message</option>
     <option value="__api">+ Create new API call</option>
+    <option value="__ai">+ Create new AI step</option>
   </select>
 {/snippet}
 
@@ -197,6 +214,7 @@
           <div class="add">
             <button class="btn" onclick={() => addNode('message')}>+ Add message</button>
             <button class="btn" onclick={() => addNode('api')}>+ Add API call</button>
+            <button class="btn" onclick={() => addNode('ai')}>+ Add AI step</button>
           </div>
         {/if}
         <SvelteFlowProvider>
@@ -207,6 +225,7 @@
             {selectedId}
             {activeId}
             {connections}
+            {aiConnections}
             onselect={selectNode}
             onmove={(id, position) => setNode(id, { ...definition.nodes[id], position })}
             onconnectport={connect}
@@ -372,7 +391,103 @@
                 <button class="btn small danger" onclick={() => removeItems([id], [])}>Delete this step</button>
               {/if}
             </div>
-          {:else if selected && selected.kind !== 'api' && selectedId}
+          {:else if selected?.kind === 'ai' && selectedId}
+            {@const id = selectedId}
+            <div class="inspector">
+              <label class="field">
+                AI connection
+                <select value={selected.connectionId} disabled={readonly} onchange={(event) => updateAi(id, { connectionId: event.currentTarget.value })}>
+                  <option value="">Choose a connection…</option>
+                  {#each aiConnections as connection (connection.id)}
+                    <option value={connection.id}>{connection.name}</option>
+                  {/each}
+                </select>
+                {#if aiConnections.length === 0}
+                  <span class="hint">The owner adds connections in Organization &gt; AI connections.</span>
+                {:else}
+                  {@const connection = aiConnections.find((item) => item.id === selected.connectionId)}
+                  {#if connection}<span class="hint">{connection.model}</span>{/if}
+                {/if}
+              </label>
+
+              <label class="field">
+                First message
+                <textarea
+                  rows="3"
+                  value={selected.message}
+                  disabled={readonly}
+                  maxlength={MAX_MESSAGE_LENGTH}
+                  placeholder="Ask me anything about our products."
+                  oninput={(event) => updateAi(id, { message: event.currentTarget.value })}
+                ></textarea>
+                <span class="hint">Sent when the conversation gets here. Then the AI answers each message.</span>
+              </label>
+
+              <label class="field">
+                <span>Instructions <span class="hint">(optional)</span></span>
+                <textarea
+                  rows="4"
+                  value={selected.instructions}
+                  disabled={readonly}
+                  maxlength={MAX_INSTRUCTIONS_LENGTH}
+                  placeholder="Answer briefly and kindly. Don't promise discounts."
+                  oninput={(event) => updateAi(id, { instructions: event.currentTarget.value })}
+                ></textarea>
+                <span class="hint">How the AI should answer.</span>
+              </label>
+
+              <label class="field">
+                <span>Information for the AI <span class="hint">(optional)</span></span>
+                <textarea
+                  rows="8"
+                  value={selected.knowledge}
+                  disabled={readonly}
+                  maxlength={MAX_KNOWLEDGE_LENGTH}
+                  placeholder="Opening hours, prices, shipping, returns…"
+                  oninput={(event) => updateAi(id, { knowledge: event.currentTarget.value })}
+                ></textarea>
+                <span class="hint">The AI answers only with this, the flow's messages, and what the contact already told the bot.</span>
+              </label>
+
+              <div class="options">
+                <h3>Ways out</h3>
+                <p class="hint">The contact can pick one by number, or ask for it in their own words and the AI picks it.</p>
+                {#each selected.options as option, index (index)}
+                  <div class="option">
+                    <div class="option-head">
+                      <input
+                        value={option.label}
+                        disabled={readonly}
+                        placeholder="Talk to a person"
+                        aria-label={`Way out ${index + 1} text`}
+                        oninput={(event) => updateAiOption(id, index, event.currentTarget.value)}
+                      />
+                      {#if !readonly}
+                        <button
+                          class="btn small ghost"
+                          aria-label={`Remove way out ${index + 1}`}
+                          onclick={() => updateAi(id, { options: selected.options.filter((_, i) => i !== index) })}
+                        >✕</button>
+                      {/if}
+                    </div>
+                    {@render nextSelect(id, `opt-${index}`, option.next, `Way out ${index + 1} next step`)}
+                  </div>
+                {/each}
+                {#if !readonly}
+                  <button class="btn small" onclick={() => updateAi(id, { options: [...selected.options, { label: '', next: null }] })}>+ Add way out</button>
+                {/if}
+              </div>
+
+              <div class="options">
+                <h3>If the AI doesn't answer</h3>
+                {@render nextSelect(id, 'onError', selected.onError, 'Next step if the AI fails')}
+              </div>
+
+              {#if !readonly && id !== definition.start}
+                <button class="btn small danger" onclick={() => removeItems([id], [])}>Delete this step</button>
+              {/if}
+            </div>
+          {:else if selected && selected.kind !== 'api' && selected.kind !== 'ai' && selectedId}
             {@const id = selectedId}
             {@const after = afterOf(selected)}
             <div class="inspector">

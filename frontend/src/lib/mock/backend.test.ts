@@ -513,6 +513,22 @@ describe('conexiones a la IA', () => {
     expect(code(() => backend.saveAiConnection(OWNER, saved.id, { ...input, name: 'Otro', secret: '' }))).toBeNull();
   });
 
+  it('no se elimina si un flujo propio la usa', () => {
+    const saved = backend.saveAiConnection(OWNER, null, input);
+    const flow = backend.createFlow(OWNER, 'Con IA');
+    const definition = {
+      start: 'ia',
+      nodes: {
+        ia: { kind: 'ai' as const, connectionId: saved.id, message: 'Hola', instructions: '', knowledge: '', options: [], onError: 'fin', position: { x: 0, y: 0 } },
+        fin: { message: 'Chau', options: [], position: { x: 0, y: 0 } },
+      },
+    };
+    backend.saveFlow(OWNER, flow.id, { name: flow.name, definition });
+    expect(code(() => backend.deleteAiConnection(OWNER, saved.id))).toBe('conflict');
+    backend.deleteFlow(OWNER, flow.id);
+    expect(code(() => backend.deleteAiConnection(OWNER, saved.id))).toBeNull();
+  });
+
   it('la demo no llama al proveedor', () => {
     const saved = backend.saveAiConnection(OWNER, null, input);
     expect(code(() => backend.testAiConnection(OWNER, saved.id))).toBe('invalid');

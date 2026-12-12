@@ -181,5 +181,5 @@ export const auth = REAL_API
     };
 
 /** En el producto real, los problemas los devuelve `POST /api/flows/validate`. */
-export { validateFlow, MAX_MESSAGE_LENGTH } from './mock/engine';
+export { validateFlow, MAX_INSTRUCTIONS_LENGTH, MAX_KNOWLEDGE_LENGTH, MAX_MESSAGE_LENGTH } from './mock/engine';
 export { DEMO_OPENAPI } from './mock/seed';

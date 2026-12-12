@@ -24,7 +24,8 @@ type FreeText struct {
 	Next *string `json:"next"`
 }
 
-// Node es un paso del flujo: un mensaje (Kind vacío o "message") o una llamada a una API (Kind "api").
+// Node es un paso del flujo: un mensaje (Kind vacío o "message"), una llamada a una API
+// (Kind "api") o una conversación con un modelo de IA (Kind "ai").
 type Node struct {
 	Kind     string   `json:"kind,omitempty"`
 	Position Position `json:"position"`
@@ -48,10 +49,18 @@ type Node struct {
 	OnSuccess      *string `json:"onSuccess,omitempty"`
 	OnEmpty        *string `json:"onEmpty,omitempty"`
 	OnError        *string `json:"onError,omitempty"`
+
+	// Conversación con IA. Usa también Message (lo que se manda al llegar), Options
+	// (las salidas que el modelo puede elegir), ConnectionID y OnError.
+	Instructions string `json:"instructions,omitempty"`
+	Knowledge    string `json:"knowledge,omitempty"`
 }
 
 // IsAPI indica si el paso consulta una API.
 func (n Node) IsAPI() bool { return n.Kind == "api" }
+
+// IsAI indica si el paso conversa con un modelo de IA.
+func (n Node) IsAI() bool { return n.Kind == "ai" }
 
 // Definition es un flujo completo.
 type Definition struct {
@@ -81,7 +90,7 @@ type Result struct {
 	Options []string `json:"options"`
 	// Handoff indica que la conversación pasa a esperar a un asesor.
 	Handoff bool `json:"handoff"`
-	// Trace describe las llamadas a APIs de este paso.
+	// Trace describe las llamadas a APIs y a la IA de este paso.
 	Trace []string `json:"trace"`
 }
 
@@ -105,16 +114,19 @@ func Ports(n Node) []Port {
 		}
 		return append(ports, Port{ID: "onError", Label: "Failed", Next: n.OnError})
 	}
-	if n.FreeText != nil {
+	if n.FreeText != nil && !n.IsAI() {
 		return []Port{{ID: "text", Label: "Any answer", Next: n.FreeText.Next}}
 	}
-	ports := make([]Port, 0, len(n.Options))
+	ports := make([]Port, 0, len(n.Options)+1)
 	for i, o := range n.Options {
 		label := trimSpace(o.Label)
 		if label == "" {
 			label = "No text"
 		}
 		ports = append(ports, Port{ID: "opt-" + itoa(i), Label: label, Next: o.Next})
+	}
+	if n.IsAI() {
+		ports = append(ports, Port{ID: "onError", Label: "Failed", Next: n.OnError})
 	}
 	return ports
 }

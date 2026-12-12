@@ -135,13 +135,20 @@ func Health(mux *http.ServeMux) {
 }
 
 // Serve levanta el servidor y lo apaga ordenadamente con SIGINT o SIGTERM.
+// Cada respuesta tiene hasta 30 segundos.
 func Serve(name, addr string, handler http.Handler) {
+	ServeWith(name, addr, handler, 30*time.Second)
+}
+
+// ServeWith es Serve con otro tiempo máximo por respuesta, para servicios que esperan a un
+// modelo de IA.
+func ServeWith(name, addr string, handler http.Handler, write time.Duration) {
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      write,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

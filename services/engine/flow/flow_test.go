@@ -46,7 +46,7 @@ func step(def Definition, state State, input string, c Caller) Result {
 	if c == nil {
 		c = SampleCaller{}
 	}
-	return Step(context.Background(), def, state, input, c)
+	return Step(context.Background(), def, state, input, c, SampleAssistant{})
 }
 
 func nodeID(r Result) string {

@@ -6,6 +6,8 @@
     text: string;
     /** Va en letra de código: es una ruta, no un mensaje. */
     isRequest: boolean;
+    /** Paso que responde con un modelo de IA. */
+    isAi?: boolean;
     note: string | null;
     ports: FlowPort[];
     isStart: boolean;
@@ -32,7 +34,7 @@
   });
 </script>
 
-<article class:selected class:start={data.isStart} class:request={data.isRequest} class:active={data.active} class:bad={data.issueCount > 0}>
+<article class:selected class:start={data.isStart} class:request={data.isRequest} class:ai={data.isAi} class:active={data.active} class:bad={data.issueCount > 0}>
   {#if !data.isStart}
     <Handle type="target" position={Position.Left} />
   {/if}
@@ -82,6 +84,8 @@
   .start header { background: var(--accent); color: var(--on-accent); }
   .start header b { color: #ffd6ea; }
   .request header { background: var(--selected); color: var(--selected-text); }
+  .ai header { background: var(--accent-soft); color: var(--accent); }
+  .ai.start header { background: var(--accent); color: var(--on-accent); }
   p.code { font: 0.74rem/1.45 ui-monospace, 'Cascadia Code', monospace; word-break: break-all; }
   p.note { padding: 0 0.7rem 0.55rem; font-size: 0.74rem; color: var(--selected-text); font-weight: 500; }
   p {

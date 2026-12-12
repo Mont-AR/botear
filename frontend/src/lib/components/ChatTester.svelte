@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { api } from '../api';
+  import { REAL_API } from '../config';
   import type { ApiTestMode, FlowDefinition, SimulationState } from '../types';
 
   let {
@@ -25,6 +26,7 @@
   let simState: SimulationState = { nodeId: null };
   let apiMode = $state<ApiTestMode>('sample');
   let thread = $state<HTMLDivElement>();
+  let waiting = $state(false);
   let nextLine = 0;
   let runId = 0;
 
@@ -36,16 +38,31 @@
     ]),
   );
   const usesApi = $derived(Object.values(definition.nodes).some((node) => node.kind === 'api'));
+  const usesAi = $derived(Object.values(definition.nodes).some((node) => node.kind === 'ai'));
 
   async function exchange(text: string | null) {
     const run = runId;
     if (text !== null) lines.push({ id: nextLine++, from: 'user', text });
-    const result = await api.simulate(definition, simState, text ?? '', apiMode);
+    waiting = true;
+    await tick();
+    thread?.scrollTo({ top: thread.scrollHeight });
+    let result;
+    try {
+      result = await api.simulate(definition, simState, text ?? '', apiMode);
+    } catch (error) {
+      if (run !== runId) return;
+      waiting = false;
+      lines.push({ id: nextLine++, from: 'system', text: error instanceof Error ? error.message : 'The test failed.' });
+      return;
+    }
     if (run !== runId) return;
+    waiting = false;
     simState = result.state;
     options = result.options;
     onactive(result.state.nodeId);
-    for (const call of result.trace) lines.push({ id: nextLine++, from: 'system', text: `API call: ${call}` });
+    for (const call of result.trace) {
+      lines.push({ id: nextLine++, from: 'system', text: call.startsWith('AI →') ? call : `API call: ${call}` });
+    }
     for (const reply of result.replies) lines.push({ id: nextLine++, from: 'bot', text: reply });
     if (result.handoff) {
       lines.push({ id: nextLine++, from: 'system', text: 'Handed off. A real bot stops answering until an agent hands the conversation back.' });
@@ -56,6 +73,7 @@
 
   function restart() {
     runId++;
+    waiting = false;
     lines = [];
     options = [];
     simState = { nodeId: null };
@@ -90,8 +108,17 @@
         <option value="empty">No results</option>
         <option value="error">Failure</option>
       </select>
-      <span class="hint">Tests never call the API.</span>
+      <span class="hint">Tests never call the API.{#if usesAi} Failure also makes AI steps fail.{/if}</span>
     </label>
+  {/if}
+  {#if usesAi && !blocked}
+    <p class="hint ai-note">
+      {#if REAL_API}
+        AI steps answer with the real model, and your provider bills each answer.
+      {:else}
+        In the demo, AI steps give a sample answer.
+      {/if}
+    </p>
   {/if}
 
   {#if blocked}
@@ -104,6 +131,7 @@
       {#each lines as line (line.id)}
         <div class="bubble {line.from}">{line.text}</div>
       {/each}
+      {#if waiting}<div class="bubble bot typing" aria-label="The bot is answering">…</div>{/if}
     </div>
 
     {#if options.length > 0}
@@ -163,6 +191,8 @@
   .mode { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0.2rem 0.5rem; padding: 0 0.85rem 0.6rem; font-size: 0.8rem; font-weight: 500; }
   .mode .hint { grid-column: 1 / -1; }
   .bubble.user { align-self: flex-end; background: var(--bubble-out); }
+  .bubble.typing { color: var(--text-2); }
+  .ai-note { margin: 0; padding: 0 0.85rem 0.6rem; font-size: 0.78rem; }
   .quick { display: flex; flex-wrap: wrap; gap: 0.35rem; padding: 0.6rem 0.85rem 0; }
   form { display: flex; gap: 0.4rem; padding: 0.7rem 0.85rem; }
   .blocked { display: grid; gap: 0.3rem; padding: 2rem 1.2rem; text-align: center; color: var(--text-2); }

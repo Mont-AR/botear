@@ -253,7 +253,8 @@ func crear() {
 		return nil
 	})
 	conectarAPI(botID, flowID)
-	conectarIA()
+	aiID := conectarIA()
+	pasoIA(botID, flowID, aiID)
 }
 
 // llamadas cuenta los pedidos que recibieron las APIs simuladas en una ruta.
@@ -271,7 +272,7 @@ func llamadas(path string) int {
 
 // conectarIA conecta modelos simulados con la forma de la API de Claude y la de OpenAI, y
 // prueba cada conexión. La clave queda cifrada y nunca vuelve.
-func conectarIA() {
+func conectarIA() (claudeID string) {
 	criterio("Conectar la IA: Claude y un proveedor con la forma de OpenAI responden la prueba", func() error {
 		conexiones := []struct{ provider, model, url string }{
 			{"anthropic", "claude-opus-5-5", apisURL + "/anthropic"},
@@ -287,6 +288,9 @@ func conectarIA() {
 			}
 			var created struct{ ID string }
 			r.json(&created)
+			if c.provider == "anthropic" {
+				claudeID = created.ID
+			}
 			r = api("POST", "/ai-connections/"+created.ID+"/test", nil)
 			if err := expect(r, 200, "probar la conexión ("+c.provider+")"); err != nil {
 				return err
@@ -315,6 +319,85 @@ func conectarIA() {
 			return fmt.Errorf("los modelos recibieron %d pedidos y se esperaban 3", n)
 		}
 		return nil
+	})
+	return claudeID
+}
+
+// pasoIA arma un flujo con un paso de IA que responde con la información del negocio y
+// pasa a una persona cuando el contacto lo pide. Lo prueba en el chat de prueba y en Telegram.
+func pasoIA(botID, flowID, aiID string) {
+	criterio("Paso de IA: responde con la información del flujo y pasa a una persona", func() error {
+		if aiID == "" {
+			return fmt.Errorf("no hay conexión a la IA")
+		}
+		const horario = "Abrimos de lunes a viernes de 9 a 18."
+		definition := map[string]any{
+			"schemaVersion": 1,
+			"start":         "inicio",
+			"nodes": map[string]any{
+				"inicio": map[string]any{"message": "Hola, soy el asistente de Mates del Sur.", "options": []any{map[string]any{"label": "Consultas", "next": "ia"}}, "position": map[string]int{"x": 0, "y": 0}},
+				"ia": map[string]any{
+					"kind": "ai", "connectionId": aiID, "message": "Preguntame lo que quieras.",
+					"instructions": "Respondé corto y con amabilidad.", "knowledge": horario + "\nEnviamos a todo el país.",
+					"options": []any{map[string]any{"label": "Hablar con un asesor", "next": "asesor"}},
+					"onError": "falla", "position": map[string]int{"x": 0, "y": 160},
+				},
+				"asesor": map[string]any{"message": "Te paso con una persona del equipo.", "handoff": true, "options": []any{}, "position": map[string]int{"x": 0, "y": 320}},
+				"falla":  map[string]any{"message": "No pude responder ahora.", "options": []any{}, "position": map[string]int{"x": 240, "y": 320}},
+			},
+		}
+		r := api("POST", "/flows", map[string]any{"name": "Asistente"})
+		if err := expect(r, 201, "POST /api/flows"); err != nil {
+			return err
+		}
+		var f flow
+		r.json(&f)
+		if err := expect(api("PUT", "/flows/"+f.ID, map[string]any{"name": "Asistente", "definition": definition}), 200, "guardar el flujo con paso de IA"); err != nil {
+			return err
+		}
+		respuesta := "Según la información del negocio: " + horario
+		// El chat de prueba responde con el modelo de la conexión.
+		var sim struct{ Replies []string }
+		r = api("POST", "/flows/simulate", map[string]any{"definition": definition, "state": map[string]any{"nodeId": "ia"}, "input": "¿Qué horario tienen?"})
+		if err := expect(r, 200, "chat de prueba con IA"); err != nil {
+			return err
+		}
+		r.json(&sim)
+		if len(sim.Replies) != 1 || sim.Replies[0] != respuesta {
+			return fmt.Errorf("el chat de prueba respondió %q", sim.Replies)
+		}
+		if err := expect(api("PUT", "/bots/"+botID, map[string]any{"name": botName, "flowId": f.ID}), 200, "cambiar el flujo del bot"); err != nil {
+			return err
+		}
+		pasos := [][2]string{
+			{"hola", "Hola, soy el asistente de Mates del Sur."},
+			{"1", "Preguntame lo que quieras."},
+			{"¿Qué horario tienen?", respuesta},
+			{"¿Y los sábados?", respuesta},
+			{"Quiero hablar con un asesor", "Te paso con una persona del equipo."},
+		}
+		for _, p := range pasos {
+			if err := escribir(558, p[0], p[1]); err != nil {
+				return err
+			}
+		}
+		// El modelo recibió el flujo, la información del negocio y la conversación anterior.
+		var calls struct{ Calls []map[string]string }
+		do("GET", apisURL+"/test/calls", nil).json(&calls)
+		var sabados map[string]string
+		for _, c := range calls.Calls {
+			if c["last"] == "¿Y los sábados?" {
+				sabados = c
+			}
+		}
+		if sabados == nil || sabados["messages"] != "3" || !strings.Contains(sabados["system"], "Respondé corto") ||
+			!strings.Contains(sabados["system"], "Hola, soy el asistente de Mates del Sur.") {
+			return fmt.Errorf("el modelo no recibió el contexto esperado: %+v", sabados)
+		}
+		if r := api("DELETE", "/ai-connections/"+aiID, nil); r.Code != 409 {
+			return fmt.Errorf("se pudo borrar una conexión a la IA en uso (%d)", r.Code)
+		}
+		return expect(api("PUT", "/bots/"+botID, map[string]any{"name": botName, "flowId": flowID}), 200, "volver al flujo del bot")
 	})
 }
 

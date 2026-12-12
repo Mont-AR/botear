@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,6 +29,11 @@ type App struct {
 	BotUsage func(ctx context.Context, orgID, flowID string) (int, error)
 	// APIConnections da los ids de las conexiones a APIs de la organización. Si es nil, no se controla.
 	APIConnections func(ctx context.Context, orgID string) ([]string, error)
+	// AIConnections da los ids de las conexiones a la IA de la organización. Si es nil, no se controla.
+	AIConnections func(ctx context.Context, orgID string) ([]string, error)
+	// Simulator llama a engine para el chat de prueba, que puede esperar a un modelo de IA.
+	// Si es nil, se usa Engine.
+	Simulator *svc.Client
 }
 
 // Flow es un flujo tal como lo usa el frontend.
@@ -221,32 +227,51 @@ func (a *App) issues(ctx context.Context, orgID string, definition json.RawMessa
 		}
 		return nil, err
 	}
-	// Cada paso de API tiene que usar una conexión de la organización.
+	// Cada paso de API o de IA tiene que usar una conexión de la organización.
 	var shape struct {
 		Nodes map[string]struct {
 			Kind         string `json:"kind"`
 			ConnectionID string `json:"connectionId"`
 		} `json:"nodes"`
 	}
-	if a.APIConnections != nil && json.Unmarshal(definition, &shape) == nil {
-		var known map[string]bool
-		for nodeID, node := range shape.Nodes {
-			if node.Kind != "api" || node.ConnectionID == "" {
+	if json.Unmarshal(definition, &shape) == nil {
+		checks := []struct {
+			kind    string
+			list    func(ctx context.Context, orgID string) ([]string, error)
+			message string
+		}{
+			{"api", a.APIConnections, "This API connection no longer exists. Choose another one."},
+			{"ai", a.AIConnections, "This AI connection no longer exists. Choose another one."},
+		}
+		ids := make([]string, 0, len(shape.Nodes))
+		for nodeID := range shape.Nodes {
+			ids = append(ids, nodeID)
+		}
+		sort.Strings(ids)
+		for _, c := range checks {
+			if c.list == nil {
 				continue
 			}
-			if known == nil {
-				ids, err := a.APIConnections(ctx, orgID)
-				if err != nil {
-					return nil, err
+			var known map[string]bool
+			for _, nodeID := range ids {
+				node := shape.Nodes[nodeID]
+				if node.Kind != c.kind || node.ConnectionID == "" {
+					continue
 				}
-				known = map[string]bool{}
-				for _, id := range ids {
-					known[id] = true
+				if known == nil {
+					list, err := c.list(ctx, orgID)
+					if err != nil {
+						return nil, err
+					}
+					known = map[string]bool{}
+					for _, id := range list {
+						known[id] = true
+					}
 				}
-			}
-			if !known[node.ConnectionID] {
-				id := nodeID
-				res.Issues = append(res.Issues, Issue{NodeID: &id, Message: "This API connection no longer exists. Choose another one."})
+				if !known[node.ConnectionID] {
+					id := nodeID
+					res.Issues = append(res.Issues, Issue{NodeID: &id, Message: c.message})
+				}
 			}
 		}
 	}
@@ -352,7 +377,8 @@ func (a *App) validate(w http.ResponseWriter, r *http.Request, id svc.Identity) 
 	svc.JSON(w, http.StatusOK, map[string]any{"issues": issues})
 }
 
-// simulate es el chat de prueba: nunca llama a APIs ni guarda nada.
+// simulate es el chat de prueba: nunca llama a APIs ni guarda nada. Los pasos de IA sí
+// responden con el modelo de la conexión, salvo cuando se simula un fallo.
 func (a *App) simulate(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	var req struct {
 		Definition json.RawMessage `json:"definition"`
@@ -376,9 +402,19 @@ func (a *App) simulate(w http.ResponseWriter, r *http.Request, id svc.Identity) 
 	if len(state) == 0 {
 		state = json.RawMessage(`{"nodeId":null}`)
 	}
+	aiMode := "live"
+	if req.APIMode == "error" {
+		aiMode = "error"
+	}
+	engine := a.Simulator
+	if engine == nil {
+		engine = a.Engine
+	}
 	var out json.RawMessage
-	err := a.Engine.Do(r.Context(), http.MethodPost, "/v1/flows/step", nil,
-		map[string]any{"flow": req.Definition, "state": state, "input": req.Input, "apiMode": req.APIMode}, &out)
+	err := engine.Do(r.Context(), http.MethodPost, "/v1/flows/step", nil, map[string]any{
+		"flow": req.Definition, "state": state, "input": req.Input,
+		"apiMode": req.APIMode, "aiMode": aiMode, "orgId": id.OrgID,
+	}, &out)
 	if err != nil {
 		var call *svc.CallError
 		if errors.As(err, &call) && call.Status < 500 {

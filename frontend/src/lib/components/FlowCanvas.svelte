@@ -10,7 +10,7 @@
   } from '@xyflow/svelte';
   import { untrack } from 'svelte';
   import { flowPorts } from '../flow';
-  import type { ApiConnection, FlowDefinition, FlowIssue, FlowNode } from '../types';
+  import type { AiConnection, ApiConnection, FlowDefinition, FlowIssue, FlowNode } from '../types';
   import FlowNodeCard, { type FlowNodeData } from './FlowNodeCard.svelte';
 
   let {
@@ -24,6 +24,7 @@
     onconnectport,
     ondeleteitems,
     connections,
+    aiConnections,
   }: {
     definition: FlowDefinition;
     issues: FlowIssue[];
@@ -35,6 +36,7 @@
     onconnectport: (nodeId: string, portId: string, target: string) => void;
     ondeleteitems: (nodeIds: string[], edges: { nodeId: string; portId: string }[]) => void;
     connections: ApiConnection[];
+    aiConnections: AiConnection[];
   } = $props();
 
   const nodeTypes = { message: FlowNodeCard };
@@ -47,6 +49,16 @@
         text: `${node.method} ${node.path}`,
         isRequest: true,
         note: null,
+      };
+    }
+    if (node.kind === 'ai') {
+      const connection = aiConnections.find((item) => item.id === node.connectionId);
+      return {
+        title: `${id === definition.start ? 'Start · ' : ''}AI${connection ? ` · ${connection.name}` : ''}`,
+        text: node.message,
+        isRequest: false,
+        isAi: true,
+        note: node.knowledge.trim() ? 'Answers with your information' : 'Answers with the AI',
       };
     }
     const isStart = id === definition.start;

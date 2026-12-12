@@ -64,9 +64,16 @@ paths:
                   description: >-
                     Cómo se resuelven los pasos de API. sample, empty y error simulan la respuesta.
                     live llama a la API de verdad a través del servicio integrations y requiere orgId.
+                aiMode:
+                  type: string
+                  enum: [sample, error, live]
+                  default: sample
+                  description: >-
+                    Cómo responden los pasos de IA. sample y error simulan la respuesta.
+                    live usa el modelo de la conexión a través del servicio ai y requiere orgId.
                 orgId:
                   type: string
-                  description: Organización dueña de las conexiones a APIs. Obligatoria con apiMode live.
+                  description: Organización dueña de las conexiones. Obligatoria con apiMode o aiMode live.
       responses:
         "200":
           description: Respuesta del flujo.
