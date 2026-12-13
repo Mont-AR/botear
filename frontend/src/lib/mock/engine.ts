@@ -53,6 +53,8 @@ export function renderNode(node: Pick<MessageNode, 'message' | 'options'>, varia
   return `${message}\n\n${list}`;
 }
 
+const limit = (text: string) => (text.length > MAX_MESSAGE_LENGTH ? `${text.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : text);
+
 function parseJson(text: string): { ok: boolean; value?: unknown } {
   try {
     return { ok: true, value: JSON.parse(text) };
@@ -95,7 +97,7 @@ export function validateFlow(raw: FlowDefinition): FlowIssue[] {
   if (!start) {
     return [{ nodeId: null, message: 'The flow needs a start message.' }];
   }
-  if (start.kind === 'api') {
+  if (start.kind === 'api' || start.kind === 'goto') {
     issues.push({ nodeId: definition.start, message: 'The flow has to start with a message.' });
   } else if (start.kind !== 'ai' && start.options.length === 0) {
     issues.push({ nodeId: definition.start, message: 'The start message needs at least one option.' });
@@ -124,6 +126,13 @@ export function validateFlow(raw: FlowDefinition): FlowIssue[] {
       }
       if (apiChain(definition, id, new Set()) > MAX_API_CHAIN) {
         issues.push({ nodeId: id, message: `Send a message at least every ${MAX_API_CHAIN} API calls.` });
+      }
+    } else if (node.kind === 'goto') {
+      if (node.mode !== 'start' && node.mode !== 'restart') {
+        issues.push({ nodeId: id, message: 'Choose whether to keep the saved answers.' });
+      }
+      if (node.message.length > MAX_MESSAGE_LENGTH) {
+        issues.push({ nodeId: id, message: `The message is over ${MAX_MESSAGE_LENGTH} characters.` });
       }
     } else if (node.kind === 'ai') {
       const add = (message: string) => issues.push({ nodeId: id, message });
@@ -218,17 +227,38 @@ export function stepFlow(
 ): SimulationResult {
   const definition = normalizeDefinition(raw);
   const answer = (nodeId: string, startVariables: Variables): SimulationResult => {
-    const variables = { ...startVariables };
+    let variables = { ...startVariables };
     const trace: string[] = [];
+    // Mensajes de una vuelta al inicio, que van antes del mensaje del inicio.
+    const replies: string[] = [];
     let id = nodeId;
     let node: FlowNode | undefined = definition.nodes[id];
 
-    for (let calls = 0; node?.kind === 'api'; calls++) {
+    for (let calls = 0, jumps = 0; node?.kind === 'api' || node?.kind === 'goto'; ) {
+      if (node.kind === 'goto') {
+        // En un flujo guardado el inicio es un mensaje: una segunda vuelta sería un ciclo.
+        if (++jumps > 1) {
+          node = undefined;
+          break;
+        }
+        const text = fillTemplate(node.message, variables).trim();
+        if (text) replies.push(limit(text));
+        if (node.mode === 'restart') {
+          variables = {};
+          trace.push('↺ Start over: saved answers cleared');
+        } else {
+          trace.push('↩ Back to start');
+        }
+        id = definition.start;
+        node = definition.nodes[id];
+        continue;
+      }
       // Un flujo guardado no llega a este tope: protege a uno que cambió con conversaciones abiertas.
       if (calls >= MAX_API_CHAIN) {
         node = undefined;
         break;
       }
+      calls++;
       let next: string | null;
       const request = `${node.method} ${buildPath(node.path, variables)}`;
       if (apiMode === 'error') {
@@ -252,12 +282,11 @@ export function stepFlow(
     }
 
     if (!node) {
-      return { state: { nodeId: null, variables: {} }, replies: [], options: [], handoff: false, trace };
+      return { state: { nodeId: null, variables: {} }, replies, options: [], handoff: false, trace };
     }
-    const rendered = renderNode(node, variables);
     return {
       state: { nodeId: id, variables },
-      replies: [rendered.length > MAX_MESSAGE_LENGTH ? `${rendered.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : rendered],
+      replies: [...replies, limit(renderNode(node, variables))],
       options: node.options.map((option) => option.label),
       handoff: node.kind !== 'ai' && !!node.handoff,
       trace,
@@ -266,8 +295,9 @@ export function stepFlow(
 
   const variables = state.variables ?? {};
   const current = state.nodeId ? definition.nodes[state.nodeId] : null;
-  // Sin conversación, nodo eliminado o nodo final: se vuelve a iniciar.
-  if (!state.nodeId || !current || current.kind === 'api' || (current.kind !== 'ai' && current.options.length === 0 && !current.freeText)) {
+  // Sin conversación, nodo eliminado o nodo final: se vuelve a iniciar. Una conversación no se
+  // detiene en una llamada a una API ni en una vuelta al inicio; si quedó ahí, el flujo cambió.
+  if (!state.nodeId || !current || current.kind === 'api' || current.kind === 'goto' || (current.kind !== 'ai' && current.options.length === 0 && !current.freeText)) {
     return answer(definition.start, {});
   }
 

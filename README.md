@@ -95,6 +95,15 @@ En el editor, **+ Add AI step** agrega un paso que conversa con el modelo:
 
 Además de esas instrucciones e información, el modelo ve un resumen del flujo, los datos que guardó el contacto y los últimos mensajes de la charla en ese paso. En **Test** del editor, los pasos de IA usan el modelo de verdad, así que también se cobran.
 
+### Volver al inicio o empezar de nuevo
+
+En el editor, **+ Add go back to start** agrega un paso que lleva la conversación al inicio. También aparece como **+ Create go back to start** al elegir el paso siguiente de una opción. En **What happens** elegís:
+
+- **Back to start**: vuelve a enviar el mensaje del inicio y conserva lo que el contacto ya respondió, así que se sigue pudiendo usar con `{{variable}}`.
+- **Start over**: borra lo guardado y empieza de cero, como una conversación nueva.
+
+Podés agregar un mensaje que se envía antes, por ejemplo "Volvemos al menú". Para volver a otro paso anterior, conectá la opción directo a ese paso. En el lienzo, las salidas que llevan al inicio no tiran una línea: se marcan con **↩ Start** y el punto toma el color del inicio. Las que vuelven a un paso anterior van punteadas con **↩ Back**.
+
 ### Exportar e importar flujos
 
 En el editor de un flujo, el menú **⋯** tiene **Export flow**: descarga un archivo `.botear-flow.json` con lo que ves en el editor, también los cambios sin guardar. En **Flows**, **Import flow** lo carga como un flujo nuevo, sin pisar ninguno. Sirve para pasar un flujo de una instalación a otra.

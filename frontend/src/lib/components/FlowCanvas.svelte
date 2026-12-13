@@ -9,9 +9,9 @@
     type Node,
   } from '@xyflow/svelte';
   import { untrack } from 'svelte';
-  import { flowPorts } from '../flow';
+  import { flowPorts, goesBack, gotoLabel, stepDepths } from '../flow';
   import type { AiConnection, ApiConnection, FlowDefinition, FlowIssue, FlowNode } from '../types';
-  import FlowNodeCard, { type FlowNodeData } from './FlowNodeCard.svelte';
+  import FlowNodeCard, { type FlowNodeData, type FlowPort } from './FlowNodeCard.svelte';
 
   let {
     definition,
@@ -51,6 +51,17 @@
         note: null,
       };
     }
+    if (node.kind === 'goto') {
+      return {
+        title: gotoLabel(node.mode),
+        text: node.message,
+        emptyText: node.mode === 'restart' ? 'Clears the saved answers and starts again.' : 'Keeps the saved answers and starts again.',
+        isRequest: false,
+        isGoto: true,
+        note: null,
+        jump: node.mode === 'restart' ? '↺ Start' : '↩ Start',
+      };
+    }
     if (node.kind === 'ai') {
       const connection = aiConnections.find((item) => item.id === node.connectionId);
       return {
@@ -71,6 +82,18 @@
     };
   }
 
+  // Las salidas que vuelven al inicio no llevan línea (cruzaría todo el lienzo): la salida se
+  // marca con el color del inicio. Las que vuelven a otro paso anterior van punteadas.
+  const depths = $derived(stepDepths(definition));
+
+  function ports(id: string, node: FlowNode): FlowPort[] {
+    return flowPorts(node).map((port) => {
+      if (!port.next || !definition.nodes[port.next]) return port;
+      if (port.next === definition.start) return { ...port, back: 'start' };
+      return goesBack(depths, id, port.next) ? { ...port, back: 'step' } : port;
+    });
+  }
+
   // La definición es la única fuente de verdad: el lienzo se deriva de ella.
   function buildNodes(previous: Node<FlowNodeData>[]): Node<FlowNodeData>[] {
     return Object.entries(definition.nodes).map(([id, node]) => ({
@@ -82,7 +105,7 @@
       deletable: !readonly && id !== definition.start,
       data: {
         ...describe(id, node),
-        ports: flowPorts(node),
+        ports: ports(id, node),
         isStart: id === definition.start,
         active: id === activeId,
         issueCount: issues.filter((issue) => issue.nodeId === id).length,
@@ -92,8 +115,8 @@
 
   function buildEdges(): Edge[] {
     return Object.entries(definition.nodes).flatMap(([id, node]) =>
-      flowPorts(node).flatMap((port) =>
-        port.next && definition.nodes[port.next]
+      ports(id, node).flatMap((port) =>
+        port.next && definition.nodes[port.next] && port.back !== 'start'
           ? [
               {
                 id: `${id}:${port.id}`,
@@ -102,6 +125,7 @@
                 target: port.next,
                 deletable: !readonly,
                 markerEnd: { type: MarkerType.ArrowClosed },
+                ...(port.back === 'step' ? { class: 'back', label: '↩ back' } : {}),
               },
             ]
           : [],
@@ -150,3 +174,15 @@
   <Background gap={22} />
   <Controls showLock={false} />
 </SvelteFlow>
+
+<style>
+  /* Las salidas que vuelven a un paso anterior. */
+  :global(.svelte-flow__edge.back .svelte-flow__edge-path) {
+    stroke: var(--accent);
+    stroke-dasharray: 6 4;
+  }
+  :global(.svelte-flow__edge.back .svelte-flow__edge-text) {
+    fill: var(--accent);
+    font-weight: 600;
+  }
+</style>

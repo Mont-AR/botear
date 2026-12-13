@@ -213,6 +213,7 @@
                   <strong>{step.id}</strong>
                   {#if step.kind === 'ai'}<span class="badge">AI step</span>{/if}
                   {#if step.kind === 'api'}<span class="badge">API call</span>{/if}
+                  {#if step.kind === 'goto'}<span class="badge">Go back</span>{/if}
                   {#if step.id === draft.start}<span class="badge ok">Start</span>{/if}
                   {#if step.handoff}<span class="badge">Hands off to a person</span>{/if}
                 </div>

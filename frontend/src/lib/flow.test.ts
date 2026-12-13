@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeDefinition, previewSteps } from './flow';
+import { flowPorts, goesBack, normalizeDefinition, previewSteps, stepDepths } from './flow';
 import type { FlowDefinition } from './types';
 
 const position = { x: 0, y: 0 };
@@ -49,5 +49,51 @@ describe('normalizeDefinition', () => {
     expect(nodes.ia).toMatchObject({ instructions: '', knowledge: '', position: { x: 0, y: 0 } });
     expect(nodes.fin).toMatchObject({ message: 'Listo {{r.name}}', options: [] });
     expect(partial.nodes.buscar).not.toHaveProperty('body');
+  });
+});
+
+describe('vuelta al inicio y salidas que vuelven atrás', () => {
+  const definition: FlowDefinition = {
+    start: 'inicio',
+    nodes: {
+      inicio: { message: 'Hola', options: [{ label: 'Menú', next: 'menu' }], position },
+      menu: {
+        message: 'Elegí',
+        options: [
+          { label: 'Inicio', next: 'inicio' },
+          { label: 'Otra vez', next: 'menu' },
+          { label: 'Más', next: 'mas' },
+          { label: 'Reiniciar', next: 'reiniciar' },
+        ],
+        position,
+      },
+      mas: { message: 'Más', options: [{ label: 'Atrás', next: 'menu' }], position },
+      reiniciar: { kind: 'goto', mode: 'restart', message: '', position },
+    },
+  };
+
+  it('marca como vuelta atrás las salidas a un paso igual o más cerca del inicio', () => {
+    const depths = stepDepths(definition);
+    expect(goesBack(depths, 'menu', 'inicio')).toBe(true);
+    expect(goesBack(depths, 'menu', 'menu')).toBe(true);
+    expect(goesBack(depths, 'mas', 'menu')).toBe(true);
+    expect(goesBack(depths, 'menu', 'mas')).toBe(false);
+    expect(goesBack(depths, 'menu', 'reiniciar')).toBe(false);
+  });
+
+  it('una vuelta al inicio no tiene salidas y se resume con su modo', () => {
+    expect(flowPorts(definition.nodes.reiniciar)).toEqual([]);
+    const step = previewSteps(definition).find((item) => item.id === 'reiniciar');
+    expect(step).toMatchObject({ kind: 'goto', exits: ['Start over, clearing saved answers → inicio'] });
+  });
+
+  it('al normalizar deja solo los campos de la vuelta', () => {
+    const raw = { kind: 'goto', mode: 'start', options: [{ label: 'x', next: 'inicio' }], message: 3 } as unknown as FlowDefinition['nodes'][string];
+    expect(normalizeDefinition({ start: 'inicio', nodes: { volver: raw } }).nodes.volver).toEqual({
+      kind: 'goto',
+      mode: 'start',
+      message: '',
+      position: { x: 0, y: 0 },
+    });
   });
 });

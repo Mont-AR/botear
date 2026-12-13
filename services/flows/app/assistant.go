@@ -302,7 +302,10 @@ func tidyDraft(flow json.RawMessage, connectionID string, previous json.RawMessa
 		if p, ok := prev["position"]; ok {
 			node["position"] = p
 		}
-		if node["kind"] != "api" {
+		if node["kind"] == "goto" {
+			delete(node, "connectionId")
+			delete(node, "options")
+		} else if node["kind"] != "api" {
 			if _, ok := node["options"]; !ok {
 				node["options"] = []any{}
 			}
@@ -458,6 +461,11 @@ AI step: {"kind": "ai", "message": "first message", "instructions": "how to answ
 - Use it when customers will ask open questions. Put the business information the owner gave you in "knowledge" (up to 20000 characters) and the tone and limits in "instructions" (up to 4000 characters).
 - "onError" is where the customer goes if the model can't answer, usually a message step with a handoff.
 - Leave out "connectionId"; Botear fills it in.
+
+Go-back step: {"kind": "goto", "mode": "start", "message": "optional text sent first"}
+- It has no exits: the conversation goes back to the start step and sends it again.
+- "mode": "start" keeps what the customer already answered (saved variables). "mode": "restart" clears it and starts over from zero.
+- Point an option's "next" to it for choices like "Back to the main menu" or "Start over". To go back to any other step, point "next" to that step directly.
 
 Do not add API steps or any other kind of step. Leave out "position".
 Every "next" and "onError" must be the id of a step in "nodes", and every step must be reachable from the start.

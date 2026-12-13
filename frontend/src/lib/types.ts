@@ -79,7 +79,20 @@ export interface AiNode {
   saveAs?: undefined;
 }
 
-export type FlowNode = MessageNode | ApiNode | AiNode;
+/**
+ * Vuelve al inicio del flujo y envía otra vez el mensaje del inicio. No tiene salidas.
+ * Con `start` conserva lo que el contacto ya respondió; con `restart` lo borra y empieza de cero.
+ */
+export interface GotoNode {
+  kind: 'goto';
+  mode: 'start' | 'restart';
+  /** Se envía antes del inicio si no está vacío. Admite `{{variables}}`. */
+  message: string;
+  position: { x: number; y: number };
+  saveAs?: undefined;
+}
+
+export type FlowNode = MessageNode | ApiNode | AiNode | GotoNode;
 
 export interface FlowDefinition {
   start: string;

@@ -40,5 +40,9 @@ AI step: {"kind": "ai", "connectionId": "<AI connection id>", "message": "first 
 - On arrival it sends "message". Then an AI model answers each customer message with "instructions" (tone and limits, up to 4000 characters) and "knowledge" (business facts the person gave you, up to 20000 characters), until the customer picks an option.
 - Use it when customers will ask open questions. "onError" is where the customer goes if the model can't answer, usually a message step with a handoff.
 
+Go-back step: {"kind": "goto", "mode": "start" or "restart", "message": "optional text sent first"}
+- It has no exits: the conversation goes back to the start step and sends it again. "start" keeps what the customer already answered (saved variables); "restart" clears it and starts over from zero.
+- Point an option to it for choices like "Back to the main menu" or "Start over". To go back to any other step, point the option to that step directly.
+
 Every "next", "onSuccess", "onEmpty" and "onError" must be the id of a step in "nodes", and every step must be reachable from the start. A message with its options has at most 4000 characters.
 </flow_format>`;

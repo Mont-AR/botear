@@ -8,6 +8,8 @@ export interface FlowPort {
 }
 
 export function flowPorts(node: FlowNode): FlowPort[] {
+  // Una vuelta al inicio no tiene salidas: siempre va al inicio.
+  if (node.kind === 'goto') return [];
   if (node.kind === 'api') {
     return [
       { id: 'onSuccess', label: node.listPath ? 'Results found' : 'Success', next: node.onSuccess },
@@ -25,6 +27,7 @@ export function flowPorts(node: FlowNode): FlowPort[] {
 }
 
 export function connectPort(node: FlowNode, portId: string, next: string | null): FlowNode {
+  if (node.kind === 'goto') return node;
   if (node.kind === 'api') {
     return portId === 'onSuccess' || portId === 'onEmpty' || portId === 'onError' ? { ...node, [portId]: next } : node;
   }
@@ -82,6 +85,10 @@ function normalizeNode(node: FlowNode): FlowNode {
       position,
     };
   }
+  if (node.kind === 'goto') {
+    // Solo los campos de este paso: un borrador de la IA puede traer, por ejemplo, opciones.
+    return { kind: 'goto', mode: node.mode, message: typeof node.message === 'string' ? node.message : '', position };
+  }
   const options = (node.options ?? []).map((option) => ({ ...option, label: option.label ?? '', next: option.next ?? null }));
   if (node.kind === 'ai') {
     return {
@@ -109,10 +116,47 @@ export const newAiNode = (position: FlowNode['position']): FlowNode => ({
   position,
 });
 
+export const newGotoNode = (position: FlowNode['position'], mode: 'start' | 'restart' = 'start'): FlowNode => ({
+  kind: 'goto',
+  mode,
+  message: '',
+  position,
+});
+
+/** Lo que hace una vuelta al inicio, en pocas palabras. */
+export const gotoLabel = (mode: string) => (mode === 'restart' ? 'Start over' : 'Back to start');
+
+/**
+ * Distancia de cada paso al inicio, contando salidas. Una salida que lleva a un paso a la misma
+ * distancia o más cerca del inicio vuelve atrás: el lienzo la marca en lugar de tirar una línea larga.
+ */
+export function stepDepths(definition: FlowDefinition): Map<string, number> {
+  const depth = new Map<string, number>();
+  if (!definition.nodes[definition.start]) return depth;
+  depth.set(definition.start, 0);
+  const queue = [definition.start];
+  for (let i = 0; i < queue.length; i++) {
+    for (const port of flowPorts(definition.nodes[queue[i]])) {
+      if (port.next && definition.nodes[port.next] && !depth.has(port.next)) {
+        depth.set(port.next, depth.get(queue[i])! + 1);
+        queue.push(port.next);
+      }
+    }
+  }
+  return depth;
+}
+
+/** Si la salida de `from` hacia `to` vuelve a un paso anterior (o al mismo). */
+export function goesBack(depths: Map<string, number>, from: string, to: string): boolean {
+  const a = depths.get(from);
+  const b = depths.get(to);
+  return a !== undefined && b !== undefined && b <= a;
+}
+
 /** Un paso del flujo tal como se resume en la vista previa de la IA. */
 export interface FlowPreviewStep {
   id: string;
-  kind: 'message' | 'ai' | 'api';
+  kind: 'message' | 'ai' | 'api' | 'goto';
   text: string;
   exits: string[];
   handoff: boolean;
@@ -139,6 +183,10 @@ export function previewSteps(definition: FlowDefinition): FlowPreviewStep[] {
       return target ? `${port.label} → ${target}` : `${port.label} → (nothing)`;
     });
     if (node.kind === 'api') return { id, kind: 'api', text: `${node.method} ${node.path}`, exits, handoff: false };
+    if (node.kind === 'goto') {
+      const what = node.mode === 'restart' ? 'Start over, clearing saved answers' : 'Back to start, keeping saved answers';
+      return { id, kind: 'goto', text: node.message.trim() || what, exits: [`${what} → ${definition.start}`], handoff: false };
+    }
     return { id, kind: node.kind === 'ai' ? 'ai' : 'message', text: node.message, exits, handoff: node.kind !== 'ai' && !!node.handoff };
   });
 }

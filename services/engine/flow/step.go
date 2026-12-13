@@ -128,14 +128,36 @@ func Step(ctx context.Context, def Definition, state State, input string, caller
 		// La conversación con la IA se olvida al salir del paso (o al volver a mostrarlo).
 		delete(variables, historyKey)
 		trace := []string{}
+		// Mensajes de una vuelta al inicio, que van antes del mensaje del inicio.
+		replies := []string{}
 		id := nodeID
 		n, ok := def.Nodes[id]
-		for calls := 0; ok && n.IsAPI(); calls++ {
+		for calls, jumps := 0, 0; ok && (n.IsAPI() || n.IsGoto()); {
+			if n.IsGoto() {
+				// En un flujo guardado el inicio es un mensaje: una segunda vuelta sería un ciclo.
+				if jumps++; jumps > 1 {
+					ok = false
+					break
+				}
+				if text := trimSpace(FillTemplate(n.Message, variables, nil)); text != "" {
+					replies = append(replies, limitMessage(text))
+				}
+				if n.Mode == GotoRestart {
+					variables = map[string]any{}
+					trace = append(trace, "↺ Start over: saved answers cleared")
+				} else {
+					trace = append(trace, "↩ Back to start")
+				}
+				id = def.Start
+				n, ok = def.Nodes[id]
+				continue
+			}
 			// Un flujo guardado no llega a este tope: protege a uno que cambió con conversaciones abiertas.
 			if calls >= MaxAPIChain {
 				ok = false
 				break
 			}
+			calls++
 			req := APIRequest{
 				ConnectionID: n.ConnectionID,
 				Method:       n.Method,
@@ -163,19 +185,16 @@ func Step(ctx context.Context, def Definition, state State, input string, caller
 			n, ok = def.Nodes[id]
 		}
 		if !ok {
-			return Result{State: State{Variables: map[string]any{}}, Replies: []string{}, Options: []string{}, Trace: trace}
+			return Result{State: State{Variables: map[string]any{}}, Replies: replies, Options: []string{}, Trace: trace}
 		}
-		rendered := RenderNode(n, variables)
-		if runeLen(rendered) > MaxMessageLength {
-			rendered = truncate(rendered, MaxMessageLength-1) + "…"
-		}
+		rendered := limitMessage(RenderNode(n, variables))
 		options := make([]string, len(n.Options))
 		for i, o := range n.Options {
 			options[i] = o.Label
 		}
 		return Result{
 			State:   State{NodeID: ref(id), Variables: variables},
-			Replies: []string{rendered},
+			Replies: append(replies, rendered),
 			Options: options,
 			Handoff: n.Handoff,
 			Trace:   trace,
@@ -191,8 +210,9 @@ func Step(ctx context.Context, def Definition, state State, input string, caller
 	if state.NodeID != nil {
 		current, found = def.Nodes[*state.NodeID]
 	}
-	// Sin conversación, paso eliminado o paso final: se vuelve a iniciar.
-	if !found || current.IsAPI() || (!current.IsAI() && len(current.Options) == 0 && current.FreeText == nil) {
+	// Sin conversación, paso eliminado o paso final: se vuelve a iniciar. Una conversación no se
+	// detiene en una llamada a una API ni en una vuelta al inicio; si quedó ahí, el flujo cambió.
+	if !found || current.IsAPI() || current.IsGoto() || (!current.IsAI() && len(current.Options) == 0 && current.FreeText == nil) {
 		return answer(def.Start, map[string]any{})
 	}
 
@@ -257,10 +277,7 @@ func stepAI(ctx context.Context, def Definition, id string, n Node, variables ma
 		}
 		return withTrace(trace, answer(*option.Next, variables))
 	}
-	reply = trimSpace(reply)
-	if runeLen(reply) > MaxMessageLength {
-		reply = truncate(reply, MaxMessageLength-1) + "…"
-	}
+	reply = limitMessage(trimSpace(reply))
 	next := copyVars(variables)
 	storeHistory(next, append(req.Messages, AIMessage{Role: "assistant", Content: reply}))
 	options := make([]string, len(n.Options))
@@ -273,4 +290,12 @@ func stepAI(ctx context.Context, def Definition, id string, n Node, variables ma
 		Options: options,
 		Trace:   []string{"AI → " + note},
 	}
+}
+
+// limitMessage corta un mensaje al largo que acepta el canal.
+func limitMessage(text string) string {
+	if runeLen(text) > MaxMessageLength {
+		return truncate(text, MaxMessageLength-1) + "…"
+	}
+	return text
 }

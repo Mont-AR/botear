@@ -25,7 +25,8 @@ type FreeText struct {
 }
 
 // Node es un paso del flujo: un mensaje (Kind vacío o "message"), una llamada a una API
-// (Kind "api") o una conversación con un modelo de IA (Kind "ai").
+// (Kind "api"), una conversación con un modelo de IA (Kind "ai") o una vuelta al inicio
+// (Kind "goto").
 type Node struct {
 	Kind     string   `json:"kind,omitempty"`
 	Position Position `json:"position"`
@@ -54,13 +55,27 @@ type Node struct {
 	// (las salidas que el modelo puede elegir), ConnectionID y OnError.
 	Instructions string `json:"instructions,omitempty"`
 	Knowledge    string `json:"knowledge,omitempty"`
+
+	// Vuelta al inicio. Usa también Message, que se envía antes del inicio si no está vacío.
+	// Mode es GotoStart (conserva lo guardado) o GotoRestart (lo borra y empieza de cero).
+	Mode string `json:"mode,omitempty"`
 }
+
+const (
+	// GotoStart vuelve al inicio con las respuestas y los datos ya guardados.
+	GotoStart = "start"
+	// GotoRestart borra lo guardado y empieza la conversación de cero.
+	GotoRestart = "restart"
+)
 
 // IsAPI indica si el paso consulta una API.
 func (n Node) IsAPI() bool { return n.Kind == "api" }
 
 // IsAI indica si el paso conversa con un modelo de IA.
 func (n Node) IsAI() bool { return n.Kind == "ai" }
+
+// IsGoto indica si el paso vuelve al inicio del flujo.
+func (n Node) IsGoto() bool { return n.Kind == "goto" }
 
 // Definition es un flujo completo.
 type Definition struct {
@@ -101,8 +116,11 @@ type Port struct {
 	Next  *string
 }
 
-// Ports devuelve las salidas de un paso.
+// Ports devuelve las salidas de un paso. Una vuelta al inicio no tiene: siempre va al inicio.
 func Ports(n Node) []Port {
+	if n.IsGoto() {
+		return nil
+	}
 	if n.IsAPI() {
 		success := "Success"
 		if n.ListPath != "" {
