@@ -51,6 +51,53 @@ export const newApiNode = (position: FlowNode['position']): FlowNode => ({
   position,
 });
 
+/**
+ * Completa los campos opcionales que faltan en cada paso. El contrato y el servicio de flujos
+ * aceptan pasos sin, por ejemplo, `body` en un GET, y pueden llegar por la API o al importar.
+ * `maxItems` queda en 1, que es lo que muestra el motor cuando falta.
+ */
+export function normalizeDefinition(definition: FlowDefinition): FlowDefinition {
+  const nodes: Record<string, FlowNode> = {};
+  for (const [id, node] of Object.entries(definition.nodes ?? {})) nodes[id] = normalizeNode(node);
+  return { ...definition, nodes };
+}
+
+function normalizeNode(node: FlowNode): FlowNode {
+  const position = node.position ?? { x: 0, y: 0 };
+  if (node.kind === 'api') {
+    return {
+      ...node,
+      connectionId: node.connectionId ?? '',
+      method: node.method ?? 'GET',
+      path: node.path ?? '',
+      body: node.body ?? '',
+      saveAs: node.saveAs ?? '',
+      listPath: node.listPath ?? '',
+      itemTemplate: node.itemTemplate ?? '',
+      maxItems: node.maxItems ?? 1,
+      sampleResponse: node.sampleResponse ?? '',
+      onSuccess: node.onSuccess ?? null,
+      onEmpty: node.onEmpty ?? null,
+      onError: node.onError ?? null,
+      position,
+    };
+  }
+  const options = (node.options ?? []).map((option) => ({ ...option, label: option.label ?? '', next: option.next ?? null }));
+  if (node.kind === 'ai') {
+    return {
+      ...node,
+      connectionId: node.connectionId ?? '',
+      message: node.message ?? '',
+      instructions: node.instructions ?? '',
+      knowledge: node.knowledge ?? '',
+      options,
+      onError: node.onError ?? null,
+      position,
+    };
+  }
+  return { ...node, message: node.message ?? '', options, position };
+}
+
 export const newAiNode = (position: FlowNode['position']): FlowNode => ({
   kind: 'ai',
   connectionId: '',

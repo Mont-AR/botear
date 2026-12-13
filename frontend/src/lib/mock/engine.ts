@@ -1,6 +1,6 @@
 // Reglas de la sección 7 de PROYECTO.md. Viven aquí solo para la demo: en el
 // producto real, este motor corre en `flows`, nunca en el navegador.
-import { flowPorts } from '../flow';
+import { flowPorts, normalizeDefinition } from '../flow';
 import type {
   AiNode,
   ApiNode,
@@ -87,7 +87,8 @@ function apiChain(definition: FlowDefinition, id: string, seen: Set<string>): nu
   return 1 + Math.max(0, ...flowPorts(node).map((port) => (port.next ? apiChain(definition, port.next, path) : 0)));
 }
 
-export function validateFlow(definition: FlowDefinition): FlowIssue[] {
+export function validateFlow(raw: FlowDefinition): FlowIssue[] {
+  const definition = normalizeDefinition(raw);
   const issues: FlowIssue[] = [];
   const start = definition.nodes[definition.start];
 
@@ -210,11 +211,12 @@ function matchOption(node: Pick<MessageNode, 'options'>, input: string): FlowOpt
 
 /** Avanza un paso. Se usa igual en el chat integrado y en el bot. */
 export function stepFlow(
-  definition: FlowDefinition,
+  raw: FlowDefinition,
   state: SimulationState,
   input: string,
   apiMode: ApiTestMode = 'sample',
 ): SimulationResult {
+  const definition = normalizeDefinition(raw);
   const answer = (nodeId: string, startVariables: Variables): SimulationResult => {
     const variables = { ...startVariables };
     const trace: string[] = [];

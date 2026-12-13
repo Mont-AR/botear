@@ -1,6 +1,7 @@
 // Archivo para exportar e importar flujos. Es JSON y se lee igual en la demo, en Botear local y
 // en la nube. Las conexiones se guardan solo por nombre y tipo: nunca su URL ni su clave.
 import { ApiError } from './errors';
+import { normalizeDefinition } from './flow';
 import type { FlowDefinition } from './types';
 
 export const FLOW_FILE_FORMAT = 'botear-flow';
@@ -108,7 +109,7 @@ export function parseFlowFile(text: string): FlowFile {
     version: FLOW_FILE_VERSION,
     name: name.slice(0, 100),
     description: typeof data.description === 'string' ? data.description.trim().slice(0, 500) : '',
-    definition: definition as unknown as FlowDefinition,
+    definition: normalizeDefinition(definition as unknown as FlowDefinition),
     connections,
   };
 }

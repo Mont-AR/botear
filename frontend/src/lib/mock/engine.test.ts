@@ -275,3 +275,38 @@ describe('pasos de IA', () => {
     expect(result.trace[0]).toBe('AI → simulated failure');
   });
 });
+
+describe('flujos con campos opcionales sin completar', () => {
+  const definition = {
+    start: 'inicio',
+    nodes: {
+      inicio: { message: 'Hola', options: [{ label: 'Ver', next: 'buscar' }], position: { x: 0, y: 0 } },
+      buscar: {
+        kind: 'api',
+        connectionId: 'c1',
+        method: 'GET',
+        path: '/items',
+        saveAs: 'r',
+        listPath: '.',
+        itemTemplate: '{{name}}',
+        sampleResponse: '[{"name":"Uno"},{"name":"Dos"}]',
+        onSuccess: 'fin',
+        onEmpty: 'fin',
+        onError: 'fin',
+        position: { x: 0, y: 0 },
+      },
+      fin: { message: 'Hay {{r.count}}', options: [], position: { x: 0, y: 0 } },
+    },
+  } as unknown as FlowDefinition;
+
+  it('valida un paso de API sin body sin fallar', () => {
+    expect(() => validateFlow(definition)).not.toThrow();
+    expect(validateFlow(definition)).toEqual([]);
+  });
+
+  it('lo recorre en el chat de prueba', () => {
+    const first = stepFlow(definition, { nodeId: null }, 'hola');
+    const result = stepFlow(definition, first.state, '1');
+    expect(result.replies.at(-1)).toContain('Hay 2');
+  });
+});
