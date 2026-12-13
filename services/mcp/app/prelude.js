@@ -275,7 +275,7 @@
           createdAt: m.createdAt,
         });
       }
-      const limit = Number.isFinite(opts.messages) ? Math.max(0, Math.floor(opts.messages)) : 20;
+      const limit = opts.messages === Infinity ? Infinity : Number.isFinite(opts.messages) ? Math.max(0, Math.floor(opts.messages)) : 20;
       return data.conversations
         .filter((c) => !opts.botId || c.botId === opts.botId)
         .map((c) => Object.assign({}, c, { messages: limit === 0 ? [] : (byConversation[c.id] || []).slice(-limit) }));

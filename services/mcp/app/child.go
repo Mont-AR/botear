@@ -18,6 +18,9 @@ import (
 //go:embed prelude.js
 var prelude string
 
+// MaxCallBytes es el tamaño máximo de los datos de una llamada a Botear.
+const MaxCallBytes = 4 << 20
+
 // SandboxArg es el argumento con el que el programa corre como proceso del sandbox.
 const SandboxArg = "sandbox"
 
@@ -75,19 +78,31 @@ func RunSandbox(in io.Reader, out io.Writer) int {
 	}
 	enc := json.NewEncoder(out)
 	limitMemory(j.Limits.MaxHeapBytes)
+	// Si se pierde un mensaje, las respuestas siguientes no corresponderían a sus llamadas:
+	// desde ahí, todas las llamadas fallan.
+	broken := false
 	text, failed := runCode(j, func(c call) (string, bool) {
+		if broken {
+			return "", false
+		}
+		if len(c.Body) > MaxCallBytes {
+			return string(encode(callResult{Status: 413, Code: "invalid", Message: "The data to send is too large."})), true
+		}
 		if enc.Encode(fromSandbox{Call: &c}) != nil {
+			broken = true
 			return "", false
 		}
 		line, err := readLine(reader, MaxMessageBytes)
 		if err != nil {
+			broken = true
 			return "", false
 		}
 		var reply toSandbox
-		if json.Unmarshal(line, &reply) != nil {
+		if json.Unmarshal(line, &reply) != nil || len(reply.Result) == 0 {
+			broken = true
 			return "", false
 		}
-		return reply.Result, true
+		return string(reply.Result), true
 	})
 	if enc.Encode(fromSandbox{Done: &done{Text: text, Failed: failed}}) != nil {
 		return 1

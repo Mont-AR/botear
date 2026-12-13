@@ -82,6 +82,12 @@ func newFake(t *testing.T) (*fake, *httptest.Server) {
 		svc.JSON(w, 201, map[string]any{"flow": insert(req.Name, req.Description, req.Definition), "clearedConnections": 0})
 	}))
 	mux.HandleFunc("GET /v1/flows/{id}", ident(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "big" {
+			// Sin escapar: al volver a codificarlo, cada < ocupa seis bytes.
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"big","name":"` + strings.Repeat("<", 2<<20) + `"}`))
+			return
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		flow, ok := f.flows[r.PathValue("id")]
@@ -330,6 +336,24 @@ func TestExpresionQueNoTermina(t *testing.T) {
 	}
 	if out, failed := execute(t, h, `return 1`); failed || out != "1" {
 		t.Fatalf("después: %q", out)
+	}
+}
+
+func TestDatosGrandes(t *testing.T) {
+	_, h := newApp(t, Limits{})
+	// Una respuesta que no entra y datos que no se pueden mandar dan un error que el código
+	// puede atajar, y las llamadas siguientes siguen bien.
+	out, failed := execute(t, h, `const r = [];
+		try { botear.flows.get('big') } catch (e) { r.push(e.status) }
+		try { botear.flows.create({ name: 'x', definition: { big: 'y'.repeat(5e6) } }) } catch (e) { r.push(e.status) }
+		r.push(botear.flows.list().length > 0)
+		return r`)
+	if failed || strings.Join(strings.Fields(out), "") != "[413,413,true]" {
+		t.Fatalf("grandes: %q", out)
+	}
+	out, _ = execute(t, h, `return botear.conversations.list({ messages: Infinity })[0].messages.length`)
+	if out != "1" {
+		t.Fatalf("todos los mensajes: %q", out)
 	}
 }
 

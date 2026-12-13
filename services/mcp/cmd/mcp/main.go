@@ -3,6 +3,7 @@ package main
 
 import (
 	"os"
+	"runtime/debug"
 	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
@@ -24,6 +25,10 @@ func main() {
 		},
 		InternalToken: token,
 		Limits:        app.DefaultLimits(),
+	}
+	// Las corridas son procesos aparte; el servicio en sí usa poco.
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(384 << 20)
 	}
 	handler := svc.RequireInternalToken(token, a.Routes())
 	// Una corrida puede esperar su lugar y después usar todo su tiempo.

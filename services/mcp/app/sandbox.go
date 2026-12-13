@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
@@ -78,7 +78,7 @@ type (
 		Done *done `json:"done,omitempty"`
 	}
 	toSandbox struct {
-		Result string `json:"result"`
+		Result json.RawMessage `json:"result"`
 	}
 )
 
@@ -91,10 +91,13 @@ type callResult struct {
 	Message string          `json:"message,omitempty"`
 }
 
-func encode(v callResult) string {
+func encode(v callResult) json.RawMessage {
 	b, _ := json.Marshal(v)
-	return string(b)
+	return b
 }
+
+// tooLarge es la respuesta cuando lo que devuelve Botear no entra en un mensaje al sandbox.
+var tooLarge = encode(callResult{Status: 413, Code: svc.CodeInvalid, Message: "Botear's answer was too large to pass to the code. Ask for less data at a time."})
 
 // sandboxCommand es el proceso que corre el código: este mismo programa con el argumento sandbox.
 func sandboxCommand() []string {
@@ -148,7 +151,9 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 	cmd := exec.CommandContext(procCtx, a.Sandbox[0], a.Sandbox[1:]...)
 	// Ni el token interno ni otra variable: el código no tiene nada que sacar del entorno.
 	cmd.Env = append([]string{"GOMEMLIMIT=" + strconv.FormatUint(limits.MaxHeapBytes, 10)}, a.SandboxEnv...)
-	cmd.Stderr = io.Discard
+	// Lo que escribe el proceso al caerse dice si fue por memoria.
+	stderr := &headBuffer{max: 4 << 10}
+	cmd.Stderr = stderr
 	cmd.WaitDelay = time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -161,10 +166,7 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 	if err := cmd.Start(); err != nil {
 		return "Botear could not run the code. Try again in a moment.", true
 	}
-	defer func() {
-		_ = stdin.Close()
-		_ = cmd.Wait()
-	}()
+	defer func() { _ = stdin.Close() }()
 
 	enc := json.NewEncoder(stdin)
 	if err := enc.Encode(job{Code: code, Limits: limits}); err != nil {
@@ -193,14 +195,47 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 		}
 	}
 	_ = cmd.Process.Kill()
-	if procCtx.Err() != nil {
+	_ = cmd.Wait()
+	switch {
+	case parent.Err() != nil:
+		return "The request was cancelled.", true
+	case procCtx.Err() != nil:
 		return fmt.Sprintf("Error: the code ran for more than %d seconds and was stopped.", int(limits.Timeout.Seconds())), true
+	case stderr.outOfMemory():
+		return "Error: the code used too much memory and was stopped. Work with less data at a time.", true
 	}
-	return "Error: the code used too much memory and was stopped. Work with less data at a time.", true
+	return "Error: the code stopped unexpectedly. Try again, with less data at a time.", true
+}
+
+// headBuffer guarda el principio de lo que escribe el proceso.
+type headBuffer struct {
+	mu  sync.Mutex
+	b   []byte
+	max int
+}
+
+func (h *headBuffer) Write(p []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if room := h.max - len(h.b); room > 0 {
+		h.b = append(h.b, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+func (h *headBuffer) outOfMemory() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, s := range []string{"out of memory", "cannot allocate memory", "failed to allocate"} {
+		if bytes.Contains(h.b, []byte(s)) {
+			return true
+		}
+	}
+	return false
 }
 
 // call hace una llamada del código, solo si está en la lista.
-func (a *App) call(ctx context.Context, id svc.Identity, c call, n int) string {
+func (a *App) call(ctx context.Context, id svc.Identity, c call, n int) json.RawMessage {
 	rt, ok := routes[c.Name]
 	if !ok {
 		return encode(callResult{Status: 400, Code: svc.CodeInvalid, Message: "Unknown call."})
@@ -230,7 +265,11 @@ func (a *App) call(ctx context.Context, id svc.Identity, c call, n int) string {
 		if len(bytes.TrimSpace(data)) == 0 {
 			data = json.RawMessage("null")
 		}
-		return encode(callResult{OK: true, Data: data})
+		result := encode(callResult{OK: true, Data: data})
+		if len(result) > MaxMessageBytes-1024 {
+			return tooLarge
+		}
+		return result
 	case ctx.Err() != nil:
 		return encode(callResult{Status: 504, Code: "timeout", Message: "The run took too long."})
 	case errors.As(err, &callErr):
