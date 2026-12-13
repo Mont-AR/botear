@@ -452,7 +452,7 @@
                 <span class="hint">The Test tab uses this instead of calling the API.</span>
               </label>
 
-              {#if !readonly}
+              {#if !readonly && id !== definition.start}
                 <button class="btn small danger" onclick={() => removeItems([id], [])}>Delete this step</button>
               {/if}
             </div>
