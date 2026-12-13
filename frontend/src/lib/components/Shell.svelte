@@ -8,12 +8,16 @@
   import Menu from '@lucide/svelte/icons/menu';
   import Settings from '@lucide/svelte/icons/settings';
   import Sparkles from '@lucide/svelte/icons/sparkles';
+  import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
+  import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
   import Workflow from '@lucide/svelte/icons/workflow';
   import type { Snippet } from 'svelte';
+  import { assistant } from '../assistant/session.svelte';
   import { REAL_API } from '../config';
   import { router } from '../router.svelte';
   import { SERVICES } from '../services';
   import { store } from '../store.svelte';
+  import AssistantPanel from './AssistantPanel.svelte';
 
   let { children }: { children: Snippet } = $props();
 
@@ -33,6 +37,15 @@
   $effect(() => {
     if (routeBotId) lastBotId = routeBotId;
   });
+
+  // El asistente existe solo cuando hay una conexión de IA.
+  $effect(() => {
+    void store.ready;
+    void store.data.aiConnections.map((connection) => connection.id).join();
+    assistant.sync();
+  });
+
+  const panelOpen = $derived(assistant.available && assistant.open);
 
   $effect(() => {
     void router.segments;
@@ -79,7 +92,7 @@
   });
 </script>
 
-<div class="shell">
+<div class="shell" class:with-assistant={panelOpen}>
   <aside>
     <div class="top">
       <a class="brand" href="#/flows">
@@ -166,13 +179,40 @@
           <span class:current={index === crumbs.length - 1} aria-current={index === crumbs.length - 1 ? 'page' : undefined}>{crumb.label}</span>
         {/if}
       {/each}
+      {#if assistant.available}
+        <button
+          class="btn small assistant-toggle"
+          aria-expanded={assistant.open}
+          aria-controls="assistant-panel"
+          onclick={() => assistant.toggle()}
+        >
+          {#if assistant.open}<PanelRightClose size={15} />{:else}<PanelRightOpen size={15} />{/if}
+          Assistant
+          {#if !assistant.open && assistant.approval}
+            <span class="badge needs">Needs you</span>
+          {:else if !assistant.open && assistant.running}
+            <span class="dot" aria-label="Working"></span>
+          {/if}
+        </button>
+      {/if}
     </nav>
     <main>{@render children()}</main>
   </div>
+
+  {#if panelOpen}
+    <div class="assistant-slot" id="assistant-panel"><AssistantPanel /></div>
+  {/if}
 </div>
 
 <style>
   .shell { display: grid; grid-template-columns: 256px minmax(0, 1fr); height: 100dvh; }
+  .shell.with-assistant { grid-template-columns: 256px minmax(0, 1fr) clamp(320px, 28vw, 400px); }
+  .assistant-slot { min-height: 0; min-width: 0; }
+  .assistant-toggle { margin-left: auto; gap: 0.35rem; flex: none; }
+  .assistant-toggle .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  .assistant-toggle .needs { background: var(--warn-soft); color: var(--warn-text); }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .assistant-toggle .dot { animation: none; } }
   aside {
     background: var(--sidebar);
     border-right: 1px solid var(--line);
@@ -253,5 +293,7 @@
     .panel.open { display: flex; }
     .demo { margin-top: 0; }
     .crumbs { min-height: 42px; }
+    .shell.with-assistant { grid-template-columns: minmax(0, 1fr); }
+    .assistant-slot { position: fixed; inset: 0 0 0 auto; width: min(100vw, 420px); z-index: 50; box-shadow: var(--shadow); }
   }
 </style>

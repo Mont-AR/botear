@@ -35,6 +35,25 @@
   const canDelete = $derived(!isExample);
   const issues = $derived(validateFlow(definition));
   const dirty = $derived(JSON.stringify([name, definition]) !== savedSnapshot);
+  // La versión guardada en Botear, que puede cambiar fuera del editor (el asistente, otra pestaña).
+  const stored = $derived(store.data.flows.find((item) => item.id === flowId) ?? null);
+  const changedOutside = $derived(!!flow && !!stored && stored.updatedAt > flow.updatedAt);
+
+  /** Trae la versión guardada y descarta lo que no se guardó. */
+  function loadStored() {
+    if (!stored) return;
+    const next = normalizeDefinition(stored.definition);
+    flow = stored;
+    definition = next;
+    name = stored.name;
+    savedSnapshot = JSON.stringify([stored.name, next]);
+    if (selectedId && !next.nodes[selectedId]) selectedId = null;
+  }
+
+  // Sin cambios propios, el editor toma solo la versión nueva.
+  $effect(() => {
+    if (changedOutside && !dirty) loadStored();
+  });
   const selected = $derived(selectedId ? (definition.nodes[selectedId] ?? null) : null);
   const botUsing = $derived(store.data.bots.find((bot) => bot.flowId === flowId));
   const nodeIds = $derived(Object.keys(definition.nodes));
@@ -229,6 +248,13 @@
         </MoreMenu>
       </div>
     </header>
+
+    {#if changedOutside && dirty}
+      <div class="outside" role="status">
+        <span>This flow was changed outside the editor, for example by the assistant. Saving now replaces that version with yours.</span>
+        <button class="btn small" onclick={loadStored}>Load the new version</button>
+      </div>
+    {/if}
 
     <div class="workspace">
       <div class="canvas">
@@ -660,6 +686,7 @@
 
 <style>
   .editor { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .outside { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; padding: 0.55rem 1rem; background: var(--warn-soft); color: var(--warn-text); border-bottom: 1px solid var(--line); font-size: 0.85rem; }
   header {
     display: flex;
     flex-wrap: wrap;

@@ -256,6 +256,7 @@ func crear() {
 	aiID := conectarIA()
 	pasoIA(botID, flowID, aiID)
 	crearConIA(aiID)
+	asistente(aiID)
 	importarFlujo(flowID)
 	mcpModoCodigo(flowID)
 }
@@ -598,6 +599,51 @@ func crearConIA(aiID string) {
 		r.json(&sim)
 		if len(sim.Replies) != 1 || !strings.Contains(sim.Replies[0], "¡Hola! Somos la pizzería.") || !strings.Contains(sim.Replies[0], "Promos") {
 			return fmt.Errorf("el flujo de la IA respondió %q", sim.Replies)
+		}
+		return nil
+	})
+}
+
+// asistente prueba el turno de chat con herramientas que usa la barra del asistente: el modelo
+// pide una herramienta, la interfaz la corre y le devuelve el resultado, y el modelo contesta.
+func asistente(aiID string) {
+	criterio("Asistente de la barra: el modelo pide una herramienta y contesta con su resultado", func() error {
+		if aiID == "" {
+			return fmt.Errorf("no hay conexión a la IA")
+		}
+		tools := []map[string]any{{
+			"name":        "get_overview",
+			"description": "Everything in the person's Botear.",
+			"parameters":  map[string]any{"type": "object", "properties": map[string]any{}},
+		}}
+		mensajes := []map[string]any{{"role": "user", "content": "¿Qué flujos tengo?"}}
+		r := api("POST", "/ai-connections/"+aiID+"/chat", map[string]any{"system": "You are the assistant inside Botear.", "messages": mensajes, "tools": tools})
+		if err := expect(r, 200, "primer turno del asistente"); err != nil {
+			return err
+		}
+		var turno struct {
+			Text      string
+			ToolCalls []struct {
+				ID, Name string
+				Input    map[string]any
+			}
+			Raw json.RawMessage
+		}
+		r.json(&turno)
+		if len(turno.ToolCalls) != 1 || turno.ToolCalls[0].Name != "get_overview" {
+			return fmt.Errorf("se esperaba que el modelo pidiera get_overview: %s", r.Body)
+		}
+		mensajes = append(mensajes,
+			map[string]any{"role": "assistant", "content": turno.Text, "toolCalls": turno.ToolCalls, "raw": turno.Raw},
+			map[string]any{"role": "tool", "toolCallId": turno.ToolCalls[0].ID, "content": `{"flows":["Pizzería"]}`},
+		)
+		r = api("POST", "/ai-connections/"+aiID+"/chat", map[string]any{"system": "You are the assistant inside Botear.", "messages": mensajes, "tools": tools})
+		if err := expect(r, 200, "segundo turno del asistente"); err != nil {
+			return err
+		}
+		r.json(&turno)
+		if len(turno.ToolCalls) != 0 || !strings.Contains(turno.Text, "Pizzería") {
+			return fmt.Errorf("el modelo no contestó con el resultado de la herramienta: %s", r.Body)
 		}
 		return nil
 	})

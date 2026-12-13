@@ -109,6 +109,12 @@ Para cambiar un flujo que ya existe, abrilo y tocá **Edit with AI**. La charla 
 
 Conviene darle los datos reales (horarios, precios, zonas de envío): la IA tiene indicado no inventarlos. Con un modelo local chico, el flujo puede salir con problemas o tardar; los modelos grandes de Claude, ChatGPT o DeepSeek funcionan mejor para esto.
 
+### El asistente de la barra lateral
+
+Cuando conectás una IA, aparece **Assistant** arriba a la derecha y se abre un chat al costado. El asistente usa Botear por vos: conecta tu API (le pasás la URL), busca sus endpoints, arma y prueba flujos, y crea bots. Mientras trabaja podés cerrar la barra y seguir usando Botear; el botón muestra que sigue trabajando o que necesita tu OK. Lo que cambia aparece en las pantallas, y si estás editando ese flujo con cambios sin guardar, el editor te avisa antes de pisar nada.
+
+El asistente no borra nada, no activa ni pausa bots y no ve claves: cuando una API necesita clave, te muestra un campo para escribirla y se guarda directo en Botear. Antes de cambiar un flujo o un bot que está atendiendo contactos, te pide permiso. Usa la conexión de IA que elijas en la barra y solo lo puede usar el dueño.
+
 ## Usar Botear desde tu harness (MCP)
 
 Botear tiene un servidor MCP en modo código: Claude Code, Gemini CLI, Codex, Cursor y otros pueden crear, editar, probar, importar y exportar flujos y manejar bots escribiendo JavaScript contra una API `botear`, en lugar de llamar a una herramienta por cada cosa.

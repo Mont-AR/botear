@@ -14,6 +14,8 @@ import type {
   ApiEndpoint,
   ApiTestMode,
   ApiToken,
+  AssistantMessage,
+  AssistantTurn,
   Bot,
   Conversation,
   Flow,
@@ -94,6 +96,12 @@ const mockApi = {
     messages: FlowAssistantMessage[],
     definition: FlowDefinition | null,
   ): Promise<FlowAssistantResult> => call(() => backend.flowAssistant(userId, connectionId, messages, definition)),
+
+  /** POST /api/ai-connections/:id/chat. Un turno del asistente de la barra lateral, con herramientas. */
+  assistantTurn: (
+    connectionId: string,
+    input: { system: string; messages: AssistantMessage[]; tools: { name: string; description: string; parameters: Record<string, unknown> }[] },
+  ): Promise<AssistantTurn> => call(() => backend.assistantTurn(userId, connectionId, input.messages)),
 
   /** POST /api/ai-connections o PUT /api/ai-connections/:id */
   saveAiConnection: (connectionId: string | null, input: AiConnectionInput): Promise<AiConnection> =>

@@ -45,8 +45,18 @@ Claude usa `POST {url}/v1/messages` con `anthropic-version: 2026-10-21`. Los dem
 | `DELETE /v1/ai-connections/{id}` | Borra si ningún flujo la usa (409 si alguno la usa). Solo el dueño. |
 | `POST /v1/ai-connections/models` | `{id?, provider, baseUrl, secret}` devuelve `{models: [{id, name, maxTokens?, thinking, efforts}]}`. Sin `secret`, usa la clave guardada de `id` solo si la URL y el proveedor son los mismos. Solo el dueño. |
 | `POST /v1/ai-connections/{id}/test` | Pide una respuesta corta al modelo: `{reply}`. Solo el dueño. |
+| `POST /v1/ai-connections/{id}/chat` | Un turno del asistente de la barra lateral, con herramientas: `{system, messages, tools}` devuelve `{text, toolCalls, raw?, cut?}`. Solo el dueño. Ver "Asistente". |
 | `GET /internal/orgs/{org}/ai-connections` | Para `flows`: `{ids}` de las conexiones de la organización. |
 | `POST /internal/orgs/{org}/ai-connections/{id}/complete` | Para `engine` (paso de IA) y `flows` (crear un flujo): `{system, messages, maxTokens, timeoutSeconds?, whole?}` devuelve `{text, cut?}`. Espera al proveedor 45 s, o lo que pida `timeoutSeconds` hasta 110 s. |
+
+## Asistente
+
+La barra lateral del asistente (en `frontend/src/lib/assistant/`) corre el ciclo en el navegador: le pide un turno a `POST /v1/ai-connections/{id}/chat`, corre las herramientas que pidió el modelo con la misma API que usan las pantallas (así el servidor aplica los permisos de la persona) y manda los resultados en el turno siguiente. Este servicio no guarda la conversación.
+
+- `messages` es la conversación completa, que solo crece al final: `user` con `content`; `assistant` con `content`, `toolCalls` y `raw` tal como vinieron; `tool` con `toolCallId`, `content` e `isError`.
+- `tools` son hasta 32 herramientas `{name, description, parameters}`, con `parameters` como JSON Schema de objeto.
+- Claude recibe `tool_use` y `tool_result`; ChatGPT, DeepSeek y LM Studio, `tools` de tipo `function` y mensajes `tool`. `raw` devuelve tal cual el pensamiento de Claude y el `reasoning_content` de DeepSeek, que esos modelos piden de vuelta.
+- Hasta 400 mensajes y 4096 tokens de salida por turno. Si el modelo se corta en medio de una herramienta, o se niega a contestar, devuelve 502 con un mensaje claro.
 
 ## Variables
 

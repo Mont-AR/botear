@@ -5,6 +5,8 @@ import type {
   AiConnectionInput,
   AiModel,
   AiModelsInput,
+  AssistantMessage,
+  AssistantTurn,
   AiProviderId,
   ApiConnection,
   ApiEndpoint,
@@ -440,6 +442,11 @@ export const backend = {
   ): FlowAssistantResult {
     getAiConnection(connectionId);
     throw new ApiError('invalid', "The demo doesn't call AI providers. Install Botear to create flows with AI.");
+  },
+
+  assistantTurn(userId: string, connectionId: string, _messages: AssistantMessage[]): AssistantTurn {
+    getAiConnection(connectionId);
+    throw new ApiError('invalid', "The demo doesn't call AI providers. Install Botear to use the assistant.");
   },
 
   listAiModels(userId: string, input: AiModelsInput): { models: AiModel[] } {

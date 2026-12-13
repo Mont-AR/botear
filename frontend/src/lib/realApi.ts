@@ -142,6 +142,7 @@ export const realApi: Api = {
   deleteAiConnection: async (connectionId) => {
     await request('DELETE', `/ai-connections/${id(connectionId)}`);
   },
+  assistantTurn: (connectionId, input) => request('POST', `/ai-connections/${id(connectionId)}/chat`, input),
   testAiConnection: (connectionId) => request('POST', `/ai-connections/${id(connectionId)}/test`),
   listAiModels: (input) => request('POST', '/ai-connections/models', { ...input, id: input.id ?? '' }),
 
