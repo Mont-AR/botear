@@ -385,10 +385,30 @@ func TestOpcionesAvanzadas(t *testing.T) {
 		t.Fatalf("modelo que no piensa: %v", fake.last)
 	}
 
+	// Un modelo de Claude que no se conoce se trata como uno que piensa.
+	c = create(map[string]any{"name": "Nuevo", "provider": "anthropic", "model": "claude-sonnet-6", "secret": "sk-ant", "baseUrl": srv.URL})
+	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(ThinkingMinTokens) {
+		t.Fatalf("modelo nuevo: %v", fake.last)
+	}
+	// deepseek-reasoner piensa siempre; deepseek-chat no.
+	c = create(map[string]any{"name": "R", "provider": "deepseek", "model": "deepseek-reasoner", "secret": "sk-ds", "baseUrl": srv.URL + "/v1"})
+	if code, body := complete(c); code != 200 || fake.last["max_tokens"] != float64(ThinkingMinTokens) {
+		t.Fatalf("deepseek-reasoner: %d %s %v", code, body, fake.last)
+	}
+
 	// OpenAI: el esfuerzo va como reasoning_effort.
 	c = create(map[string]any{"name": "G", "provider": "openai", "model": "gpt-5.5", "secret": "sk-oa", "baseUrl": srv.URL + "/v1", "effort": "low"})
 	if code, body := complete(c); code != 200 || fake.last["reasoning_effort"] != "low" || fake.last["max_completion_tokens"] != float64(ThinkingMinTokens) {
 		t.Fatalf("OpenAI con esfuerzo: %d %s %v", code, body, fake.last)
+	}
+
+	// Una conexión guardada antes de la regla, con esfuerzo en un modelo que no razona, no lo manda.
+	c = create(map[string]any{"name": "Vieja", "provider": "openai", "model": "gpt-4o", "secret": "sk-oa", "baseUrl": srv.URL + "/v1"})
+	if _, err := h.app.DB.Exec(context.Background(), `UPDATE ai_connections SET effort = 'low' WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := complete(c); code != 200 || fake.last["reasoning_effort"] != nil {
+		t.Fatalf("esfuerzo viejo: %d %s %v", code, body, fake.last)
 	}
 
 	// Si el proveedor rechaza una opción, se ve su motivo en una línea y sin la clave.
@@ -398,10 +418,14 @@ func TestOpcionesAvanzadas(t *testing.T) {
 		t.Fatalf("motivo del rechazo: %d %s", code, body)
 	}
 
-	// Una respuesta cortada por el máximo de tokens no se usa: el mensaje dice qué hacer.
+	// Una respuesta cortada por el máximo de tokens se usa igual, salvo que se pida entera.
 	c = create(map[string]any{"name": "Cortada", "provider": "anthropic", "model": "cortada", "secret": "sk-ant", "baseUrl": srv.URL})
-	if code, body := complete(c); code != 502 || !strings.Contains(body, "before finishing") {
+	if code, body := complete(c); code != 200 || !strings.Contains(body, "hola") {
 		t.Fatalf("respuesta cortada: %d %s", code, body)
+	}
+	whole := map[string]any{"messages": []Message{{Role: "user", Content: "hola"}}, "maxTokens": 1000, "whole": true}
+	if code, body := h.do("POST", "/internal/orgs/o1/ai-connections/"+c.ID+"/complete", nil, whole, nil); code != 502 || !strings.Contains(body, "before finishing") {
+		t.Fatalf("respuesta cortada pedida entera: %d %s", code, body)
 	}
 
 	// Si piensa hasta gastar todos los tokens, el mensaje dice qué hacer.

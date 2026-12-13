@@ -4,7 +4,7 @@
   import Modal from '../lib/components/Modal.svelte';
   import Combobox from '../lib/components/Combobox.svelte';
   import { store } from '../lib/store.svelte';
-  import { checkOptions, effortOptions, fitOptions, MAX_CONNECTION_TOKENS, MIN_CONNECTION_TOKENS, noOptionsHint, thinkingOptions } from '../lib/aiOptions';
+  import { checkOptions, effortOptions, fitOptions, MAX_CONNECTION_TOKENS, MIN_CONNECTION_TOKENS, noOptionsHint, reasons, thinkingOptions } from '../lib/aiOptions';
   import { AI_PROVIDERS, type AiConnection, type AiEffort, type AiModel, type AiProviderId, type AiThinking } from '../lib/types';
 
   type Draft = {
@@ -75,7 +75,8 @@
       secretSet: !!item?.secretSet,
       maxTokens: item?.maxTokens || null,
       thinking: item?.thinking ?? '',
-      effort: item?.effort ?? '',
+      // Una conexión guardada antes de la regla puede tener esfuerzo en un modelo que no razona.
+      effort: item && item.provider === 'openai' && !reasons(item.model) ? '' : (item?.effort ?? ''),
     };
     advancedOpen = !!(item?.maxTokens || item?.thinking || item?.effort);
     previousProvider = draft.provider;
@@ -157,7 +158,8 @@
     const saved = await store.run(
       () => {
         // Lo mismo que revisa el servicio, con su mensaje, antes de mandar un número con decimales.
-        const problem = checkOptions(providerId, model.trim(), maxTokens, thinking, effort);
+        // Sin modelo, el servicio da el mensaje que corresponde ("Enter the model name").
+        const problem = model.trim() ? checkOptions(providerId, model.trim(), maxTokens, thinking, effort) : '';
         if (problem) throw new ApiError('invalid', problem);
         return api.saveAiConnection(id, { name, provider: providerId, model, baseUrl, secret, maxTokens, thinking, effort });
       },
@@ -330,7 +332,7 @@
         </label>
       {/if}
       {#if thinkingChoices.length <= 1 && effortChoices.length <= 1}
-        <p class="hint">{noOptionsHint(draft.provider, !!models, !!selectedModel)}</p>
+        <p class="hint">{noOptionsHint(draft.provider, draft.model, !!models, !!selectedModel, !models && !!modelsError)}</p>
       {/if}
       </div>
     </details>

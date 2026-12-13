@@ -313,8 +313,11 @@ func mayThink(c Connection) bool {
 		return c.Thinking == "adaptive" || c.Thinking == "enabled" || (c.Thinking == "" && thinksByDefault(c.Model))
 	case "openai":
 		return c.Effort != "" || reasons(c.Model)
+	case "deepseek":
+		return strings.Contains(c.Model, "reasoner")
 	}
-	return false
+	// LM Studio puede tener cargado un modelo que piensa (escribe entre <think> y </think>): no se sabe.
+	return true
 }
 
 // run llama al proveedor de la conexión. El detalle del fallo queda en el registro, sin la clave ni el texto.
@@ -329,7 +332,12 @@ func (a *App) run(ctx context.Context, c Connection, in CompleteRequest) (string
 	}
 	in.MaxTokens = tokens(c, in.MaxTokens)
 	start := time.Now()
-	text, err := Complete(ctx, a.Outbound, p, c.BaseURL, c.Model, key, Options{Thinking: c.Thinking, Effort: c.Effort}, in)
+	opts := Options{Thinking: c.Thinking, Effort: c.Effort}
+	if c.Provider == "openai" && !reasons(c.Model) {
+		// Una conexión guardada antes de esta regla puede tener esfuerzo en un modelo que no razona.
+		opts.Effort = ""
+	}
+	text, err := Complete(ctx, a.Outbound, p, c.BaseURL, c.Model, key, opts, in)
 	var pe *ProviderError
 	if errors.As(err, &pe) {
 		slog.Warn("ai: el proveedor falló", "connection", c.ID, "provider", c.Provider, "status", pe.Status, "error", pe.Message)

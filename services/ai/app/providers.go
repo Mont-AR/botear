@@ -63,6 +63,9 @@ type CompleteRequest struct {
 	MaxTokens int       `json:"maxTokens"`
 	// TimeoutSeconds es lo que se espera al proveedor; 0 es ProviderTimeout. No se le manda al proveedor.
 	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
+	// Whole pide la respuesta entera: si el modelo llega al máximo de tokens, es un error en vez del
+	// texto cortado. Lo usa quien no puede usar media respuesta, como el flujo que arma la IA.
+	Whole bool `json:"whole,omitempty"`
 }
 
 // ProviderError es un fallo del proveedor, con un mensaje para la interfaz que nunca trae la clave.
@@ -180,9 +183,9 @@ func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model,
 		return "", &ProviderError{Status: status, Message: statusMessage(status, resp, key)}
 	}
 	if p.format == "anthropic" {
-		return anthropicText(resp)
+		return anthropicText(resp, in.Whole)
 	}
-	return openAIText(resp)
+	return openAIText(resp, in.Whole)
 }
 
 // setHeaders pone los encabezados comunes y la clave en el lugar que usa cada proveedor.
@@ -245,7 +248,7 @@ func statusMessage(status int, raw []byte, key string) string {
 	return fmt.Sprintf("The provider had an error (%d). Try again later.", status)
 }
 
-func anthropicText(raw []byte) (string, error) {
+func anthropicText(raw []byte, whole bool) (string, error) {
 	var r struct {
 		Content []struct {
 			Type string `json:"type"`
@@ -267,10 +270,10 @@ func anthropicText(raw []byte) (string, error) {
 			text.WriteString(block.Text)
 		}
 	}
-	return nonEmpty(text.String(), cut)
+	return nonEmpty(text.String(), cut, whole)
 }
 
-func openAIText(raw []byte) (string, error) {
+func openAIText(raw []byte, whole bool) (string, error) {
 	var r struct {
 		Choices []struct {
 			Message struct {
@@ -282,7 +285,7 @@ func openAIText(raw []byte) (string, error) {
 	if err := json.Unmarshal(raw, &r); err != nil || len(r.Choices) == 0 {
 		return "", &ProviderError{Message: "The provider's answer couldn't be read."}
 	}
-	return nonEmpty(stripThinking(r.Choices[0].Message.Content), r.Choices[0].FinishReason == "length")
+	return nonEmpty(stripThinking(r.Choices[0].Message.Content), r.Choices[0].FinishReason == "length", whole)
 }
 
 // stripThinking saca el razonamiento que algunos modelos locales escriben entre <think> y </think>.
@@ -300,15 +303,15 @@ func stripThinking(s string) string {
 	}
 }
 
-// nonEmpty devuelve el texto, o un error claro si quedó vacío o cortado. cut indica que el modelo
-// llegó al máximo de tokens: con pensamiento, puede gastarlos todos antes de responder, y una
-// respuesta cortada no sirve (un flujo a medio escribir, una frase sin terminar para el contacto).
-func nonEmpty(s string, cut bool) (string, error) {
+// nonEmpty devuelve el texto, o un error claro si quedó vacío. cut indica que el modelo llegó al
+// máximo de tokens: pensando, puede gastarlos todos antes de responder. Una respuesta cortada se
+// devuelve igual, salvo que se pida entera (whole), como el flujo que arma la IA.
+func nonEmpty(s string, cut, whole bool) (string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" && cut {
-		return "", &ProviderError{Message: "The model used all its tokens before answering. Raise the max tokens in the connection's advanced options, or lower the thinking."}
+		return "", &ProviderError{Message: "The model used all its tokens before answering, thinking included. Raise the max tokens in the connection's advanced options."}
 	}
-	if cut {
+	if cut && whole {
 		return "", &ProviderError{Message: "The model reached the max tokens before finishing its answer. Raise the max tokens in the connection's advanced options."}
 	}
 	if s == "" {

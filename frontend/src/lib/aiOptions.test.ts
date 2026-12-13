@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkOptions, effortOptions, fitOptions, thinkingOptions } from './aiOptions';
+import { checkOptions, effortOptions, fitOptions, noOptionsHint, thinkingOptions } from './aiOptions';
 import type { AiModel } from './types';
 
 const opus55: AiModel = { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', thinking: ['adaptive'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] };
@@ -40,5 +40,15 @@ describe('opciones avanzadas de la IA', () => {
     expect(checkOptions('openai', 'gpt-4o', 0, '', 'low')).toContain("doesn't reason");
     expect(checkOptions('openai', 'gpt-5-chat-latest', 0, '', 'low')).toContain("doesn't reason");
     expect(checkOptions('deepseek', 'deepseek-chat', 0, '', 'low')).toContain("doesn't let you set the effort");
+  });
+});
+
+describe('noOptionsHint', () => {
+  it('dice qué falta según el estado de la lista', () => {
+    expect(noOptionsHint('anthropic', '', false, false, true)).toContain("couldn't be loaded");
+    expect(noOptionsHint('anthropic', '', false, false)).toContain('Load the models');
+    expect(noOptionsHint('anthropic', '', true, false)).toContain('Choose a model');
+    expect(noOptionsHint('anthropic', 'claude-x', true, false)).toContain("isn't in the provider's list");
+    expect(noOptionsHint('anthropic', 'claude-x', true, true)).toContain("doesn't have thinking options");
   });
 });

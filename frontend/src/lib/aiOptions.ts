@@ -74,10 +74,12 @@ export function checkOptions(provider: AiProviderId, model: string, maxTokens: n
 }
 
 /** Qué decir cuando el modelo no trae opciones de pensamiento ni de esfuerzo. */
-export function noOptionsHint(provider: AiProviderId, listed: boolean, inList: boolean): string {
+export function noOptionsHint(provider: AiProviderId, model: string, listed: boolean, inList: boolean, failed = false): string {
   if (provider === 'deepseek') return "DeepSeek doesn't let you set the thinking: deepseek-reasoner thinks and deepseek-chat doesn't.";
   if (provider === 'lmstudio') return "Thinking depends on the model loaded in LM Studio. Botear leaves out what it writes between <think> tags.";
+  if (failed) return "The models couldn't be loaded, so the thinking options for yours aren't known.";
   if (!listed) return 'Load the models to see the thinking options for yours.';
+  if (!model.trim()) return 'Choose a model to see its thinking options.';
   if (!inList) return "This model isn't in the provider's list, so its thinking options aren't known.";
   return "This model doesn't have thinking options.";
 }
