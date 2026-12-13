@@ -28,6 +28,7 @@ import { templateVariables, validateTemplateContent, validateTemplateName } from
 import { AI_PROVIDERS } from '../types';
 import { stepFlow, validateFlow } from './engine';
 import type { FlowImport } from '../flowFile';
+import { normalizeDefinition } from '../flow';
 import { createSeed, DEMO_API_HOST, DEMO_OPENAPI, type MockDb } from './seed';
 
 const STORAGE_KEY = 'botear-demo-v11';
@@ -270,10 +271,10 @@ export const backend = {
   importFlow(userId: string, input: FlowImport): { flow: Flow; clearedConnections: number } {
     const name = input.name.trim();
     if (!name) throw new ApiError('invalid', 'The flow needs a name.');
-    const definition = structuredClone(input.definition);
-    if (!definition || typeof definition.start !== 'string' || typeof definition.nodes !== 'object' || definition.nodes === null) {
+    if (!input.definition || typeof input.definition.start !== 'string' || typeof input.definition.nodes !== 'object' || input.definition.nodes === null) {
       throw new ApiError('invalid', "This file doesn't have a Botear flow.");
     }
+    const definition = normalizeDefinition(structuredClone(input.definition));
     let clearedConnections = 0;
     for (const node of Object.values(definition.nodes)) {
       if (node.kind !== 'api' && node.kind !== 'ai') continue;

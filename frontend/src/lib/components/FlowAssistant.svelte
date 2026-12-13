@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import { api, ApiError } from '../api';
   import { REAL_API } from '../config';
-  import { previewSteps } from '../flow';
+  import { normalizeDefinition, previewSteps } from '../flow';
   import { router } from '../router.svelte';
   import { store } from '../store.svelte';
   import type { FlowAssistantMessage, FlowDefinition, FlowIssue } from '../types';
@@ -47,7 +47,7 @@
     try {
       const result = await api.flowAssistant(connectionId, $state.snapshot(messages), $state.snapshot(draft));
       messages.push({ role: 'assistant', content: result.reply });
-      draft = result.definition;
+      draft = result.definition && normalizeDefinition(result.definition);
       issues = result.issues;
       if (!nameEdited && result.name) name = result.name;
     } catch (error) {

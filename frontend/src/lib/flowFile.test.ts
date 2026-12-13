@@ -41,6 +41,13 @@ describe('archivo de flujo', () => {
     expect(matchConnections(bare, here).missing).toBe(0);
   });
 
+  it('completa los campos opcionales de un paso de API que no los trae', () => {
+    const start = { message: 'Hola', options: [{ label: 'Ver', next: 'buscar' }], position: { x: 0, y: 0 } };
+    const buscar = { kind: 'api', connectionId: '', method: 'GET', path: '/items', position: { x: 0, y: 0 } };
+    const file = parseFlowFile(JSON.stringify({ start: 'inicio', nodes: { inicio: start, buscar } }));
+    expect(file.definition.nodes.buscar).toMatchObject({ body: '', itemTemplate: '', onEmpty: null });
+  });
+
   it('rechaza lo que no es un flujo', () => {
     expect(() => parseFlowFile('nope')).toThrow('JSON');
     expect(() => parseFlowFile('[1]')).toThrow("doesn't have a Botear flow");

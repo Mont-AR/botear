@@ -6,7 +6,7 @@
   import FlowCanvas from '../lib/components/FlowCanvas.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import MoreMenu from '../lib/components/MoreMenu.svelte';
-  import { connectPort, flowPorts, newAiNode, newApiNode } from '../lib/flow';
+  import { connectPort, flowPorts, newAiNode, newApiNode, normalizeDefinition } from '../lib/flow';
   import { downloadText, exportFlow, flowFileName } from '../lib/flowFile';
   import { router } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
@@ -18,9 +18,10 @@
   const source = [...store.data.flows, ...store.data.examples].find((flow) => flow.id === flowId) ?? null;
 
   let flow = $state.raw<Flow | null>(source);
-  let definition = $state.raw<FlowDefinition>(source?.definition ?? { start: '', nodes: {} });
+  const opened = source ? normalizeDefinition(source.definition) : { start: '', nodes: {} };
+  let definition = $state.raw<FlowDefinition>(opened);
   let name = $state(source?.name ?? '');
-  let savedSnapshot = $state(JSON.stringify([source?.name, source?.definition]));
+  let savedSnapshot = $state(JSON.stringify([source?.name, opened]));
 
   let selectedId = $state<string | null>(null);
   let activeId = $state<string | null>(null);
