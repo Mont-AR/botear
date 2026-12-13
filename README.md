@@ -10,7 +10,7 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 | Carpeta | Contenido |
 |---|---|
 | `frontend/` | Interfaz en Svelte 5. Con `VITE_API_MODE=real` usa la API de los servicios; sin esa variable es una demo con backend simulado. |
-| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `gateway` (puerta de entrada: frontend, API y webhooks), `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes), `integrations` (conexiones a APIs externas), `ai` (conexiones a modelos de IA) y `connector-telegram` (primer canal). |
+| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `gateway` (puerta de entrada: frontend, API y webhooks), `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes), `integrations` (conexiones a APIs externas), `ai` (conexiones a modelos de IA), `mcp` (servidor MCP para usar Botear desde un harness) y `connector-telegram` (primer canal). |
 | `contracts/` | Contratos entre servicios: formato de flujo (`flow/v1.md`), API del motor y contrato de canales para plugins (`channel/v1.md`). |
 | `deploy/` | Archivos de despliegue local, como `docker-compose.yml`. |
 | `tools/` | Herramientas de prueba: `fake-telegram` (Telegram simulado), `fake-apis` (APIs externas simuladas) y `e2e` (prueba de punta a punta). |
@@ -108,6 +108,21 @@ En **Flows**, tocá **Create with AI** y contale a la IA de tu negocio y de lo q
 Para cambiar un flujo que ya existe, abrilo y tocá **Edit with AI**. La charla parte del flujo como está, y a la derecha ves cómo queda. Con **Apply changes** los cambios pasan al editor, y se guardan recién con **Save**. Los pasos de API, la conexión de cada paso de IA y la ubicación de los pasos en el lienzo se conservan: la IA puede reconectar los pasos de API, pero no crearlos.
 
 Conviene darle los datos reales (horarios, precios, zonas de envío): la IA tiene indicado no inventarlos. Con un modelo local chico, el flujo puede salir con problemas o tardar; los modelos grandes de Claude, ChatGPT o DeepSeek funcionan mejor para esto.
+
+## Usar Botear desde tu harness (MCP)
+
+Botear tiene un servidor MCP en modo código: Claude Code, Gemini CLI, Codex, Cursor y otros pueden crear, editar, probar, importar y exportar flujos y manejar bots escribiendo JavaScript contra una API `botear`, en lugar de llamar a una herramienta por cada cosa.
+
+1. En **Settings → MCP access**, tocá **Create token**. El token se ve una sola vez: copialo.
+2. En la misma pantalla está cómo conectar cada harness. Por ejemplo, en Claude Code:
+
+   ```sh
+   claude mcp add --transport http botear http://localhost:8080/mcp --header "Authorization: Bearer <tu token>"
+   ```
+
+3. Pedile al harness lo que necesites ("armá un flujo de reservas y probalo"). Primero lee la herramienta `docs` y después corre código con `execute`.
+
+El token actúa como vos: borralo en la misma pantalla si ya no lo usás. El código corre en un sandbox sin red ni archivos, con límites de tiempo, de llamadas y de memoria, y no puede tocar las claves de las conexiones ni el token de Telegram. ChatGPT y Claude en la web necesitan una dirección pública con HTTPS y OAuth, que hoy no tiene Botear local. El detalle está en `contracts/mcp/v1.md`.
 
 ## Prueba de punta a punta
 

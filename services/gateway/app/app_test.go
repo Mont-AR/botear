@@ -31,6 +31,18 @@ func fakeService(t *testing.T, name string, got *[]seen) *httptest.Server {
 				return
 			}
 			svc.JSON(w, 200, svc.Identity{UserID: "u1", OrgID: "o1", Role: "owner"})
+		case "/internal/tokens/resolve":
+			var in struct{ Token string }
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if in.Token != "btr_good" {
+				svc.Error(w, 401, svc.CodeUnauthorized, "The token is not valid or has expired.")
+				return
+			}
+			svc.JSON(w, 200, svc.Identity{UserID: "u2", OrgID: "o1", Role: "member"})
+		case "/mcp":
+			b, _ := io.ReadAll(r.Body)
+			*got = append(*got, seen{Path: "body", Query: string(b), Token: r.Header.Get("Authorization")})
+			svc.JSON(w, 200, map[string]string{"service": name})
 		case "/v1/login", "/v1/setup":
 			if r.Method == http.MethodGet {
 				svc.JSON(w, 200, map[string]any{"needsSetup": true, "mode": "local"})
@@ -60,7 +72,7 @@ func newHarness(t *testing.T) *harness {
 	_ = os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>botear</html>"), 0o644)
 	_ = os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "assets", "app.js"), []byte("console.log(1)"), 0o644)
-	a := &App{Upstreams: Upstreams{Users: users.URL, Flows: other.URL, Bots: other.URL, Conversations: other.URL, Integrations: other.URL, AI: other.URL}, InternalToken: "internal", StaticDir: dir}
+	a := &App{Upstreams: Upstreams{Users: users.URL, Flows: other.URL, Bots: other.URL, Conversations: other.URL, Integrations: other.URL, AI: other.URL, MCP: other.URL}, InternalToken: "internal", StaticDir: dir}
 	h.h = a.Routes()
 	return h
 }
@@ -162,5 +174,40 @@ func TestWebhookYArchivos(t *testing.T) {
 	}
 	if rec := h.req("GET", "/../../etc/passwd", "", nil); strings.Contains(rec.Body.String(), "root:") {
 		t.Fatal("salió de la carpeta del frontend")
+	}
+}
+
+func TestMCPConToken(t *testing.T) {
+	h := newHarness(t)
+	body := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	// Sin token, o con la cookie de la sesión: no entra.
+	for _, headers := range []map[string]string{nil, session, {"Authorization": "Basic abc"}, {"Authorization": "Bearer "}} {
+		rec := h.req(http.MethodPost, "/mcp", body, headers)
+		if rec.Code != 401 || !strings.HasPrefix(rec.Header().Get("WWW-Authenticate"), "Bearer") {
+			t.Fatalf("%v: %d %q", headers, rec.Code, rec.Header().Get("WWW-Authenticate"))
+		}
+	}
+	rec := h.req(http.MethodPost, "/mcp", body, map[string]string{"Authorization": "Bearer btr_bad"})
+	if rec.Code != 401 || !strings.Contains(rec.Header().Get("WWW-Authenticate"), "invalid_token") {
+		t.Fatalf("token malo: %d %q", rec.Code, rec.Header().Get("WWW-Authenticate"))
+	}
+	rec = h.req(http.MethodPost, "/mcp", body, map[string]string{"Authorization": "Bearer btr_good", "Origin": "https://evil.example"})
+	if rec.Code != 403 {
+		t.Fatalf("otro origen: %d", rec.Code)
+	}
+	if rec := h.req(http.MethodGet, "/mcp", "", map[string]string{"Authorization": "Bearer btr_good"}); rec.Code != 405 || rec.Header().Get("Allow") != "POST" {
+		t.Fatalf("GET: %d", rec.Code)
+	}
+	h.other = nil
+	rec = h.req(http.MethodPost, "/mcp", body, map[string]string{"Authorization": "bearer btr_good", "Origin": "http://example.com", "X-Botear-User": "admin", "Cookie": CookieName + "=good-session"})
+	if rec.Code != 200 || len(h.other) != 2 {
+		t.Fatalf("token bueno: %d %v", rec.Code, h.other)
+	}
+	got := h.other[0]
+	if got.Path != "/mcp" || got.User != "u2" || got.Org != "o1" || got.Role != "member" || got.Token != "internal" || got.Cookie != "" {
+		t.Fatalf("pedido al servicio: %+v", got)
+	}
+	if h.other[1].Query != body || h.other[1].Token != "" {
+		t.Fatalf("cuerpo o Authorization: %+v", h.other[1])
 	}
 }

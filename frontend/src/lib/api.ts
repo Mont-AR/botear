@@ -13,6 +13,7 @@ import type {
   ApiConnection,
   ApiEndpoint,
   ApiTestMode,
+  ApiToken,
   Bot,
   Conversation,
   Flow,
@@ -62,6 +63,14 @@ const mockApi = {
 
   /** PUT /api/settings */
   updateSettings: (changes: Settings) => call(() => backend.updateSettings(changes)),
+
+  /** GET /api/me/tokens. Tokens personales para el servidor MCP; nunca traen el valor. */
+  listTokens: (): Promise<{ tokens: ApiToken[] }> => call(() => backend.listTokens()),
+  /** POST /api/me/tokens. El valor se ve solo en esta respuesta. */
+  createToken: (input: { name: string; expiresInDays: number }): Promise<{ token: ApiToken; value: string }> =>
+    call(() => backend.createToken(input)),
+  /** DELETE /api/me/tokens/:id */
+  deleteToken: (tokenId: string) => call(() => backend.deleteToken(tokenId)),
 
   /** POST /api/flows */
   createFlow: (name: string): Promise<Flow> => call(() => backend.createFlow(userId, name)),

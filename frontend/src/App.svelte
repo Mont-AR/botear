@@ -13,6 +13,7 @@
   import Conversations from './pages/Conversations.svelte';
   import FlowEditor from './pages/FlowEditor.svelte';
   import Flows from './pages/Flows.svelte';
+  import McpAccess from './pages/McpAccess.svelte';
   import Privacy from './pages/Privacy.svelte';
   import Welcome from './pages/Welcome.svelte';
 
@@ -55,6 +56,8 @@
       <ApiConnections />
     {:else if section === 'settings' && param === 'ai'}
       <AiConnections />
+    {:else if section === 'settings' && param === 'mcp'}
+      <McpAccess />
     {:else}
       <div class="page empty">
         <h2>We couldn't find this page</h2>

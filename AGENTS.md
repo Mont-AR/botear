@@ -9,7 +9,7 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 ## Estado actual
 
 - `frontend/` (Svelte 5, Svelte Flow) tiene dos modos: demo con backend simulado (`frontend/src/lib/mock/`) y API real con `VITE_API_MODE=real` (`frontend/src/lib/realApi.ts`).
-- Servicios Go: `services/gateway` (puerta de entrada: frontend, `/api` con cookie de sesión y `/webhooks`), `services/engine` (valida y ejecuta flujos, sin estado), `services/users` (cuentas y sesiones), `services/flows` (flujos guardados), `services/bots` (bots y su conexión a un canal), `services/conversations` (recibe y responde mensajes), `services/integrations` (conexiones a APIs externas, con el secreto cifrado), `services/ai` (conexiones a Claude, ChatGPT, DeepSeek o LM Studio, con la clave cifrada) y `services/connector-telegram` (primer canal). Cada servicio con base tiene su propio schema en PostgreSQL. Se construyen por fases (PRD, sección 8).
+- Servicios Go: `services/gateway` (puerta de entrada: frontend, `/api` con cookie de sesión y `/webhooks`), `services/engine` (valida y ejecuta flujos, sin estado), `services/users` (cuentas y sesiones), `services/flows` (flujos guardados), `services/bots` (bots y su conexión a un canal), `services/conversations` (recibe y responde mensajes), `services/integrations` (conexiones a APIs externas, con el secreto cifrado), `services/ai` (conexiones a Claude, ChatGPT, DeepSeek o LM Studio, con la clave cifrada), `services/mcp` (servidor MCP en modo código: corre el JavaScript del harness en un sandbox, sin base propia) y `services/connector-telegram` (primer canal). Cada servicio con base tiene su propio schema en PostgreSQL. Se construyen por fases (PRD, sección 8).
 - Prueba de punta a punta: `make e2e` (Docker, con `tools/fake-telegram` en lugar de Telegram y `tools/e2e` como recorrido). Córrela si tocas un servicio o el contrato de canales.
 - Formato de flujo: `contracts/flow/v1.md`. Contrato de canales (plugins): `contracts/channel/v1.md`.
 
@@ -51,6 +51,7 @@ Antes de abrir un PR, corre `npm test` y `npm run check` si tocaste el frontend.
 - Los secretos de bots y de APIs se guardan cifrados y nunca se devuelven en una respuesta ni en un registro.
 - `integrations` y `ai` controlan la dirección después de resolver el DNS (SSRF), con límites de tiempo y de tamaño y sin seguir redirecciones. Nunca llama a loopback ni a link-local (metadatos de la nube). La red privada y http solo se permiten en modo local (`svc.Outbound`).
 - Valida los permisos en el backend, nunca solo en la interfaz.
+- `/mcp` solo acepta un token personal (`btr_…`) como Bearer, nunca la cookie. `users` guarda solo el hash. El servicio `mcp` llama a los otros servicios con la identidad del token y solo por las rutas de su lista: nada de conexiones nuevas, claves ni el token de un canal.
 
 ## Dónde mirar
 

@@ -9,6 +9,7 @@ import type {
   ApiConnection,
   ApiEndpoint,
   ApiTestMode,
+  ApiToken,
   Bot,
   BotConnection,
   Conversation,
@@ -62,6 +63,7 @@ function persist(): void {
 }
 
 let counter = 0;
+let tokens: (ApiToken & { value: string })[] = [];
 const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}${(counter++).toString(36)}`;
 
 function find<T>(item: T | undefined, what: string): T {
@@ -384,6 +386,39 @@ export const backend = {
     db.aiConnections.push(connection);
     persist();
     return connection;
+  },
+
+  // Tokens de la demo: solo en memoria. En la demo no hay servidor MCP.
+  listTokens(): { tokens: ApiToken[] } {
+    return { tokens: tokens.map(({ value: _value, ...token }) => token) };
+  },
+
+  createToken(input: { name: string; expiresInDays: number }): { token: ApiToken; value: string } {
+    const name = input.name.trim();
+    if (!name) throw new ApiError('invalid', 'Give the token a name.');
+    if (name.length > 60) throw new ApiError('invalid', 'The name can have up to 60 characters.');
+    if (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 0 || input.expiresInDays > 365) {
+      throw new ApiError('invalid', 'The token can last up to 365 days, or never expire.');
+    }
+    if (tokens.length >= 20) throw new ApiError('conflict', 'You can have up to 20 tokens. Delete one you no longer use.');
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const value = 'btr_' + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const now = new Date();
+    const token: ApiToken = {
+      id: newId('tok'),
+      name,
+      prefix: value.slice(0, 8),
+      createdAt: now.toISOString(),
+      lastUsedAt: null,
+      expiresAt: input.expiresInDays ? new Date(now.getTime() + input.expiresInDays * 86_400_000).toISOString() : null,
+    };
+    tokens.push({ ...token, value });
+    return { token, value };
+  },
+
+  deleteToken(tokenId: string): void {
+    if (!tokens.some((item) => item.id === tokenId)) throw new ApiError('not_found', "Couldn't find the token.");
+    tokens = tokens.filter((item) => item.id !== tokenId);
   },
 
   deleteAiConnection(userId: string, connectionId: string): void {

@@ -257,6 +257,90 @@ func crear() {
 	pasoIA(botID, flowID, aiID)
 	crearConIA(aiID)
 	importarFlujo(flowID)
+	mcpModoCodigo(flowID)
+}
+
+// mcpLlamar manda un mensaje JSON-RPC a /mcp con un token, como lo haría un harness.
+func mcpLlamar(token string, msg map[string]any) (int, map[string]any) {
+	b, _ := json.Marshal(msg)
+	req, _ := http.NewRequest("POST", gateway+"/mcp", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := (&http.Client{Timeout: 70 * time.Second}).Do(req)
+	if err != nil {
+		return 0, nil
+	}
+	defer res.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	return res.StatusCode, out
+}
+
+// mcpModoCodigo usa Botear desde un harness: crea un token, se conecta por MCP y con código
+// lista, exporta, importa y prueba un flujo.
+func mcpModoCodigo(flowID string) {
+	criterio("MCP en modo código: con un token, el harness lista, exporta, importa y prueba flujos", func() error {
+		r := api("POST", "/me/tokens", map[string]any{"name": "e2e", "expiresInDays": 1})
+		if err := expect(r, 201, "POST /api/me/tokens"); err != nil {
+			return err
+		}
+		var created struct {
+			Token struct{ ID string }
+			Value string
+		}
+		r.json(&created)
+		if !strings.HasPrefix(created.Value, "btr_") {
+			return fmt.Errorf("el token no tiene el formato esperado")
+		}
+		if strings.Contains(string(api("GET", "/me/tokens", nil).Body), created.Value) {
+			return fmt.Errorf("la lista de tokens muestra el valor")
+		}
+		if code, _ := mcpLlamar("", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"}); code != 401 {
+			return fmt.Errorf("sin token se esperaba 401 y respondió %d", code)
+		}
+		code, out := mcpLlamar(created.Value, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+			"params": map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "e2e", "version": "1"}}})
+		result, _ := out["result"].(map[string]any)
+		if code != 200 || result["protocolVersion"] != "2025-06-18" {
+			return fmt.Errorf("initialize: %d %v", code, out)
+		}
+		_, out = mcpLlamar(created.Value, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+		if tools, _ := out["result"].(map[string]any)["tools"].([]any); len(tools) != 2 {
+			return fmt.Errorf("tools/list: %v", out)
+		}
+		code_ := fmt.Sprintf(`
+			const file = botear.flows.export(%q);
+			const copy = botear.flows.import(file, { name: 'Desde MCP' });
+			const test = botear.flows.chat(copy.flow.id, []);
+			return { names: botear.flows.list().map(f => f.name), copy: copy.flow.id, greeting: test.transcript[0].text };
+		`, flowID)
+		_, out = mcpLlamar(created.Value, map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+			"params": map[string]any{"name": "execute", "arguments": map[string]any{"code": code_}}})
+		result, _ = out["result"].(map[string]any)
+		content, _ := result["content"].([]any)
+		if result == nil || result["isError"] != false || len(content) != 1 {
+			return fmt.Errorf("execute: %v", out)
+		}
+		text, _ := content[0].(map[string]any)["text"].(string)
+		var got struct {
+			Names    []string
+			Copy     string
+			Greeting string
+		}
+		if err := json.Unmarshal([]byte(text), &got); err != nil || got.Copy == "" || !strings.HasPrefix(got.Greeting, saludo) || !strings.Contains(strings.Join(got.Names, "|"), "Desde MCP") {
+			return fmt.Errorf("execute devolvió %s", text)
+		}
+		if err := expect(api("DELETE", "/me/tokens/"+created.Token.ID, nil), 204, "DELETE /api/me/tokens/:id"); err != nil {
+			return err
+		}
+		if code, _ := mcpLlamar(created.Value, map[string]any{"jsonrpc": "2.0", "id": 4, "method": "ping"}); code != 401 {
+			return fmt.Errorf("con el token borrado se esperaba 401 y respondió %d", code)
+		}
+		return nil
+	})
 }
 
 // importarFlujo exporta un flujo como lo hace la interfaz y lo importa como flujo nuevo. Un paso
