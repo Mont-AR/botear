@@ -91,9 +91,13 @@ type callResult struct {
 	Message string          `json:"message,omitempty"`
 }
 
+// encode codifica sin escapar <, > ni &, así el tamaño no crece al pasar por el sandbox.
 func encode(v callResult) json.RawMessage {
-	b, _ := json.Marshal(v)
-	return b
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	return bytes.TrimRight(buf.Bytes(), "\n")
 }
 
 // tooLarge es la respuesta cuando lo que devuelve Botear no entra en un mensaje al sandbox.
@@ -166,9 +170,20 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 	if err := cmd.Start(); err != nil {
 		return "Botear could not run the code. Try again in a moment.", true
 	}
-	defer func() { _ = stdin.Close() }()
+	// Al terminar, de cualquier forma, el proceso se cierra y se espera, así no queda colgado.
+	waited := false
+	stop := func() {
+		_ = stdin.Close()
+		if !waited {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			waited = true
+		}
+	}
+	defer stop()
 
 	enc := json.NewEncoder(stdin)
+	enc.SetEscapeHTML(false)
 	if err := enc.Encode(job{Code: code, Limits: limits}); err != nil {
 		return "Botear could not run the code. Try again in a moment.", true
 	}
@@ -184,6 +199,10 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 			break
 		}
 		if msg.Done != nil {
+			// Ya terminó: se espera a que salga solo.
+			_ = stdin.Close()
+			_ = cmd.Wait()
+			waited = true
 			return msg.Done.Text, msg.Done.Failed
 		}
 		if msg.Call == nil {
@@ -194,14 +213,28 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 			break
 		}
 	}
-	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
+	// Si el proceso ya salió (lo cortó la memoria o el sistema), no lo mató este servicio.
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
+	killed := false
+	select {
+	case <-exited:
+	case <-time.After(200 * time.Millisecond):
+		killed = true
+		_ = cmd.Process.Kill()
+		<-exited
+	}
+	waited = true
+	byKernel := !killed && cmd.ProcessState != nil && !cmd.ProcessState.Exited()
 	switch {
 	case parent.Err() != nil:
 		return "The request was cancelled.", true
 	case procCtx.Err() != nil:
 		return fmt.Sprintf("Error: the code ran for more than %d seconds and was stopped.", int(limits.Timeout.Seconds())), true
-	case stderr.outOfMemory():
+	case stderr.outOfMemory() || byKernel:
 		return "Error: the code used too much memory and was stopped. Work with less data at a time.", true
 	}
 	return "Error: the code stopped unexpectedly. Try again, with less data at a time.", true
@@ -226,7 +259,7 @@ func (h *headBuffer) Write(p []byte) (int, error) {
 func (h *headBuffer) outOfMemory() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, s := range []string{"out of memory", "cannot allocate memory", "failed to allocate"} {
+	for _, s := range []string{"out of memory", "cannot allocate memory", "failed to allocate", "errno=12"} {
 		if bytes.Contains(h.b, []byte(s)) {
 			return true
 		}

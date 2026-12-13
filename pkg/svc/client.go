@@ -36,6 +36,9 @@ func (e *CallError) Error() string {
 }
 
 // Do hace un pedido JSON. Si id no es nil, pasa la identidad. out puede ser nil.
+// MaxAnswerBytes es lo más largo que lee Do de una respuesta.
+const MaxAnswerBytes = 4 << 20
+
 func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body, out any) error {
 	var reader io.Reader
 	if body != nil {
@@ -67,9 +70,12 @@ func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body
 		return &CallError{Status: http.StatusBadGateway, Code: CodeUnavailable, Message: "A Botear service is not available."}
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, MaxAnswerBytes+1))
 	if err != nil {
 		return err
+	}
+	if len(raw) > MaxAnswerBytes {
+		return &CallError{Status: http.StatusRequestEntityTooLarge, Code: CodeInvalid, Message: "The answer was too large. Ask for less data at a time."}
 	}
 	if res.StatusCode >= 300 {
 		var e struct {

@@ -12,14 +12,15 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Mont-AR/botear/pkg/svc"
 	"github.com/dop251/goja"
 )
 
 //go:embed prelude.js
 var prelude string
 
-// MaxCallBytes es el tamaño máximo de los datos de una llamada a Botear.
-const MaxCallBytes = 4 << 20
+// MaxCallBytes es el tamaño máximo de los datos de una llamada: lo que aceptan los servicios.
+const MaxCallBytes = svc.MaxBodyBytes
 
 // SandboxArg es el argumento con el que el programa corre como proceso del sandbox.
 const SandboxArg = "sandbox"
@@ -77,6 +78,7 @@ func RunSandbox(in io.Reader, out io.Writer) int {
 		return 2
 	}
 	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
 	limitMemory(j.Limits.MaxHeapBytes)
 	// Si se pierde un mensaje, las respuestas siguientes no corresponderían a sus llamadas:
 	// desde ahí, todas las llamadas fallan.
@@ -88,11 +90,16 @@ func RunSandbox(in io.Reader, out io.Writer) int {
 		if len(c.Body) > MaxCallBytes {
 			return string(encode(callResult{Status: 413, Code: "invalid", Message: "The data to send is too large."})), true
 		}
-		if enc.Encode(fromSandbox{Call: &c}) != nil {
+		// Se mide ya codificado: las comillas y barras ocupan más.
+		line, err := json.Marshal(fromSandbox{Call: &c})
+		if err != nil || len(line) > MaxMessageBytes-1024 {
+			return string(encode(callResult{Status: 413, Code: "invalid", Message: "The data to send is too large."})), true
+		}
+		if _, err := out.Write(append(line, '\n')); err != nil {
 			broken = true
 			return "", false
 		}
-		line, err := readLine(reader, MaxMessageBytes)
+		line, err = readLine(reader, MaxMessageBytes)
 		if err != nil {
 			broken = true
 			return "", false

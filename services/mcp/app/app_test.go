@@ -341,14 +341,15 @@ func TestExpresionQueNoTermina(t *testing.T) {
 
 func TestDatosGrandes(t *testing.T) {
 	_, h := newApp(t, Limits{})
-	// Una respuesta que no entra y datos que no se pueden mandar dan un error que el código
-	// puede atajar, y las llamadas siguientes siguen bien.
+	// Una respuesta grande pasa entera; datos que no se pueden mandar dan un error que el
+	// código puede atajar, y las llamadas siguientes siguen bien.
 	out, failed := execute(t, h, `const r = [];
-		try { botear.flows.get('big') } catch (e) { r.push(e.status) }
-		try { botear.flows.create({ name: 'x', definition: { big: 'y'.repeat(5e6) } }) } catch (e) { r.push(e.status) }
+		r.push(botear.flows.get('big').name.length)
+		try { botear.flows.create({ name: 'x', definition: { big: 'y'.repeat(2e6) } }) } catch (e) { r.push(e.status) }
+		try { botear.flows.create({ name: 'x', definition: { big: '"'.repeat(6e5) } }) } catch (e) { r.push(e.status) }
 		r.push(botear.flows.list().length > 0)
 		return r`)
-	if failed || strings.Join(strings.Fields(out), "") != "[413,413,true]" {
+	if failed || strings.Join(strings.Fields(out), "") != "[2097152,413,413,true]" {
 		t.Fatalf("grandes: %q", out)
 	}
 	out, _ = execute(t, h, `return botear.conversations.list({ messages: Infinity })[0].messages.length`)
@@ -444,5 +445,27 @@ func TestCorridasALaVez(t *testing.T) {
 	<-done
 	if out, failed := execute(t, h, `return 1`); failed || out != "1" {
 		t.Fatalf("después: %q", out)
+	}
+}
+
+// Cada corrida termina con su proceso cerrado, sin dejar procesos colgados.
+func TestSinProcesosColgados(t *testing.T) {
+	_, h := newApp(t, Limits{})
+	for i := 0; i < 5; i++ {
+		if out, failed := execute(t, h, `return 1`); failed || out != "1" {
+			t.Fatalf("corrida: %q", out)
+		}
+	}
+	entries, _ := os.ReadDir("/proc")
+	me := fmt.Sprint(os.Getpid())
+	for _, e := range entries {
+		stat, err := os.ReadFile("/proc/" + e.Name() + "/stat")
+		if err != nil {
+			continue
+		}
+		fields := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
+		if len(fields) > 1 && fields[0] == "Z" && fields[1] == me {
+			t.Fatalf("proceso colgado: %s", e.Name())
+		}
 	}
 }
