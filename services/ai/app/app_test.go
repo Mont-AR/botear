@@ -390,6 +390,11 @@ func TestOpcionesAvanzadas(t *testing.T) {
 	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(ThinkingMinTokens) {
 		t.Fatalf("modelo nuevo: %v", fake.last)
 	}
+	// Con el prefijo de una pasarela, la familia se reconoce igual.
+	c = create(map[string]any{"name": "Pasarela", "provider": "anthropic", "model": "us.anthropic.claude-sonnet-4-6", "secret": "sk-ant", "baseUrl": srv.URL})
+	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(1000) {
+		t.Fatalf("pasarela con un modelo que no piensa: %v", fake.last)
+	}
 	// deepseek-reasoner piensa siempre; deepseek-chat no.
 	c = create(map[string]any{"name": "R", "provider": "deepseek", "model": "deepseek-reasoner", "secret": "sk-ds", "baseUrl": srv.URL + "/v1"})
 	if code, body := complete(c); code != 200 || fake.last["max_tokens"] != float64(ThinkingMinTokens) {

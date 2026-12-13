@@ -48,13 +48,13 @@ func alwaysThinks(model string) bool {
 
 // thinksByDefault dice si el modelo de Claude piensa cuando no se le dice nada: desde la familia 5
 // (Opus 5 y 5.5, Sonnet 5 y 5.5, Haiku 5.5, Fable, Mythos). Opus 4.x, Sonnet 4.x, Haiku 4.5 y
-// anteriores no.
+// anteriores no. El nombre puede venir con un prefijo de una pasarela (us.anthropic.claude-…,
+// anthropic/claude-…). Un modelo que no se reconoce, como uno nuevo o uno de otra empresa en una
+// URL compatible, se trata como uno que piensa: un tope de más no rompe nada, y quien lo necesite
+// fija el máximo de tokens en la conexión.
 func thinksByDefault(model string) bool {
-	// Las familias anteriores a la 5 no piensan si no se les pide. Un modelo de Claude que no está en
-	// esta lista, como uno nuevo, se trata como uno que piensa. Un nombre que no es de Claude (una URL
-	// compatible con otro modelo) no.
-	if !strings.HasPrefix(model, "claude-") {
-		return false
+	if i := strings.Index(model, "claude-"); i >= 0 {
+		model = model[i:]
 	}
 	for _, prefix := range []string{"claude-opus-4", "claude-sonnet-4", "claude-haiku-4", "claude-3", "claude-2", "claude-instant"} {
 		if strings.HasPrefix(model, prefix) {
