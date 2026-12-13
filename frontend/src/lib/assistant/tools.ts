@@ -169,9 +169,10 @@ function readDefinition(input: Input, previous?: FlowDefinition | null): FlowDef
     const { label, next } = option as { label?: unknown; next?: unknown };
     return (label == null || typeof label === 'string') && (next == null || typeof next === 'string');
   };
-  for (const [id, node] of Object.entries(nodes as Record<string, { options?: unknown }>)) {
+  for (const [id, node] of Object.entries(nodes as Record<string, { kind?: unknown; options?: unknown }>)) {
     const { options } = node;
-    if (options == null) continue;
+    // Una vuelta al inicio no tiene opciones: normalizeDefinition descarta las que traiga.
+    if (options == null || node.kind === 'goto') continue;
     if (!Array.isArray(options) || !options.every(goodOption)) {
       throw new ToolInputError(`Step "${id}": "options" must be a list of {"label": text, "next": step id or null}.`);
     }

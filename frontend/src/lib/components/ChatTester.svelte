@@ -62,7 +62,9 @@
     options = result.options;
     onactive(result.state.nodeId);
     for (const call of result.trace) {
-      lines.push({ id: nextLine++, from: 'system', text: call.startsWith('AI →') ? call : `API call: ${call}` });
+      // Las líneas de la IA y de las vueltas al inicio ya dicen qué son; el resto son llamadas a APIs.
+      const labeled = call.startsWith('AI →') || call.startsWith('↩') || call.startsWith('↺');
+      lines.push({ id: nextLine++, from: 'system', text: labeled ? call : `API call: ${call}` });
     }
     for (const reply of result.replies) lines.push({ id: nextLine++, from: 'bot', text: reply });
     if (result.handoff) {

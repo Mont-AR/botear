@@ -18,9 +18,11 @@
     const nodes = Object.values(flow.definition.nodes);
     const calls = nodes.filter((node) => node.kind === 'api').length;
     const ai = nodes.filter((node) => node.kind === 'ai').length;
-    const messages = nodes.length - calls - ai;
+    const back = nodes.filter((node) => node.kind === 'goto').length;
+    const messages = nodes.length - calls - ai - back;
     const parts = [`${messages} ${messages === 1 ? 'message' : 'messages'}`];
     if (ai > 0) parts.push(`${ai} AI ${ai === 1 ? 'step' : 'steps'}`);
+    if (back > 0) parts.push(`${back} go-back ${back === 1 ? 'step' : 'steps'}`);
     if (calls > 0) parts.push(`${calls} API ${calls === 1 ? 'call' : 'calls'}`);
     return parts.join(' · ');
   };
