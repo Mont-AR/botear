@@ -126,6 +126,11 @@ func flowSummary(def Definition) string {
 			b.WriteString("- (The bot looks up data in an external system.)\n")
 		case n.IsAI():
 			b.WriteString("- (A conversation with you starts here: \"" + oneLine(n.Message) + "\")\n")
+		case n.IsGoto():
+			if trimSpace(n.Message) != "" {
+				b.WriteString("- Bot: \"" + oneLine(n.Message) + "\"\n")
+			}
+			b.WriteString("- (The conversation goes back to the start.)\n")
 		default:
 			b.WriteString("- Bot: \"" + oneLine(n.Message) + "\"\n")
 			for _, o := range n.Options {

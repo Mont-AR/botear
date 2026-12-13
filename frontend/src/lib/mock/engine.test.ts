@@ -310,3 +310,51 @@ describe('flujos con campos opcionales sin completar', () => {
     expect(result.replies.at(-1)).toContain('Hay 2');
   });
 });
+
+describe('vuelta al inicio', () => {
+  const gotoFlow = (mode: 'start' | 'restart', text = ''): FlowDefinition => ({
+    start: 'inicio',
+    nodes: {
+      inicio: { message: 'Hola {{nombre}}', options: [{ label: 'Empezar', next: 'nombre' }], position },
+      nombre: { message: '¿Cómo te llamás?', options: [], saveAs: 'nombre', freeText: { next: 'menu' }, position },
+      menu: { message: 'Listo {{nombre}}', options: [{ label: 'Volver', next: 'volver' }], position },
+      volver: { kind: 'goto', mode, message: text, position },
+    },
+  });
+  const talk = (flow: FlowDefinition, ...inputs: string[]) => {
+    let result = stepFlow(flow, { nodeId: null, variables: {} }, '');
+    for (const input of inputs) result = stepFlow(flow, result.state, input);
+    return result;
+  };
+
+  it('es válida con los dos modos y pide elegir uno', () => {
+    expect(validateFlow(gotoFlow('start'))).toEqual([]);
+    expect(validateFlow(gotoFlow('restart'))).toEqual([]);
+    const broken = gotoFlow('start');
+    (broken.nodes.volver as { mode: string }).mode = '';
+    expect(validateFlow(broken).map((issue) => issue.message)).toContain('Choose whether to keep the saved answers.');
+    expect(validateFlow({ ...gotoFlow('start'), start: 'volver' }).map((issue) => issue.message)).toContain('The flow has to start with a message.');
+    expect(validateFlow(gotoFlow('start', 'Chau {{apodo}}')).map((issue) => issue.message)).toContain('No step saves the variable “apodo”.');
+  });
+
+  it('volver al inicio conserva lo guardado', () => {
+    const result = talk(gotoFlow('start', 'Volvemos, {{nombre}}'), '1', 'Ana', '1');
+    expect(result.state).toEqual({ nodeId: 'inicio', variables: { nombre: 'Ana' } });
+    expect(result.replies).toEqual(['Volvemos, Ana', 'Hola Ana\n\n1. Empezar']);
+    expect(result.trace).toEqual(['↩ Back to start']);
+  });
+
+  it('empezar de nuevo borra lo guardado', () => {
+    const result = talk(gotoFlow('restart', 'Chau {{nombre}}'), '1', 'Ana', '1');
+    expect(result.state).toEqual({ nodeId: 'inicio', variables: {} });
+    expect(result.replies).toEqual(['Chau Ana', 'Hola \n\n1. Empezar']);
+    expect(result.trace).toEqual(['↺ Start over: saved answers cleared']);
+  });
+
+  it('sin mensaje solo envía el inicio, y un inicio que vuelve no se cuelga', () => {
+    expect(talk(gotoFlow('start'), '1', 'Ana', '1').replies).toHaveLength(1);
+    const loop = stepFlow({ ...gotoFlow('start', 'Otra vez'), start: 'volver' }, { nodeId: null, variables: {} }, '');
+    expect(loop.state.nodeId).toBeNull();
+    expect(loop.replies).toEqual(['Otra vez']);
+  });
+});

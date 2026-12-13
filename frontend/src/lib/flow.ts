@@ -8,6 +8,8 @@ export interface FlowPort {
 }
 
 export function flowPorts(node: FlowNode): FlowPort[] {
+  // Una vuelta al inicio no tiene salidas: siempre va al inicio.
+  if (node.kind === 'goto') return [];
   if (node.kind === 'api') {
     return [
       { id: 'onSuccess', label: node.listPath ? 'Results found' : 'Success', next: node.onSuccess },
@@ -25,6 +27,7 @@ export function flowPorts(node: FlowNode): FlowPort[] {
 }
 
 export function connectPort(node: FlowNode, portId: string, next: string | null): FlowNode {
+  if (node.kind === 'goto') return node;
   if (node.kind === 'api') {
     return portId === 'onSuccess' || portId === 'onEmpty' || portId === 'onError' ? { ...node, [portId]: next } : node;
   }
@@ -82,6 +85,10 @@ function normalizeNode(node: FlowNode): FlowNode {
       position,
     };
   }
+  if (node.kind === 'goto') {
+    // Solo los campos de este paso: un borrador de la IA puede traer, por ejemplo, opciones.
+    return { kind: 'goto', mode: node.mode, message: typeof node.message === 'string' ? node.message : '', position };
+  }
   const options = (node.options ?? []).map((option) => ({ ...option, label: option.label ?? '', next: option.next ?? null }));
   if (node.kind === 'ai') {
     return {
@@ -109,10 +116,56 @@ export const newAiNode = (position: FlowNode['position']): FlowNode => ({
   position,
 });
 
+export const newGotoNode = (position: FlowNode['position'], mode: 'start' | 'restart' = 'start'): FlowNode => ({
+  kind: 'goto',
+  mode,
+  message: '',
+  position,
+});
+
+/** Lo que hace una vuelta al inicio, en pocas palabras. */
+export const gotoLabel = (mode: string) => (mode === 'restart' ? 'Start over' : 'Back to start');
+
+/**
+ * Salidas que vuelven atrás: las que llevan al inicio o a un paso por el que ya pasó el camino
+ * desde el inicio (recorriendo en profundidad, en el orden de las salidas). Un paso al que se
+ * llega por dos caminos no cuenta como vuelta. El lienzo las marca en lugar de tirar una línea larga.
+ * Devuelve las claves `paso:salida`.
+ */
+export function backExits(definition: FlowDefinition): Set<string> {
+  const back = new Set<string>();
+  const { nodes, start } = definition;
+  for (const [id, node] of Object.entries(nodes)) {
+    for (const port of flowPorts(node)) if (port.next === start && nodes[start]) back.add(`${id}:${port.id}`);
+  }
+  if (!nodes[start]) return back;
+  const done = new Set<string>();
+  const onPath = new Set<string>([start]);
+  const stack = [{ id: start, ports: flowPorts(nodes[start]), next: 0 }];
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    if (top.next >= top.ports.length) {
+      stack.pop();
+      onPath.delete(top.id);
+      done.add(top.id);
+      continue;
+    }
+    const port = top.ports[top.next++];
+    const target = port.next;
+    if (!target || !nodes[target]) continue;
+    if (onPath.has(target)) back.add(`${top.id}:${port.id}`);
+    else if (!done.has(target)) {
+      onPath.add(target);
+      stack.push({ id: target, ports: flowPorts(nodes[target]), next: 0 });
+    }
+  }
+  return back;
+}
+
 /** Un paso del flujo tal como se resume en la vista previa de la IA. */
 export interface FlowPreviewStep {
   id: string;
-  kind: 'message' | 'ai' | 'api';
+  kind: 'message' | 'ai' | 'api' | 'goto';
   text: string;
   exits: string[];
   handoff: boolean;
@@ -139,6 +192,10 @@ export function previewSteps(definition: FlowDefinition): FlowPreviewStep[] {
       return target ? `${port.label} → ${target}` : `${port.label} → (nothing)`;
     });
     if (node.kind === 'api') return { id, kind: 'api', text: `${node.method} ${node.path}`, exits, handoff: false };
+    if (node.kind === 'goto') {
+      const what = node.mode === 'restart' ? 'Start over, clearing saved answers' : 'Back to start, keeping saved answers';
+      return { id, kind: 'goto', text: node.message.trim() || what, exits: [`${what} → ${definition.start}`], handoff: false };
+    }
     return { id, kind: node.kind === 'ai' ? 'ai' : 'message', text: node.message, exits, handoff: node.kind !== 'ai' && !!node.handoff };
   });
 }

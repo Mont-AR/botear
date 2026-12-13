@@ -195,3 +195,31 @@ func TestAsistenteEditaConservandoLoDelDueno(t *testing.T) {
 		t.Fatalf("paso nuevo superpuesto: %v", p)
 	}
 }
+
+func TestAsistenteArmaVueltaAlInicio(t *testing.T) {
+	h := newHarness(t)
+	var system string
+	h.app.Complete = func(_ context.Context, _, _ string, req AIRequest) (string, error) {
+		system = req.System
+		return `{"reply":"Listo","name":"Menú","flow":{"start":"inicio","nodes":{
+			"inicio":{"message":"Hola","options":[{"label":"Empezar de nuevo","next":"reiniciar"}]},
+			"reiniciar":{"kind":"goto","mode":"restart","message":"Empezamos de cero","connectionId":"x","options":[],"saveAs":"x","handoff":true}}}}`, nil
+	}
+	var out assistantReply
+	if code := h.do("POST", "/v1/flows/assistant", owner, map[string]any{"connectionId": "ai_ok", "messages": user("Un menú que se pueda reiniciar")}, &out); code != 200 {
+		t.Fatalf("crear: %d", code)
+	}
+	if !strings.Contains(system, `"kind": "goto"`) {
+		t.Fatal("el modelo no sabe de la vuelta al inicio")
+	}
+	var def struct {
+		Nodes map[string]map[string]any `json:"nodes"`
+	}
+	if err := json.Unmarshal(out.Definition, &def); err != nil {
+		t.Fatal(err)
+	}
+	g := def.Nodes["reiniciar"]
+	if len(g) != 4 || g["mode"] != "restart" || g["message"] != "Empezamos de cero" || g["position"] == nil {
+		t.Fatalf("vuelta al inicio: %v", g)
+	}
+}

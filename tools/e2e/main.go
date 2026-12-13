@@ -259,6 +259,64 @@ func crear() {
 	asistente(aiID)
 	importarFlujo(flowID)
 	mcpModoCodigo(flowID)
+	volverAlInicio()
+}
+
+// volverAlInicio guarda un flujo con una vuelta al inicio de cada tipo y lo prueba en el chat de prueba.
+func volverAlInicio() {
+	criterio("Volver al inicio y empezar de nuevo: el flujo se guarda y el chat conserva o borra lo guardado", func() error {
+		pos := map[string]any{"x": 0, "y": 0}
+		def := map[string]any{"schemaVersion": 1, "start": "inicio", "nodes": map[string]any{
+			"inicio": map[string]any{"message": "Hola {{nombre}}", "options": []any{map[string]any{"label": "Empezar", "next": "nombre"}}, "position": pos},
+			"nombre": map[string]any{"message": "¿Nombre?", "options": []any{}, "saveAs": "nombre", "freeText": map[string]any{"next": "menu"}, "position": pos},
+			"menu": map[string]any{"message": "Listo", "options": []any{
+				map[string]any{"label": "Volver", "next": "volver"},
+				map[string]any{"label": "Reiniciar", "next": "reiniciar"},
+			}, "position": pos},
+			"volver":    map[string]any{"kind": "goto", "mode": "start", "message": "Volvemos, {{nombre}}", "position": pos},
+			"reiniciar": map[string]any{"kind": "goto", "mode": "restart", "message": "", "position": pos},
+		}}
+		r := api("POST", "/flows", map[string]any{"name": "Menú con vuelta", "definition": def})
+		if err := expect(r, 201, "POST /api/flows con vuelta al inicio"); err != nil {
+			return err
+		}
+		type sim struct {
+			State struct {
+				NodeID    *string        `json:"nodeId"`
+				Variables map[string]any `json:"variables"`
+			} `json:"state"`
+			Replies []string `json:"replies"`
+		}
+		charlar := func(inputs ...string) (sim, error) {
+			var out sim
+			var state any
+			for _, input := range append([]string{"hola"}, inputs...) {
+				r := api("POST", "/flows/simulate", map[string]any{"definition": def, "state": state, "input": input, "apiMode": "sample"})
+				if err := expect(r, 200, "POST /api/flows/simulate"); err != nil {
+					return out, err
+				}
+				out = sim{}
+				r.json(&out)
+				state = out.State
+			}
+			return out, nil
+		}
+		volvio, err := charlar("1", "Ana", "1")
+		if err != nil {
+			return err
+		}
+		if len(volvio.Replies) != 2 || volvio.Replies[0] != "Volvemos, Ana" || !strings.HasPrefix(volvio.Replies[1], "Hola Ana") || volvio.State.Variables["nombre"] != "Ana" {
+			return fmt.Errorf("volver al inicio: %+v", volvio)
+		}
+		empezo, err := charlar("1", "Ana", "2")
+		if err != nil {
+			return err
+		}
+		if len(empezo.Replies) != 1 || !strings.HasPrefix(empezo.Replies[0], "Hola \n") || len(empezo.State.Variables) != 0 {
+			return fmt.Errorf("empezar de nuevo: %+v", empezo)
+		}
+		return nil
+	})
 }
 
 // mcpLlamar manda un mensaje JSON-RPC a /mcp con un token, como lo haría un harness.

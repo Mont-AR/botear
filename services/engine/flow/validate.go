@@ -99,7 +99,7 @@ func Validate(def Definition) []Issue {
 	if !ok {
 		return append(issues, Issue{Message: "The flow needs a start message."})
 	}
-	if start.IsAPI() {
+	if start.IsAPI() || start.IsGoto() {
 		issues = append(issues, Issue{NodeID: ref(def.Start), Message: "The flow has to start with a message."})
 	} else if !start.IsAI() && len(start.Options) == 0 {
 		issues = append(issues, Issue{NodeID: ref(def.Start), Message: "The start message needs at least one option."})
@@ -126,7 +126,8 @@ func Validate(def Definition) []Issue {
 	ids := make([]string, 0, len(def.Nodes))
 	for id, n := range def.Nodes {
 		ids = append(ids, id)
-		if n.SaveAs != "" {
+		// Una vuelta al inicio no guarda nada, aunque traiga saveAs.
+		if n.SaveAs != "" && !n.IsGoto() {
 			saved[n.SaveAs] = true
 		}
 	}
@@ -147,6 +148,14 @@ func Validate(def Definition) []Issue {
 				add("Send a message at least every " + itoa(MaxAPIChain) + " API calls.")
 			}
 			texts = []string{n.Path, n.Body}
+		} else if n.IsGoto() {
+			if n.Mode != GotoStart && n.Mode != GotoRestart {
+				add("Choose whether to keep the saved answers.")
+			}
+			if runeLen(n.Message) > MaxMessageLength {
+				add("The message is over " + itoa(MaxMessageLength) + " characters.")
+			}
+			texts = []string{n.Message}
 		} else if n.IsAI() {
 			validateAINode(n, add)
 			if runeLen(RenderNode(n, nil)) > MaxMessageLength {

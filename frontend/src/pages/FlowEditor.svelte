@@ -7,11 +7,11 @@
   import FlowCanvas from '../lib/components/FlowCanvas.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import MoreMenu from '../lib/components/MoreMenu.svelte';
-  import { connectPort, flowPorts, newAiNode, newApiNode, normalizeDefinition } from '../lib/flow';
+  import { connectPort, flowPorts, gotoLabel, newAiNode, newApiNode, newGotoNode, normalizeDefinition } from '../lib/flow';
   import { downloadText, exportFlow, flowFileName } from '../lib/flowFile';
   import { router } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
-  import type { AiNode, ApiNode, Flow, FlowDefinition, FlowNode, MessageNode } from '../lib/types';
+  import type { AiNode, ApiNode, Flow, FlowDefinition, FlowNode, GotoNode, MessageNode } from '../lib/types';
 
   let { flowId }: { flowId: string } = $props();
 
@@ -68,6 +68,10 @@
       const text = node.message.trim() || 'No message';
       return `AI: ${text.length > 42 ? `${text.slice(0, 42)}…` : text}`;
     }
+    if (node?.kind === 'goto') {
+      const text = node.message.trim();
+      return text ? `${gotoLabel(node.mode)}: ${text.length > 30 ? `${text.slice(0, 30)}…` : text}` : gotoLabel(node.mode);
+    }
     const text = node?.message.trim() || 'No message';
     const label = text.length > 42 ? `${text.slice(0, 42)}…` : text;
     return id === definition.start ? `Start: ${label}` : label;
@@ -99,6 +103,15 @@
     setNode(id, { ...(definition.nodes[id] as AiNode), ...changes });
   }
 
+  function updateGoto(id: string, changes: Partial<GotoNode>) {
+    setNode(id, { ...(definition.nodes[id] as GotoNode), ...changes });
+  }
+
+  const GOTO_MODES: { value: GotoNode['mode']; label: string }[] = [
+    { value: 'start', label: 'Back to start, keeping the saved answers' },
+    { value: 'restart', label: 'Start over, clearing the saved answers' },
+  ];
+
   function updateAiOption(id: string, index: number, label: string) {
     const node = definition.nodes[id] as AiNode;
     updateAi(id, { options: node.options.map((option, i) => (i === index ? { ...option, label } : option)) });
@@ -123,7 +136,7 @@
     setNode(id, connectPort(definition.nodes[id], portId, target));
   }
 
-  function addNode(kind: 'message' | 'api' | 'ai', from?: { nodeId: string; portId: string }): string {
+  function addNode(kind: 'message' | 'api' | 'ai' | 'goto', from?: { nodeId: string; portId: string }): string {
     const id = `n-${crypto.randomUUID().slice(0, 8)}`;
     const origin = from ? definition.nodes[from.nodeId] : null;
     const portIndex = origin ? flowPorts(origin).findIndex((port) => port.id === from!.portId) : 0;
@@ -132,7 +145,13 @@
       ? { x: origin.position.x + 340, y: origin.position.y + portIndex * 150 }
       : { x: Math.max(0, ...positions.map((p) => p.x)) + 80, y: Math.max(0, ...positions.map((p) => p.y)) + 170 };
     const node: FlowNode =
-      kind === 'api' ? newApiNode(position) : kind === 'ai' ? newAiNode(position) : { message: '', options: [], position };
+      kind === 'api'
+        ? newApiNode(position)
+        : kind === 'ai'
+          ? newAiNode(position)
+          : kind === 'goto'
+            ? newGotoNode(position)
+            : { message: '', options: [], position };
     definition = { ...definition, nodes: { ...definition.nodes, [id]: node } };
     if (from) connect(from.nodeId, from.portId, id);
     selectedId = id;
@@ -206,6 +225,7 @@
       { value: '__new', label: '+ Create new message' },
       { value: '__api', label: '+ Create new API call' },
       { value: '__ai', label: '+ Create new AI step' },
+      { value: '__goto', label: '+ Create go back to start' },
     ]}
     maxVisible={5}
     placeholder="Choose the next step…"
@@ -215,6 +235,7 @@
       if (target === '__new') addNode('message', { nodeId: id, portId });
       else if (target === '__api') addNode('api', { nodeId: id, portId });
       else if (target === '__ai') addNode('ai', { nodeId: id, portId });
+      else if (target === '__goto') addNode('goto', { nodeId: id, portId });
       else connect(id, portId, target || null);
     }}
   />
@@ -263,6 +284,7 @@
             <button class="btn" onclick={() => addNode('message')}>+ Add message</button>
             <button class="btn" onclick={() => addNode('api')}>+ Add API call</button>
             <button class="btn" onclick={() => addNode('ai')}>+ Add AI step</button>
+            <button class="btn" onclick={() => addNode('goto')}>+ Add go back to start</button>
           </div>
         {/if}
         <SvelteFlowProvider>
@@ -430,7 +452,7 @@
                 <span class="hint">The Test tab uses this instead of calling the API.</span>
               </label>
 
-              {#if !readonly}
+              {#if !readonly && id !== definition.start}
                 <button class="btn small danger" onclick={() => removeItems([id], [])}>Delete this step</button>
               {/if}
             </div>
@@ -531,7 +553,44 @@
                 <button class="btn small danger" onclick={() => removeItems([id], [])}>Delete this step</button>
               {/if}
             </div>
-          {:else if selected && selected.kind !== 'api' && selected.kind !== 'ai' && selectedId}
+          {:else if selected?.kind === 'goto' && selectedId}
+            {@const id = selectedId}
+            <div class="inspector">
+              <label class="field">
+                What happens
+                <Combobox
+                  value={selected.mode}
+                  options={GOTO_MODES}
+                  disabled={readonly}
+                  onchange={(mode) => updateGoto(id, { mode: mode as GotoNode['mode'] })}
+                />
+                <span class="hint">
+                  {selected.mode === 'restart'
+                    ? 'Forgets what the contact answered and sends the start message again, as in a new conversation.'
+                    : 'Sends the start message again. Answers saved so far, like {{variables}}, can still be used.'}
+                </span>
+              </label>
+
+              <label class="field">
+                <span>Message <span class="hint">(optional)</span></span>
+                <textarea
+                  rows="3"
+                  value={selected.message}
+                  disabled={readonly}
+                  maxlength={MAX_MESSAGE_LENGTH}
+                  placeholder="Sure, let's go back to the main menu."
+                  oninput={(event) => updateGoto(id, { message: event.currentTarget.value })}
+                ></textarea>
+                <span class="hint">Sent before the start message. Use saved values with {'{{variable}}'}.</span>
+              </label>
+
+              <p class="hint">To go back to another step, connect an option straight to that step. The canvas marks those exits with ↩.</p>
+
+              {#if !readonly && id !== definition.start}
+                <button class="btn small danger" onclick={() => removeItems([id], [])}>Delete this step</button>
+              {/if}
+            </div>
+          {:else if selected && selected.kind !== 'api' && selected.kind !== 'ai' && selected.kind !== 'goto' && selectedId}
             {@const id = selectedId}
             {@const after = afterOf(selected)}
             <div class="inspector">
