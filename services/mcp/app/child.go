@@ -87,6 +87,13 @@ func RunSandbox(in io.Reader, out io.Writer) int {
 		if broken {
 			return "", false
 		}
+		// Un id o un nombre así no existe; se contesta acá para que el mensaje no crezca.
+		if len(c.ID) > 64 {
+			return string(encode(callResult{Status: 404, Code: "not_found", Message: "Not found: the id is not valid."})), true
+		}
+		if len(c.Name) > 64 {
+			return string(encode(callResult{Status: 400, Code: "invalid", Message: "Unknown call."})), true
+		}
 		if len(c.Body) > MaxCallBytes {
 			return string(encode(callResult{Status: 413, Code: "invalid", Message: "The data to send is too large."})), true
 		}

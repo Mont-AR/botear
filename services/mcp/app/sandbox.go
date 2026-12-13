@@ -231,8 +231,10 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 	waited = true
 	// Un SIGKILL que no mandó este servicio es del sistema, por falta de memoria.
 	byKernel := false
-	if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && !killed {
-		byKernel = status.Signaled() && status.Signal() == syscall.SIGKILL
+	if ps := cmd.ProcessState; ps != nil && !killed {
+		if status, ok := ps.Sys().(syscall.WaitStatus); ok {
+			byKernel = status.Signaled() && status.Signal() == syscall.SIGKILL
+		}
 	}
 	switch {
 	case parent.Err() != nil:

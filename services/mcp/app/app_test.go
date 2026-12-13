@@ -347,9 +347,10 @@ func TestDatosGrandes(t *testing.T) {
 		r.push(botear.flows.get('big').name.length)
 		try { botear.flows.create({ name: 'x', definition: { big: 'y'.repeat(2e6) } }) } catch (e) { r.push(e.status) }
 		try { botear.flows.create({ name: 'x', definition: { big: '"'.repeat(6e5) } }) } catch (e) { r.push(e.status) }
+		try { botear.flows.get('x'.repeat(9e6)) } catch (e) { r.push(e.status) }
 		r.push(botear.flows.list().length > 0)
 		return r`)
-	if failed || strings.Join(strings.Fields(out), "") != "[2097152,413,413,true]" {
+	if failed || strings.Join(strings.Fields(out), "") != "[2097152,413,413,404,true]" {
 		t.Fatalf("grandes: %q", out)
 	}
 	out, _ = execute(t, h, `return botear.conversations.list({ messages: Infinity })[0].messages.length`)
