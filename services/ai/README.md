@@ -13,30 +13,40 @@ Conexiones de cada organización a un modelo de IA, y las llamadas a ese modelo.
 
 Claude usa `POST {url}/v1/messages` con `anthropic-version: 2026-10-21`. Los demás usan `POST {url}/chat/completions`, con la forma de OpenAI. Solo se lee el texto de la respuesta; el razonamiento entre `<think>` y `</think>` que devuelven algunos modelos locales se descarta.
 
+## Modelos y opciones avanzadas
+
+- `POST /v1/ai-connections/models` lista los modelos del proveedor: Claude con `GET {url}/v1/models` (la Models API, que dice qué admite cada modelo) y los demás con `GET {url}/models`, sin los modelos de imágenes, audio y embeddings.
+- Cada conexión guarda `maxTokens` (256 a 16.000; 0 es automático), `thinking` (solo Claude: `adaptive`, `enabled` u `off`; vacío es lo que haga el modelo) y `effort` (Claude: `low` a `max`; OpenAI, solo en modelos que razonan: `low`, `medium` o `high`). Un PUT reemplaza la conexión entera: si no trae las opciones, quedan en 0 y vacías.
+- Con Claude, `thinking` va como `{type: adaptive}`, `{type: enabled, budget_tokens}` (la mitad del máximo, al menos 1.024; pide al menos 2.048 tokens) o apagado (`disabled`, o `between_tools` en Sonnet 5.5). Fable, Mythos y Opus 5.5 no se pueden apagar. El esfuerzo va en `output_config.effort`. Con OpenAI, en `reasoning_effort`.
+- `maxTokens` de la conexión reemplaza el que pide quien llama. Si es automático y el modelo puede pensar, el tope es al menos 4.096, para que no gaste todo pensando. Cuentan como que piensan: Claude cuando se le pide o cuando el modelo piensa por defecto (todos salvo las familias 4 y anteriores de Claude, así que uno nuevo o uno que no se reconoce cuenta), los modelos de OpenAI que razonan, `deepseek-reasoner` y LM Studio, porque no se sabe qué modelo tiene cargado.
+- Una respuesta cortada por el máximo de tokens se devuelve igual, con `cut: true` (el paso de IA lo anota en la traza), salvo que quien llama mande `whole: true` (el asistente que arma flujos lo hace, porque un flujo cortado no sirve). Si el modelo gastó todo pensando y no respondió nada, es un error que dice qué ajustar.
+- Una conexión de OpenAI guardada con esfuerzo en un modelo que no razona no lo manda al proveedor.
+
 ## Secretos
 
 - La clave se guarda cifrada con AES-256-GCM y la clave `BOTEAR_SECRET_KEY`, igual que en `integrations`.
 - La API nunca devuelve la clave: solo `secretSet` dice si está cargada. Guardar con la clave vacía conserva la anterior.
 - Si cambia la URL hay que volver a cargar la clave, para que no termine en otro servidor.
-- Los registros nunca incluyen la clave ni lo que se le manda al modelo.
+- Los registros nunca incluyen la clave ni lo que se le manda al modelo. Sí incluyen el mensaje de error del proveedor, sin la clave.
 
 ## Llamadas
 
 - La dirección se controla igual que en `integrations`: en modo local se permiten la red privada y http (para LM Studio); nunca loopback ni link-local.
 - Tiempo máximo de 60 segundos y respuesta de hasta 2 MB.
-- Un error del proveedor se devuelve como 502 con un mensaje para la persona (clave rechazada, modelo desconocido, sin saldo, límite de pedidos, LM Studio apagado).
+- Un error del proveedor se devuelve como 502 con un mensaje para la persona (clave rechazada, modelo desconocido, sin saldo, límite de pedidos, LM Studio apagado). Si el proveedor rechaza el pedido (400 o 422), se agrega su motivo, en una línea, hasta 300 caracteres y sin la clave, por ejemplo una opción que el modelo no acepta.
 
 ## Endpoints
 
 | Endpoint | Para qué |
 |---|---|
 | `GET /v1/ai-connections` | `{connections}` de la organización. Cualquier miembro. |
-| `POST /v1/ai-connections` | Crea con `{name, provider, model, baseUrl, secret}`. Solo el dueño. |
+| `POST /v1/ai-connections` | Crea con `{name, provider, model, baseUrl, secret, maxTokens, thinking, effort}`. Solo el dueño. |
 | `PUT /v1/ai-connections/{id}` | Cambia la conexión. Solo el dueño. |
 | `DELETE /v1/ai-connections/{id}` | Borra si ningún flujo la usa (409 si alguno la usa). Solo el dueño. |
+| `POST /v1/ai-connections/models` | `{id?, provider, baseUrl, secret}` devuelve `{models: [{id, name, maxTokens?, thinking, efforts}]}`. Sin `secret`, usa la clave guardada de `id` solo si la URL y el proveedor son los mismos. Solo el dueño. |
 | `POST /v1/ai-connections/{id}/test` | Pide una respuesta corta al modelo: `{reply}`. Solo el dueño. |
 | `GET /internal/orgs/{org}/ai-connections` | Para `flows`: `{ids}` de las conexiones de la organización. |
-| `POST /internal/orgs/{org}/ai-connections/{id}/complete` | Para `engine` (paso de IA) y `flows` (crear un flujo): `{system, messages, maxTokens, timeoutSeconds?}` devuelve `{text}`. Espera al proveedor 45 s, o lo que pida `timeoutSeconds` hasta 110 s. |
+| `POST /internal/orgs/{org}/ai-connections/{id}/complete` | Para `engine` (paso de IA) y `flows` (crear un flujo): `{system, messages, maxTokens, timeoutSeconds?, whole?}` devuelve `{text, cut?}`. Espera al proveedor 45 s, o lo que pida `timeoutSeconds` hasta 110 s. |
 
 ## Variables
 

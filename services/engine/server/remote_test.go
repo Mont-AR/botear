@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/Mont-AR/botear/services/engine/flow"
 )
 
 const apiFlow = `{"schemaVersion":1,"start":"inicio","nodes":{
@@ -105,5 +107,17 @@ func TestLiveAI(t *testing.T) {
 	}
 	if code, _ := step(`{"flow":` + aiFlow + `,"aiMode":"otro"}`); code != http.StatusBadRequest {
 		t.Fatalf("modo desconocido: %d", code)
+	}
+}
+
+func TestRespuestaCortada(t *testing.T) {
+	ai := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"text":"Abrimos de lunes a vier","cut":true}`))
+	}))
+	defer ai.Close()
+	a := liveAssistant{remote: &Remote{AIURL: ai.URL, InternalToken: "t"}, orgID: "o1"}
+	text, note, err := a.Complete(t.Context(), flow.AIRequest{ConnectionID: "ai_1", MaxTokens: 10})
+	if err != nil || text != "Abrimos de lunes a vier" || !strings.Contains(note, "cut at the max tokens") {
+		t.Fatalf("respuesta cortada: %q %q %v", text, note, err)
 	}
 }

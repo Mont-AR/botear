@@ -116,6 +116,10 @@ func (f *fakeProviders) server(t *testing.T) *httptest.Server {
 				_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"thinking.type: disabled is not supported\nfor this model (key sk-ant)"}}`))
 				return
 			}
+			if f.last["model"] == "cortada" {
+				_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"{\"start\": \"hola\", \"nod"}],"stop_reason":"max_tokens"}`))
+				return
+			}
 			if f.last["model"] == "corto" {
 				_, _ = w.Write([]byte(`{"content":[{"type":"thinking","thinking":""}],"stop_reason":"max_tokens"}`))
 				return
@@ -308,6 +312,7 @@ func TestOpcionesAvanzadas(t *testing.T) {
 		{"name": "x", "provider": "anthropic", "model": "claude-opus-5", "secret": "k", "maxTokens": 32000},
 		{"name": "x", "provider": "anthropic", "model": "claude-haiku-4-5", "secret": "k", "thinking": "enabled", "maxTokens": 1000},
 		{"name": "x", "provider": "openai", "model": "gpt-5.5", "secret": "k", "effort": "xhigh"},
+		{"name": "x", "provider": "openai", "model": "gpt-4o", "secret": "k", "effort": "low"},
 		{"name": "x", "provider": "deepseek", "model": "deepseek-chat", "secret": "k", "effort": "low"},
 	}
 	for _, in := range casos {
@@ -374,6 +379,27 @@ func TestOpcionesAvanzadas(t *testing.T) {
 	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(ThinkingMinTokens) {
 		t.Fatalf("pensamiento por defecto: %v", fake.last)
 	}
+	// Un modelo que no piensa por defecto conserva el largo que pide quien llama.
+	c = create(map[string]any{"name": "Viejo", "provider": "anthropic", "model": "claude-opus-4-8", "secret": "sk-ant", "baseUrl": srv.URL})
+	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(1000) {
+		t.Fatalf("modelo que no piensa: %v", fake.last)
+	}
+
+	// Un modelo de Claude que no se conoce se trata como uno que piensa.
+	c = create(map[string]any{"name": "Nuevo", "provider": "anthropic", "model": "claude-sonnet-6", "secret": "sk-ant", "baseUrl": srv.URL})
+	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(ThinkingMinTokens) {
+		t.Fatalf("modelo nuevo: %v", fake.last)
+	}
+	// Con el prefijo de una pasarela, la familia se reconoce igual.
+	c = create(map[string]any{"name": "Pasarela", "provider": "anthropic", "model": "us.anthropic.claude-sonnet-4-6", "secret": "sk-ant", "baseUrl": srv.URL})
+	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(1000) {
+		t.Fatalf("pasarela con un modelo que no piensa: %v", fake.last)
+	}
+	// deepseek-reasoner piensa siempre; deepseek-chat no.
+	c = create(map[string]any{"name": "R", "provider": "deepseek", "model": "deepseek-reasoner", "secret": "sk-ds", "baseUrl": srv.URL + "/v1"})
+	if code, body := complete(c); code != 200 || fake.last["max_tokens"] != float64(ThinkingMinTokens) {
+		t.Fatalf("deepseek-reasoner: %d %s %v", code, body, fake.last)
+	}
 
 	// OpenAI: el esfuerzo va como reasoning_effort.
 	c = create(map[string]any{"name": "G", "provider": "openai", "model": "gpt-5.5", "secret": "sk-oa", "baseUrl": srv.URL + "/v1", "effort": "low"})
@@ -381,11 +407,30 @@ func TestOpcionesAvanzadas(t *testing.T) {
 		t.Fatalf("OpenAI con esfuerzo: %d %s %v", code, body, fake.last)
 	}
 
+	// Una conexión guardada antes de la regla, con esfuerzo en un modelo que no razona, no lo manda.
+	c = create(map[string]any{"name": "Vieja", "provider": "openai", "model": "gpt-4o", "secret": "sk-oa", "baseUrl": srv.URL + "/v1"})
+	if _, err := h.app.DB.Exec(context.Background(), `UPDATE ai_connections SET effort = 'low' WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := complete(c); code != 200 || fake.last["reasoning_effort"] != nil || fake.last["max_completion_tokens"] != float64(1000) {
+		t.Fatalf("esfuerzo viejo: %d %s %v", code, body, fake.last)
+	}
+
 	// Si el proveedor rechaza una opción, se ve su motivo en una línea y sin la clave.
 	c = create(map[string]any{"name": "M", "provider": "anthropic", "model": "malo", "secret": "sk-ant", "baseUrl": srv.URL})
 	code, body := complete(c)
 	if code != 502 || !strings.Contains(body, "rejected the request: thinking.type: disabled is not supported for this model") || strings.Contains(body, "sk-ant") {
 		t.Fatalf("motivo del rechazo: %d %s", code, body)
+	}
+
+	// Una respuesta cortada por el máximo de tokens se usa igual, salvo que se pida entera.
+	c = create(map[string]any{"name": "Cortada", "provider": "anthropic", "model": "cortada", "secret": "sk-ant", "baseUrl": srv.URL})
+	if code, body := complete(c); code != 200 || !strings.Contains(body, "hola") || !strings.Contains(body, `"cut":true`) {
+		t.Fatalf("respuesta cortada: %d %s", code, body)
+	}
+	whole := map[string]any{"messages": []Message{{Role: "user", Content: "hola"}}, "maxTokens": 1000, "whole": true}
+	if code, body := h.do("POST", "/internal/orgs/o1/ai-connections/"+c.ID+"/complete", nil, whole, nil); code != 502 || !strings.Contains(body, "before finishing") {
+		t.Fatalf("respuesta cortada pedida entera: %d %s", code, body)
 	}
 
 	// Si piensa hasta gastar todos los tokens, el mensaje dice qué hacer.

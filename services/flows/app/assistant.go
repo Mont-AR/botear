@@ -41,6 +41,8 @@ type AIRequest struct {
 	Messages       []AIMessage `json:"messages"`
 	MaxTokens      int         `json:"maxTokens"`
 	TimeoutSeconds int         `json:"timeoutSeconds,omitempty"`
+	// Whole pide la respuesta entera: un flujo cortado no sirve.
+	Whole bool `json:"whole,omitempty"`
 }
 
 // AIError es un error del proveedor que se puede mostrar en la interfaz.
@@ -176,7 +178,7 @@ func (a *App) callAssistant(ctx context.Context, orgID, connectionID, system str
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return a.Complete(callCtx, orgID, connectionID, AIRequest{
-		System: system, Messages: messages, MaxTokens: AssistantMaxTokens, TimeoutSeconds: int(timeout / time.Second),
+		System: system, Messages: messages, MaxTokens: AssistantMaxTokens, TimeoutSeconds: int(timeout / time.Second), Whole: true,
 	})
 }
 

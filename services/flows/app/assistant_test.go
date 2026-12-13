@@ -24,6 +24,9 @@ func TestAsistenteCorrigeUnaVez(t *testing.T) {
 		if org != "o1" || conn != "ai_ok" {
 			t.Fatalf("conexión: %s %s", org, conn)
 		}
+		if !req.Whole {
+			t.Fatal("el flujo se pide entero: uno cortado no sirve")
+		}
 		calls = append(calls, req)
 		if len(calls) == 1 {
 			// Un paso vacío: el motor lo marca y se pide la corrección.

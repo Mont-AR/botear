@@ -46,6 +46,24 @@ func alwaysThinks(model string) bool {
 	return strings.HasPrefix(model, "claude-fable-") || strings.HasPrefix(model, "claude-mythos-") || strings.HasPrefix(model, "claude-opus-5-5")
 }
 
+// thinksByDefault dice si el modelo de Claude piensa cuando no se le dice nada: desde la familia 5
+// (Opus 5 y 5.5, Sonnet 5 y 5.5, Haiku 5.5, Fable, Mythos). Opus 4.x, Sonnet 4.x, Haiku 4.5 y
+// anteriores no. El nombre puede venir con un prefijo de una pasarela (us.anthropic.claude-…,
+// anthropic/claude-…). Un modelo que no se reconoce, como uno nuevo o uno de otra empresa en una
+// URL compatible, se trata como uno que piensa: un tope de más no rompe nada, y quien lo necesite
+// fija el máximo de tokens en la conexión.
+func thinksByDefault(model string) bool {
+	if i := strings.Index(model, "claude-"); i >= 0 {
+		model = model[i:]
+	}
+	for _, prefix := range []string{"claude-opus-4", "claude-sonnet-4", "claude-haiku-4", "claude-3", "claude-2", "claude-instant"} {
+		if strings.HasPrefix(model, prefix) {
+			return false
+		}
+	}
+	return true
+}
+
 // offThinkingType es cómo se apaga el pensamiento: Sonnet 5.5 no acepta "disabled" y usa
 // "between_tools", que sin herramientas responde sin pensar.
 func offThinkingType(model string) string {
@@ -96,6 +114,9 @@ func cleanOptions(provider, model string, maxTokens int, thinking, effort string
 			return "Choose an effort level."
 		}
 	case "openai":
+		if !reasons(model) {
+			return "This model doesn't reason, so it has no effort to set."
+		}
 		if !slices.Contains(OpenAIEfforts, effort) {
 			return "Choose an effort level."
 		}

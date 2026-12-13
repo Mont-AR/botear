@@ -305,31 +305,42 @@ func tokens(c Connection, requested int) int {
 	return requested
 }
 
-// mayThink dice si la conexión puede pensar antes de responder. Muchos modelos de Claude piensan
-// por defecto, así que con Claude es siempre, salvo que se apague.
+// mayThink dice si la conexión piensa antes de responder: porque lo pide, o porque el modelo
+// piensa por defecto. Los que no piensan conservan el largo que pide quien llama.
 func mayThink(c Connection) bool {
 	switch c.Provider {
 	case "anthropic":
-		return c.Thinking != "off"
+		return c.Thinking == "adaptive" || c.Thinking == "enabled" || (c.Thinking == "" && thinksByDefault(c.Model))
 	case "openai":
-		return c.Effort != "" || reasons(c.Model)
+		// El esfuerzo solo se acepta en modelos que razonan; uno viejo guardado en otro no cuenta.
+		return reasons(c.Model)
+	case "deepseek":
+		return strings.Contains(c.Model, "reasoner")
+	case "lmstudio":
+		// Puede tener cargado un modelo que piensa (escribe entre <think> y </think>): no se sabe.
+		return true
 	}
 	return false
 }
 
 // run llama al proveedor de la conexión. El detalle del fallo queda en el registro, sin la clave ni el texto.
-func (a *App) run(ctx context.Context, c Connection, in CompleteRequest) (string, error) {
+func (a *App) run(ctx context.Context, c Connection, in CompleteRequest) (Answer, error) {
 	p, ok := FindProvider(c.Provider)
 	if !ok {
-		return "", &ProviderError{Message: "This connection's provider isn't available."}
+		return Answer{}, &ProviderError{Message: "This connection's provider isn't available."}
 	}
 	key, err := a.key(c)
 	if err != nil {
-		return "", err
+		return Answer{}, err
 	}
 	in.MaxTokens = tokens(c, in.MaxTokens)
 	start := time.Now()
-	text, err := Complete(ctx, a.Outbound, p, c.BaseURL, c.Model, key, Options{Thinking: c.Thinking, Effort: c.Effort}, in)
+	opts := Options{Thinking: c.Thinking, Effort: c.Effort}
+	if c.Provider == "openai" && !reasons(c.Model) {
+		// Una conexión guardada antes de esta regla puede tener esfuerzo en un modelo que no razona.
+		opts.Effort = ""
+	}
+	text, err := Complete(ctx, a.Outbound, p, c.BaseURL, c.Model, key, opts, in)
 	var pe *ProviderError
 	if errors.As(err, &pe) {
 		slog.Warn("ai: el proveedor falló", "connection", c.ID, "provider", c.Provider, "status", pe.Status, "error", pe.Message)
@@ -359,7 +370,7 @@ func (a *App) test(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
 		return
 	}
-	svc.JSON(w, http.StatusOK, map[string]string{"reply": text})
+	svc.JSON(w, http.StatusOK, map[string]string{"reply": text.Text})
 }
 
 // internalList da los ids de las conexiones de una organización, para validar flujos.
@@ -411,12 +422,12 @@ func (a *App) complete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	text, err := a.run(ctx, c, in)
+	answer, err := a.run(ctx, c, in)
 	if err != nil {
 		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
 		return
 	}
-	svc.JSON(w, http.StatusOK, map[string]string{"text": text})
+	svc.JSON(w, http.StatusOK, answer)
 }
 
 type modelsInput struct {

@@ -251,7 +251,11 @@ func stepAI(ctx context.Context, def Definition, id string, n Node, variables ma
 		return withTrace("AI → "+note, answer(def.Start, map[string]any{}))
 	}
 	if option := chosenOption(n, reply); option != nil && exists(def, option.Next) {
-		return withTrace("AI → chose “"+oneLine(option.Label)+"”", answer(*option.Next, variables))
+		trace := "AI → chose “" + oneLine(option.Label) + "”"
+		if note != "answered" {
+			trace += " (" + note + ")"
+		}
+		return withTrace(trace, answer(*option.Next, variables))
 	}
 	reply = trimSpace(reply)
 	if runeLen(reply) > MaxMessageLength {

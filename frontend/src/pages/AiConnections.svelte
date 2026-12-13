@@ -4,7 +4,7 @@
   import Modal from '../lib/components/Modal.svelte';
   import Combobox from '../lib/components/Combobox.svelte';
   import { store } from '../lib/store.svelte';
-  import { effortOptions, fitOptions, MAX_CONNECTION_TOKENS, MIN_CONNECTION_TOKENS, noOptionsHint, thinkingOptions } from '../lib/aiOptions';
+  import { checkOptions, effortOptions, fitOptions, MAX_CONNECTION_TOKENS, MIN_CONNECTION_TOKENS, noOptionsHint, reasons, thinkingOptions } from '../lib/aiOptions';
   import { AI_PROVIDERS, type AiConnection, type AiEffort, type AiModel, type AiProviderId, type AiThinking } from '../lib/types';
 
   type Draft = {
@@ -60,7 +60,8 @@
     if (connection.maxTokens) parts.push(`up to ${connection.maxTokens.toLocaleString('en-US')} tokens`);
     if (connection.thinking === 'off') parts.push("doesn't think");
     else if (connection.thinking) parts.push('thinks');
-    if (connection.effort) parts.push(`${effortLabel[connection.effort]} effort`);
+    const effort = connection.provider === 'openai' && !reasons(connection.model) ? '' : connection.effort;
+    if (effort) parts.push(`${effortLabel[effort]} effort`);
     return parts.join(' · ');
   }
 
@@ -75,9 +76,10 @@
       secretSet: !!item?.secretSet,
       maxTokens: item?.maxTokens || null,
       thinking: item?.thinking ?? '',
-      effort: item?.effort ?? '',
+      // Una conexión guardada antes de la regla puede tener esfuerzo en un modelo que no razona.
+      effort: item && item.provider === 'openai' && !reasons(item.model) ? '' : (item?.effort ?? ''),
     };
-    advancedOpen = !!(item?.maxTokens || item?.thinking || item?.effort);
+    advancedOpen = !!(draft.maxTokens || draft.thinking || draft.effort);
     previousProvider = draft.provider;
     resetModels();
     loadModels();
@@ -108,6 +110,7 @@
     loadedFor = key;
     const mine = ++requestId;
     loadingModels = true;
+    modelsError = '';
     try {
       const result = await api.listAiModels({ id, provider: providerId, baseUrl, secret });
       if (mine !== requestId || !draft) return;
@@ -155,7 +158,14 @@
     const { id, name, provider: providerId, model, baseUrl, secret, thinking, effort } = draft;
     const maxTokens = draft.maxTokens ?? 0;
     const saved = await store.run(
-      () => api.saveAiConnection(id, { name, provider: providerId, model, baseUrl, secret, maxTokens, thinking, effort }),
+      () => {
+        // Lo mismo que revisa el servicio, con su mensaje, antes de mandar un número con decimales.
+        // Sin modelo, solo se revisa el número: el servicio da el mensaje que corresponde ("Enter the model name").
+        const named = !!model.trim();
+        const problem = checkOptions(providerId, model.trim(), maxTokens, named ? thinking : '', named ? effort : '');
+        if (problem) throw new ApiError('invalid', problem);
+        return api.saveAiConnection(id, { name, provider: providerId, model, baseUrl, secret, maxTokens, thinking, effort });
+      },
       'Connection saved.',
     );
     if (saved) draft = null;
@@ -304,7 +314,7 @@
       <div class="advanced-body">
       <label class="field">
         <span>Max tokens per answer <span class="hint">(optional)</span></span>
-        <input bind:value={draft.maxTokens} type="number" inputmode="numeric" min={MIN_CONNECTION_TOKENS} max={MAX_CONNECTION_TOKENS} step="256" placeholder="Automatic" />
+        <input bind:value={draft.maxTokens} type="number" inputmode="numeric" min={MIN_CONNECTION_TOKENS} max={MAX_CONNECTION_TOKENS} step="1" placeholder="Automatic" />
         <span class="hint">
           The most the model can use for each answer, thinking included, up to {MAX_CONNECTION_TOKENS.toLocaleString('en-US')}{#if selectedModel?.maxTokens}
             (this model allows {selectedModel.maxTokens.toLocaleString('en-US')}){/if}. Empty: Botear chooses for each use.
@@ -325,7 +335,7 @@
         </label>
       {/if}
       {#if thinkingChoices.length <= 1 && effortChoices.length <= 1}
-        <p class="hint">{noOptionsHint(draft.provider, !!models && !!selectedModel)}</p>
+        <p class="hint">{noOptionsHint(draft.provider, draft.model, !!models, !!selectedModel, !models && !!modelsError)}</p>
       {/if}
       </div>
     </details>
