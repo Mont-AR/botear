@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
@@ -228,7 +229,11 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 		<-exited
 	}
 	waited = true
-	byKernel := !killed && cmd.ProcessState != nil && !cmd.ProcessState.Exited()
+	// Un SIGKILL que no mandó este servicio es del sistema, por falta de memoria.
+	byKernel := false
+	if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && !killed {
+		byKernel = status.Signaled() && status.Signal() == syscall.SIGKILL
+	}
 	switch {
 	case parent.Err() != nil:
 		return "The request was cancelled.", true
@@ -239,6 +244,9 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 	}
 	return "Error: the code stopped unexpectedly. Try again, with less data at a time.", true
 }
+
+// outOfMemoryText es lo que escriben Go y el detector de carreras al quedarse sin memoria.
+var outOfMemoryText = regexp.MustCompile(`out of memory|cannot allocate memory|failed to allocate|errno=12\b`)
 
 // headBuffer guarda el principio de lo que escribe el proceso.
 type headBuffer struct {
@@ -259,12 +267,7 @@ func (h *headBuffer) Write(p []byte) (int, error) {
 func (h *headBuffer) outOfMemory() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, s := range []string{"out of memory", "cannot allocate memory", "failed to allocate", "errno=12"} {
-		if bytes.Contains(h.b, []byte(s)) {
-			return true
-		}
-	}
-	return false
+	return outOfMemoryText.Match(h.b)
 }
 
 // call hace una llamada del código, solo si está en la lista.
@@ -288,7 +291,7 @@ func (a *App) call(ctx context.Context, id svc.Identity, c call, n int) json.Raw
 		if !json.Valid([]byte(c.Body)) {
 			return encode(callResult{Status: 400, Code: svc.CodeInvalid, Message: "The data to send is not valid JSON."})
 		}
-		payload = json.RawMessage(c.Body)
+		payload = svc.RawJSON(c.Body)
 	}
 	var data json.RawMessage
 	err := a.clients[rt.service].Do(ctx, rt.method, path, &id, payload, &data)

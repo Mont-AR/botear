@@ -456,7 +456,10 @@ func TestSinProcesosColgados(t *testing.T) {
 			t.Fatalf("corrida: %q", out)
 		}
 	}
-	entries, _ := os.ReadDir("/proc")
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Skip("sin /proc")
+	}
 	me := fmt.Sprint(os.Getpid())
 	for _, e := range entries {
 		stat, err := os.ReadFile("/proc/" + e.Name() + "/stat")

@@ -35,13 +35,18 @@ func (e *CallError) Error() string {
 	return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Message)
 }
 
-// Do hace un pedido JSON. Si id no es nil, pasa la identidad. out puede ser nil.
-// MaxAnswerBytes es lo más largo que lee Do de una respuesta.
+// MaxAnswerBytes es lo más largo que lee Do de una respuesta que hay que decodificar.
 const MaxAnswerBytes = 4 << 20
 
+// RawJSON es un cuerpo que ya es JSON: Do lo manda tal cual, sin volver a codificarlo.
+type RawJSON []byte
+
+// Do hace un pedido JSON. Si id no es nil, pasa la identidad. out puede ser nil.
 func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body, out any) error {
 	var reader io.Reader
-	if body != nil {
+	if raw, ok := body.(RawJSON); ok {
+		reader = bytes.NewReader(raw)
+	} else if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
 			return err
@@ -74,9 +79,6 @@ func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body
 	if err != nil {
 		return err
 	}
-	if len(raw) > MaxAnswerBytes {
-		return &CallError{Status: http.StatusRequestEntityTooLarge, Code: CodeInvalid, Message: "The answer was too large. Ask for less data at a time."}
-	}
 	if res.StatusCode >= 300 {
 		var e struct {
 			Error struct {
@@ -86,6 +88,10 @@ func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body
 		}
 		_ = json.Unmarshal(raw, &e)
 		return &CallError{Status: res.StatusCode, Code: e.Error.Code, Message: e.Error.Message}
+	}
+	if out != nil && len(raw) > MaxAnswerBytes {
+		// Cortada no se puede decodificar: mejor decirlo que dar un error confuso.
+		return &CallError{Status: http.StatusRequestEntityTooLarge, Code: CodeInvalid, Message: "The answer was too large. Ask for less data at a time."}
 	}
 	if out != nil && len(raw) > 0 {
 		return json.Unmarshal(raw, out)

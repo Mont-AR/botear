@@ -90,16 +90,12 @@ func RunSandbox(in io.Reader, out io.Writer) int {
 		if len(c.Body) > MaxCallBytes {
 			return string(encode(callResult{Status: 413, Code: "invalid", Message: "The data to send is too large."})), true
 		}
-		// Se mide ya codificado: las comillas y barras ocupan más.
-		line, err := json.Marshal(fromSandbox{Call: &c})
-		if err != nil || len(line) > MaxMessageBytes-1024 {
-			return string(encode(callResult{Status: 413, Code: "invalid", Message: "The data to send is too large."})), true
-		}
-		if _, err := out.Write(append(line, '\n')); err != nil {
+		// Ya con el límite de los datos, el mensaje codificado entra siempre en MaxMessageBytes.
+		if enc.Encode(fromSandbox{Call: &c}) != nil {
 			broken = true
 			return "", false
 		}
-		line, err = readLine(reader, MaxMessageBytes)
+		line, err := readLine(reader, MaxMessageBytes)
 		if err != nil {
 			broken = true
 			return "", false
