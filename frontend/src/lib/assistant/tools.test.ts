@@ -116,7 +116,7 @@ describe('herramientas del asistente', () => {
     expect(JSON.parse(saved.content).version).toBe(version('f-cakes'));
   });
 
-  it('acepta options null y pasos de API sin options, y rechaza etiquetas que no son texto', async () => {
+  it('acepta options null y rechaza options que no son una lista de etiquetas de texto', async () => {
     const conNull = { start: 'hola', nodes: { hola: { message: 'Hola', options: [{ label: 'Chau', next: 'fin' }] }, fin: { message: 'Chau', options: null } } };
     expect((await runTool('create_flow', { name: 'Null', definition: conNull }, ctx)).isError).toBeFalsy();
     const etiqueta = { start: 'hola', nodes: { hola: { message: 'Hola', options: [{ label: 1, next: null }] } } };

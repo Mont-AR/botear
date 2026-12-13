@@ -169,9 +169,9 @@ function readDefinition(input: Input, previous?: FlowDefinition | null): FlowDef
     const { label, next } = option as { label?: unknown; next?: unknown };
     return (label == null || typeof label === 'string') && (next == null || typeof next === 'string');
   };
-  for (const [id, node] of Object.entries(nodes as Record<string, { kind?: unknown; options?: unknown }>)) {
+  for (const [id, node] of Object.entries(nodes as Record<string, { options?: unknown }>)) {
     const { options } = node;
-    if (node.kind === 'api' || options == null) continue;
+    if (options == null) continue;
     if (!Array.isArray(options) || !options.every(goodOption)) {
       throw new ToolInputError(`Step "${id}": "options" must be a list of {"label": text, "next": step id or null}.`);
     }
@@ -228,6 +228,7 @@ function overview(data: Snapshot) {
   return {
     flows: data.flows.map((flow) => ({
       id: flow.id,
+      version: flow.updatedAt,
       name: flow.name,
       description: flow.description,
       steps: Object.keys(flow.definition.nodes).length,
