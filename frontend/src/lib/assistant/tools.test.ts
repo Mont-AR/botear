@@ -107,6 +107,18 @@ describe('herramientas del asistente', () => {
     expect(outcome.content).toContain('"options" must be a list');
   });
 
+  it('crea una vuelta al inicio y descarta las opciones que traiga', async () => {
+    const vuelta = {
+      start: 'hola',
+      nodes: { hola: { message: 'Hola', options: [{ label: 'Otra vez', next: 'volver' }] }, volver: { kind: 'goto', mode: 'restart', options: 'ninguna' } },
+    };
+    const outcome = await runTool('create_flow', { name: 'Vuelta', definition: vuelta }, ctx);
+    expect(outcome.isError).toBeFalsy();
+    const created = snapshot.flows.find((flow) => flow.name === 'Vuelta')!;
+    expect(created.definition.nodes.volver).toMatchObject({ kind: 'goto', mode: 'restart', message: '' });
+    expect(created.definition.nodes.volver).not.toHaveProperty('options');
+  });
+
   it('no guarda sobre una versión vieja del flujo', async () => {
     const outcome = await runTool('update_flow', { flowId: 'f-cakes', version: version('f-cakes') - 1, definition: draft }, ctx);
     expect(outcome).toMatchObject({ isError: true, note: 'Read the flow again' });

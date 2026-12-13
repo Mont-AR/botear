@@ -276,10 +276,30 @@ func volverAlInicio() {
 			"volver":    map[string]any{"kind": "goto", "mode": "start", "message": "Volvemos, {{nombre}}", "position": pos},
 			"reiniciar": map[string]any{"kind": "goto", "mode": "restart", "message": "", "position": pos},
 		}}
-		r := api("POST", "/flows", map[string]any{"name": "Menú con vuelta", "definition": def})
-		if err := expect(r, 201, "POST /api/flows con vuelta al inicio"); err != nil {
+		r := api("POST", "/flows", map[string]any{"name": "Menú con vuelta"})
+		if err := expect(r, 201, "POST /api/flows"); err != nil {
 			return err
 		}
+		var creado flow
+		r.json(&creado)
+		defer api("DELETE", "/flows/"+creado.ID, nil)
+		if err := expect(api("PUT", "/flows/"+creado.ID, map[string]any{"name": "Menú con vuelta", "definition": def}), 200, "PUT /api/flows con vuelta al inicio"); err != nil {
+			return err
+		}
+		leido := api("GET", "/flows/"+creado.ID, nil)
+		if err := expect(leido, 200, "GET /api/flows"); err != nil {
+			return err
+		}
+		var guardado flow
+		leido.json(&guardado)
+		nodos, _ := guardado.Definition["nodes"].(map[string]any)
+		volver, _ := nodos["volver"].(map[string]any)
+		reiniciar, _ := nodos["reiniciar"].(map[string]any)
+		if volver["kind"] != "goto" || volver["mode"] != "start" || volver["message"] != "Volvemos, {{nombre}}" || reiniciar["mode"] != "restart" {
+			return fmt.Errorf("las vueltas guardadas quedaron así: %v, %v", volver, reiniciar)
+		}
+		// El chat de prueba usa lo que se guardó.
+		def = guardado.Definition
 		type sim struct {
 			State struct {
 				NodeID    *string        `json:"nodeId"`
