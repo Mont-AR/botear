@@ -114,7 +114,7 @@ type Options struct {
 const ThinkingBudgetMin = 1024
 
 // anthropicBody arma el pedido a la Messages API con las opciones de la conexión.
-func anthropicBody(model string, maxTokens int, system string, messages []Message, opts Options) map[string]any {
+func anthropicBody(model string, maxTokens int, system string, messages any, opts Options) map[string]any {
 	body := map[string]any{"model": model, "messages": messages}
 	switch opts.Thinking {
 	case "adaptive":
@@ -161,10 +161,23 @@ func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model,
 			body["reasoning_effort"] = opts.Effort
 		}
 	}
+	resp, err := send(ctx, out, p, baseURL, path, key, body)
+	if err != nil {
+		return Answer{}, err
+	}
+	if p.format == "anthropic" {
+		return anthropicText(resp, in.Whole)
+	}
+	return openAIText(resp, in.Whole)
+}
+
+// send manda el pedido al proveedor y devuelve el cuerpo de una respuesta 2xx, o un ProviderError
+// con un mensaje para la interfaz que nunca trae la clave.
+func send(ctx context.Context, out svc.Outbound, p Provider, baseURL, path, key string, body map[string]any) ([]byte, error) {
 	raw, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+path, bytes.NewReader(raw))
 	if err != nil {
-		return Answer{}, &ProviderError{Message: "The connection's URL isn't valid."}
+		return nil, &ProviderError{Message: "The connection's URL isn't valid."}
 	}
 	setHeaders(req, p, key)
 	req.Header.Set("Content-Type", "application/json")
@@ -175,23 +188,20 @@ func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model,
 			err = urlErr.Err
 		}
 		if errors.Is(err, svc.ErrBlockedAddress) {
-			return Answer{}, &ProviderError{Message: "This address isn't allowed."}
+			return nil, &ProviderError{Message: "This address isn't allowed."}
 		}
 		if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
-			return Answer{}, &ProviderError{Message: "The provider took too long to answer. Try again."}
+			return nil, &ProviderError{Message: "The provider took too long to answer. Try again."}
 		}
 		if p.ID == "lmstudio" {
-			return Answer{}, &ProviderError{Message: "LM Studio didn't answer. Check that its local server is running and the URL is right."}
+			return nil, &ProviderError{Message: "LM Studio didn't answer. Check that its local server is running and the URL is right."}
 		}
-		return Answer{}, &ProviderError{Message: "The provider didn't answer. Try again."}
+		return nil, &ProviderError{Message: "The provider didn't answer. Try again."}
 	}
 	if status < 200 || status > 299 {
-		return Answer{}, &ProviderError{Status: status, Message: statusMessage(status, resp, key)}
+		return nil, &ProviderError{Status: status, Message: statusMessage(status, resp, key)}
 	}
-	if p.format == "anthropic" {
-		return anthropicText(resp, in.Whole)
-	}
-	return openAIText(resp, in.Whole)
+	return resp, nil
 }
 
 // setHeaders pone los encabezados comunes y la clave en el lugar que usa cada proveedor.

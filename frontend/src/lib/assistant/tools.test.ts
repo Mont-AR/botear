@@ -1,0 +1,156 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { api } from '../api';
+import { placeNodes } from '../flow';
+import { backend } from '../mock/backend';
+import type { FlowDefinition, Snapshot } from '../types';
+import { runTool, schemaFields, TOOLS, type ToolContext } from './tools';
+
+let snapshot: Snapshot;
+let asked: string[];
+let allow: boolean;
+
+const ctx: ToolContext = {
+  data: () => snapshot,
+  refresh: async () => {
+    snapshot = await api.snapshot();
+  },
+  approve: async (summary) => {
+    asked.push(summary);
+    return allow;
+  },
+};
+
+const draft = {
+  start: 'hola',
+  nodes: {
+    hola: { message: 'Hola, ¿qué buscás?', options: [{ label: 'Tortas', next: 'tortas' }] },
+    tortas: { message: 'Tenemos de chocolate y de limón.', options: [] },
+  },
+};
+
+beforeEach(async () => {
+  backend.reset();
+  asked = [];
+  allow = true;
+  await ctx.refresh();
+});
+
+describe('herramientas del asistente', () => {
+  it('cada herramienta tiene nombre válido y parámetros de objeto', () => {
+    for (const tool of TOOLS) {
+      expect(tool.name).toMatch(/^[a-z_]{1,64}$/);
+      expect(tool.parameters).toMatchObject({ type: 'object' });
+    }
+    expect(TOOLS.map((tool) => tool.name)).not.toContain('delete_flow');
+  });
+
+  it('crea un flujo, le pone posiciones y muestra el enlace', async () => {
+    const outcome = await runTool('create_flow', { name: 'Tortas', definition: draft }, ctx);
+    expect(outcome.isError).toBeFalsy();
+    const { flowId } = JSON.parse(outcome.content);
+    const flow = snapshot.flows.find((item) => item.id === flowId)!;
+    expect(flow.name).toBe('Tortas');
+    expect(flow.definition.nodes.tortas.position).toEqual({ x: 340, y: 0 });
+    expect(outcome.card).toEqual({ kind: 'link', label: 'Open “Tortas”', href: `#/flows/${flowId}` });
+  });
+
+  it('un borrador con problemas no se guarda y vuelve como error', async () => {
+    const before = snapshot.flows.length;
+    const broken = { start: 'hola', nodes: { hola: { message: 'Hola', options: [{ label: 'Ver', next: 'nada' }] } } };
+    const outcome = await runTool('create_flow', { name: 'Roto', definition: broken }, ctx);
+    expect(outcome.isError).toBe(true);
+    expect(JSON.parse(outcome.content)).toMatchObject({ saved: false });
+    await ctx.refresh();
+    expect(snapshot.flows).toHaveLength(before);
+  });
+
+  it('pide el OK antes de cambiar un flujo que usa un bot activo', async () => {
+    allow = false;
+    const original = snapshot.flows.find((flow) => flow.id === 'f-bakery')!;
+    const outcome = await runTool('update_flow', { flowId: 'f-bakery', definition: draft }, ctx);
+    expect(asked).toHaveLength(1);
+    expect(outcome).toMatchObject({ isError: true, note: 'Change not allowed' });
+    await ctx.refresh();
+    expect(snapshot.flows.find((flow) => flow.id === 'f-bakery')!.updatedAt).toBe(original.updatedAt);
+
+    allow = true;
+    expect((await runTool('update_flow', { flowId: 'f-bakery', definition: draft }, ctx)).isError).toBeFalsy();
+    expect(Object.keys(snapshot.flows.find((flow) => flow.id === 'f-bakery')!.definition.nodes)).toEqual(['hola', 'tortas']);
+  });
+
+  it('cambia sin preguntar un flujo que no usa ningún bot activo', async () => {
+    const outcome = await runTool('update_flow', { flowId: 'f-cakes', name: 'Tortas nuevas', definition: draft }, ctx);
+    expect(outcome.isError).toBeFalsy();
+    expect(asked).toHaveLength(0);
+  });
+
+  it('los ejemplos no se cambian', async () => {
+    const outcome = await runTool('update_flow', { flowId: 'ex-salon', definition: draft }, ctx);
+    expect(outcome.isError).toBe(true);
+    expect(outcome.content).toContain('read-only');
+  });
+
+  it('conecta una API sin clave y deja el campo para que la persona la escriba', async () => {
+    const outcome = await runTool('connect_api', { name: 'Stock', baseUrl: 'https://api.example.com', authHeader: 'X-Api-Key' }, ctx);
+    const { connectionId } = JSON.parse(outcome.content);
+    expect(outcome.card).toEqual({ kind: 'key', connectionId, name: 'Stock', header: 'X-Api-Key' });
+    const connection = snapshot.apiConnections.find((item) => item.id === connectionId)!;
+    expect(connection.secretSet).toBe(false);
+
+    // La tarjeta guarda la cabecera y la clave juntas.
+    await api.saveApiConnection(connectionId, { name: 'Stock', baseUrl: connection.baseUrl, authHeader: 'X-Api-Key', secret: 'clave' });
+    await ctx.refresh();
+    expect(snapshot.apiConnections.find((item) => item.id === connectionId)).toMatchObject({ authHeader: 'X-Api-Key', secretSet: true });
+  });
+
+  it('una herramienta que no existe o datos raros vuelven como error, sin lanzar', async () => {
+    expect((await runTool('delete_flow', { flowId: 'f-bakery' }, ctx)).isError).toBe(true);
+    expect((await runTool('create_bot', { name: 'X', flowId: 'f-bakery', service: 'fax' }, ctx)).isError).toBe(true);
+    expect((await runTool('test_flow', { flowId: 'f-bakery', messages: 'hola' }, ctx)).isError).toBe(true);
+  });
+
+  it('prueba un flujo con mensajes', async () => {
+    await runTool('update_flow', { flowId: 'f-cakes', definition: draft }, ctx);
+    const outcome = await runTool('test_flow', { flowId: 'f-cakes', messages: ['Tortas'] }, ctx);
+    const { transcript } = JSON.parse(outcome.content);
+    expect(transcript.filter((line: { from: string }) => line.from === 'bot').map((line: { text: string }) => line.text)).toEqual([
+      'Hola, ¿qué buscás?\n\n1. Tortas',
+      'Tenemos de chocolate y de limón.',
+    ]);
+  });
+});
+
+describe('schemaFields', () => {
+  it('lista los campos como rutas', () => {
+    expect(
+      schemaFields({
+        type: 'object',
+        fields: [
+          { name: 'total', schema: { type: 'number' } },
+          { name: 'items', schema: { type: 'array', items: { type: 'object', fields: [{ name: 'name', schema: { type: 'string' } }] } } },
+        ],
+      }),
+    ).toEqual(['total (number)', 'items[].name (string)']);
+    expect(schemaFields(null)).toEqual([]);
+  });
+});
+
+describe('placeNodes', () => {
+  it('conserva posiciones previas y ordena el resto por columnas', () => {
+    const definition = {
+      start: 'a',
+      nodes: {
+        a: { message: 'A', options: [{ label: 'B', next: 'b' }, { label: 'C', next: 'c' }] },
+        b: { message: 'B', options: [] },
+        c: { message: 'C', options: [] },
+        suelto: { message: 'Suelto', options: [] },
+      },
+    } as unknown as FlowDefinition;
+    const previous = { start: 'a', nodes: { a: { message: 'A', options: [], position: { x: 10, y: 20 } } } } as FlowDefinition;
+    const placed = placeNodes(definition, previous);
+    expect(placed.nodes.a.position).toEqual({ x: 10, y: 20 });
+    expect(placed.nodes.b.position).toEqual({ x: 340, y: 0 });
+    expect(placed.nodes.c.position).toEqual({ x: 340, y: 200 });
+    expect(placed.nodes.suelto.position).toEqual({ x: 680, y: 0 });
+  });
+});

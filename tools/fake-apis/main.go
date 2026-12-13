@@ -48,13 +48,70 @@ func (s *state) record(r *http.Request, extra map[string]string) {
 
 type chatMessage struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content string `json:"-"`
+	// Blocks son los bloques de Claude (tool_use, tool_result) cuando el contenido es una lista.
+	Blocks []map[string]any `json:"-"`
+}
+
+func (m *chatMessage) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	m.Role = raw.Role
+	if json.Unmarshal(raw.Content, &m.Content) == nil {
+		return nil
+	}
+	if err := json.Unmarshal(raw.Content, &m.Blocks); err != nil && len(raw.Content) > 0 && string(raw.Content) != "null" {
+		return err
+	}
+	for _, block := range m.Blocks {
+		switch block["type"] {
+		case "text":
+			m.Content, _ = block["text"].(string)
+		case "tool_result":
+			m.Content, _ = block["content"].(string)
+		}
+	}
+	return nil
 }
 
 type chatRequest struct {
-	Model    string        `json:"model"`
-	System   string        `json:"system"`
-	Messages []chatMessage `json:"messages"`
+	Model    string           `json:"model"`
+	System   string           `json:"system"`
+	Messages []chatMessage    `json:"messages"`
+	Tools    []map[string]any `json:"tools"`
+}
+
+// toolName devuelve el nombre de la primera herramienta, en la forma de Claude o de OpenAI.
+func (in chatRequest) toolName() string {
+	if len(in.Tools) == 0 {
+		return ""
+	}
+	if fn, ok := in.Tools[0]["function"].(map[string]any); ok {
+		name, _ := fn["name"].(string)
+		return name
+	}
+	name, _ := in.Tools[0]["name"].(string)
+	return name
+}
+
+// toolTurn: con herramientas, el "modelo" llama a la primera y, cuando recibe el
+// resultado, contesta con él. Devuelve "" en el primer caso.
+func toolTurn(in chatRequest) (string, bool) {
+	last := in.Messages[len(in.Messages)-1]
+	for _, block := range last.Blocks {
+		if block["type"] == "tool_result" {
+			return "Listo. La herramienta dijo: " + last.Content, true
+		}
+	}
+	if last.Role == "tool" {
+		return "Listo. La herramienta dijo: " + last.Content, true
+	}
+	return "", false
 }
 
 // readChat lee el pedido de un modelo. En la forma de OpenAI, la instrucción del
@@ -144,6 +201,21 @@ func (s *state) anthropic(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusUnauthorized, map[string]any{"type": "error", "error": map[string]string{"type": "authentication_error", "message": "invalid x-api-key"}})
 	case r.Header.Get("anthropic-version") == "" || !ok:
 		reply(w, http.StatusBadRequest, map[string]any{"type": "error", "error": map[string]string{"type": "invalid_request_error", "message": "bad request"}})
+	case in.toolName() != "":
+		if text, done := toolTurn(in); done {
+			reply(w, http.StatusOK, map[string]any{
+				"type": "message", "role": "assistant", "model": in.Model, "stop_reason": "end_turn",
+				"content": []map[string]any{{"type": "text", "text": text}},
+			})
+			return
+		}
+		reply(w, http.StatusOK, map[string]any{
+			"type": "message", "role": "assistant", "model": in.Model, "stop_reason": "tool_use",
+			"content": []map[string]any{
+				{"type": "text", "text": "Voy a mirar."},
+				{"type": "tool_use", "id": "toolu_fake_1", "name": in.toolName(), "input": map[string]any{}},
+			},
+		})
 	default:
 		reply(w, http.StatusOK, map[string]any{
 			"type": "message", "role": "assistant", "model": in.Model, "stop_reason": "end_turn",
@@ -160,6 +232,21 @@ func (s *state) openai(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"message": "Incorrect API key provided."}})
 	case !ok:
 		reply(w, http.StatusBadRequest, map[string]any{"error": map[string]string{"message": "bad request"}})
+	case in.toolName() != "":
+		if text, done := toolTurn(in); done {
+			reply(w, http.StatusOK, map[string]any{
+				"object": "chat.completion", "model": in.Model,
+				"choices": []map[string]any{{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": text}}},
+			})
+			return
+		}
+		reply(w, http.StatusOK, map[string]any{
+			"object": "chat.completion", "model": in.Model,
+			"choices": []map[string]any{{"index": 0, "finish_reason": "tool_calls", "message": map[string]any{
+				"role": "assistant", "content": nil,
+				"tool_calls": []map[string]any{{"id": "call_fake_1", "type": "function", "function": map[string]string{"name": in.toolName(), "arguments": "{}"}}},
+			}}},
+		})
 	default:
 		reply(w, http.StatusOK, map[string]any{
 			"object": "chat.completion", "model": in.Model,

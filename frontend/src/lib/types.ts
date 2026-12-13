@@ -350,3 +350,28 @@ export interface ApiToken {
   /** null: no vence. */
   expiresAt: string | null;
 }
+
+/** Una herramienta que pide el asistente. `invalid`: los argumentos no eran un objeto JSON. */
+export interface AssistantToolCall {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  invalid?: boolean;
+}
+
+/**
+ * Un turno de la charla del asistente como la lee el modelo. `raw` es lo que devolvió el
+ * proveedor en un turno del asistente y vuelve tal cual (el pensamiento entre herramientas).
+ */
+export type AssistantMessage =
+  | { role: 'user'; content: string }
+  | { role: 'assistant'; content: string; toolCalls: AssistantToolCall[]; raw?: unknown }
+  | { role: 'tool'; toolCallId: string; content: string; isError?: boolean };
+
+/** Respuesta de `POST /api/ai-connections/:id/chat`. */
+export interface AssistantTurn {
+  text: string;
+  toolCalls: AssistantToolCall[];
+  raw?: unknown;
+  cut?: boolean;
+}

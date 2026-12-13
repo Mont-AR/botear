@@ -73,6 +73,7 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("DELETE /v1/ai-connections/{id}", svc.Authed(a.delete))
 	mux.HandleFunc("POST /v1/ai-connections/{id}/test", svc.Authed(a.test))
 	mux.HandleFunc("POST /v1/ai-connections/models", svc.Authed(a.models))
+	mux.HandleFunc("POST /v1/ai-connections/{id}/chat", svc.Authed(a.chat))
 	mux.HandleFunc("GET /internal/orgs/{org}/ai-connections", a.internalList)
 	mux.HandleFunc("POST /internal/orgs/{org}/ai-connections/{id}/complete", a.complete)
 	return mux
@@ -344,11 +345,19 @@ func (a *App) run(ctx context.Context, c Connection, in CompleteRequest) (Answer
 	text, err := Complete(ctx, a.Outbound, p, c.BaseURL, c.Model, key, opts, in)
 	var pe *ProviderError
 	if errors.As(err, &pe) {
-		slog.Warn("ai: el proveedor falló", "connection", c.ID, "provider", c.Provider, "status", pe.Status, "error", pe.Message)
+		logProviderError(c, pe)
 	} else if err == nil {
-		slog.Info("ai: respuesta", "connection", c.ID, "provider", c.Provider, "ms", time.Since(start).Milliseconds())
+		logAnswer(c, start, "respuesta")
 	}
 	return text, err
+}
+
+func logProviderError(c Connection, pe *ProviderError) {
+	slog.Warn("ai: el proveedor falló", "connection", c.ID, "provider", c.Provider, "status", pe.Status, "error", pe.Message)
+}
+
+func logAnswer(c Connection, start time.Time, what string) {
+	slog.Info("ai: "+what, "connection", c.ID, "provider", c.Provider, "ms", time.Since(start).Milliseconds())
 }
 
 // test pide una respuesta corta para saber si la clave, el modelo y la URL andan. Gasta pocos tokens.

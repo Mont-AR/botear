@@ -142,3 +142,51 @@ export function previewSteps(definition: FlowDefinition): FlowPreviewStep[] {
     return { id, kind: node.kind === 'ai' ? 'ai' : 'message', text: node.message, exits, handoff: node.kind !== 'ai' && !!node.handoff };
   });
 }
+
+/**
+ * Pone posición a los pasos que no tienen: la del mismo paso en `previous`, si existe, o una
+ * columna por distancia al inicio, como el servicio de flujos con los borradores de la IA.
+ */
+export function placeNodes(definition: FlowDefinition, previous?: FlowDefinition | null): FlowDefinition {
+  const nodes = { ...definition.nodes };
+  const column = new Map<string, number>();
+  const queue: string[] = [];
+  if (nodes[definition.start]) {
+    column.set(definition.start, 0);
+    queue.push(definition.start);
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const id = queue[i];
+    for (const port of flowPorts(nodes[id])) {
+      if (port.next && nodes[port.next] && !column.has(port.next)) {
+        column.set(port.next, column.get(id)! + 1);
+        queue.push(port.next);
+      }
+    }
+  }
+  const last = Math.max(0, ...column.values());
+  for (const id of Object.keys(nodes).sort()) {
+    if (!column.has(id)) {
+      column.set(id, last + 1);
+      queue.push(id);
+    }
+  }
+  const taken = new Set<string>();
+  const has = (node: FlowNode) => node.position && Number.isFinite(node.position.x) && Number.isFinite(node.position.y);
+  for (const [id, node] of Object.entries(nodes)) {
+    const before = previous?.nodes[id];
+    if (!has(node) && before && has(before)) nodes[id] = { ...node, position: before.position };
+    if (has(nodes[id])) taken.add(`${nodes[id].position.x},${nodes[id].position.y}`);
+  }
+  const rows = new Map<number, number>();
+  for (const id of queue) {
+    if (has(nodes[id])) continue;
+    const c = column.get(id)!;
+    let row = rows.get(c) ?? 0;
+    while (taken.has(`${c * 340},${row * 200}`)) row++;
+    taken.add(`${c * 340},${row * 200}`);
+    nodes[id] = { ...nodes[id], position: { x: c * 340, y: row * 200 } };
+    rows.set(c, row + 1);
+  }
+  return { ...definition, nodes };
+}
