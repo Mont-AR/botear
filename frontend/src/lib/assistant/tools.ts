@@ -161,17 +161,24 @@ function readDefinition(input: Input, previous?: FlowDefinition | null): FlowDef
   for (const [id, node] of Object.entries(nodes)) {
     if (!node || typeof node !== 'object' || Array.isArray(node)) throw new ToolInputError(`Step "${id}" must be an object.`);
   }
-  const cleaned: Record<string, FlowNode> = {};
-  for (const [id, node] of Object.entries(nodes as Record<string, FlowNode & { position?: unknown }>)) {
-    const { position, ...rest } = node;
-    const valid =
-      position && typeof position === 'object' && Number.isFinite((position as { x: unknown }).x) && Number.isFinite((position as { y: unknown }).y);
-    cleaned[id] = (valid ? { ...rest, position } : rest) as FlowNode;
+  for (const [id, node] of Object.entries(nodes as Record<string, { options?: unknown }>)) {
+    const { options } = node;
+    if (options !== undefined && (!Array.isArray(options) || options.some((option) => !option || typeof option !== 'object' || Array.isArray(option)))) {
+      throw new ToolInputError(`Step "${id}": "options" must be a list of {"label", "next"}.`);
+    }
   }
-  return normalizeDefinition(placeNodes({ start, nodes: cleaned }, previous));
+  // Primero se completan los campos que faltan (un paso sin options, por ejemplo); las
+  // posiciones que no sirven se sacan para que placeNodes las ubique.
+  const normalized = normalizeDefinition({ start, nodes: nodes as Record<string, FlowNode> });
+  const cleaned: Record<string, FlowNode> = {};
+  for (const [id, node] of Object.entries(normalized.nodes)) {
+    const original = (nodes as Record<string, { position?: unknown }>)[id].position as { x?: unknown; y?: unknown } | undefined;
+    const valid = !!original && typeof original === 'object' && Number.isFinite(original.x) && Number.isFinite(original.y);
+    cleaned[id] = valid ? node : ({ ...node, position: undefined } as unknown as FlowNode);
+  }
+  return placeNodes({ start, nodes: cleaned }, previous);
 }
 
-/** El flujo como lo lee el modelo: sin las posiciones del editor. */
 function sameServer(url: string, baseUrl: string): boolean {
   try {
     const a = new URL(url);
@@ -182,6 +189,7 @@ function sameServer(url: string, baseUrl: string): boolean {
   }
 }
 
+/** El flujo como lo lee el modelo: sin las posiciones del editor. */
 function withoutPositions(definition: FlowDefinition) {
   const nodes: Record<string, unknown> = {};
   for (const [id, { position: _position, ...node }] of Object.entries(definition.nodes)) nodes[id] = node;
@@ -327,6 +335,12 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
         const names = active.map((bot) => `“${bot.name}”`).join(', ');
         const allowed = await ctx.approve(`Save changes to the flow “${flow.name}”? ${names} ${active.length === 1 ? 'uses it and is' : 'use it and are'} active, so contacts get the new version right away.`);
         if (!allowed) return { content: "The person didn't allow this change. Nothing was saved.", isError: true, note: 'Change not allowed' };
+        // Mientras esperaba el OK, la persona pudo cambiar el flujo: no se pisan sus cambios.
+        await ctx.refresh();
+        const now = ctx.data().flows.find((item) => item.id === flow.id);
+        if (!now || now.updatedAt !== flow.updatedAt) {
+          return { content: 'The flow changed while you waited for the OK. Nothing was saved. Call get_flow and make your change on the new version.', isError: true, note: 'The flow changed meanwhile' };
+        }
       }
       await api.saveFlow(flow.id, { name: flowName, definition });
       await ctx.refresh();
@@ -368,8 +382,8 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
       if (authHeader && !/^[A-Za-z0-9-]{1,64}$/.test(authHeader)) {
         throw new ToolInputError('"authHeader" can only have letters, numbers, and hyphens.');
       }
-      // La cabecera se guarda junto con la clave, cuando la persona la escribe en la tarjeta.
-      const created = await api.saveApiConnection(null, { name: connectionName, baseUrl, authHeader: '', secret: '' });
+      // La conexión queda con su cabecera y sin clave: la persona la escribe en la tarjeta.
+      const created = await api.saveApiConnection(null, { name: connectionName, baseUrl, authHeader, secret: '' });
       await ctx.refresh();
       const card: AssistantCard | undefined = authHeader
         ? { kind: 'key', connectionId: created.id, name: connectionName, header: authHeader }

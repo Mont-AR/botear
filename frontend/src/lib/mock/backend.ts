@@ -138,7 +138,6 @@ function apiConnectionInput(input: { name: string; baseUrl: string; authHeader: 
     throw new ApiError('invalid', 'The header name can only have letters, numbers, and hyphens.');
   }
   const hasSecret = hadSecret || !!input.secret.trim();
-  if (authHeader && !hasSecret) throw new ApiError('invalid', 'Enter the secret for that header.');
   if (!authHeader && input.secret.trim()) throw new ApiError('invalid', 'Enter the header that carries the secret.');
   return { name, baseUrl, authHeader, secretSet: !!authHeader && hasSecret };
 }

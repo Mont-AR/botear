@@ -79,6 +79,32 @@ describe('herramientas del asistente', () => {
     expect(Object.keys(snapshot.flows.find((flow) => flow.id === 'f-bakery')!.definition.nodes)).toEqual(['hola', 'tortas']);
   });
 
+  it('si el flujo cambió mientras esperaba el OK, no lo pisa', async () => {
+    const original = snapshot.flows.find((flow) => flow.id === 'f-bakery')!;
+    const approve = ctx.approve;
+    ctx.approve = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await api.saveFlow('f-bakery', { name: 'Cambiado por la persona', definition: original.definition });
+      return true;
+    };
+    try {
+      const outcome = await runTool('update_flow', { flowId: 'f-bakery', definition: draft }, ctx);
+      expect(outcome).toMatchObject({ isError: true, note: 'The flow changed meanwhile' });
+    } finally {
+      ctx.approve = approve;
+    }
+    expect(snapshot.flows.find((flow) => flow.id === 'f-bakery')!.name).toBe('Cambiado por la persona');
+  });
+
+  it('acepta pasos sin options y avisa si options no es una lista', async () => {
+    const sinOpciones = { start: 'hola', nodes: { hola: { message: 'Hola', options: [{ label: 'Chau', next: 'fin' }] }, fin: { message: 'Chau' } } };
+    expect((await runTool('create_flow', { name: 'Corto', definition: sinOpciones }, ctx)).isError).toBeFalsy();
+    const mal = { start: 'hola', nodes: { hola: { message: 'Hola', options: 'ninguna' } } };
+    const outcome = await runTool('create_flow', { name: 'Mal', definition: mal }, ctx);
+    expect(outcome.isError).toBe(true);
+    expect(outcome.content).toContain('"options" must be a list');
+  });
+
   it('cambia sin preguntar un flujo que no usa ningún bot activo', async () => {
     const outcome = await runTool('update_flow', { flowId: 'f-cakes', name: 'Tortas nuevas', definition: draft }, ctx);
     expect(outcome.isError).toBeFalsy();
@@ -96,7 +122,10 @@ describe('herramientas del asistente', () => {
     const { connectionId } = JSON.parse(outcome.content);
     expect(outcome.card).toEqual({ kind: 'key', connectionId, name: 'Stock', header: 'X-Api-Key' });
     const connection = snapshot.apiConnections.find((item) => item.id === connectionId)!;
-    expect(connection.secretSet).toBe(false);
+    expect(connection).toMatchObject({ authHeader: 'X-Api-Key', secretSet: false });
+    // Mientras falta la clave, el resumen lo dice.
+    const overview = JSON.parse((await runTool('get_overview', {}, ctx)).content);
+    expect(overview.apiConnections.find((item: { id: string }) => item.id === connectionId).key).toContain('missing');
 
     // La tarjeta guarda la cabecera y la clave juntas.
     await api.saveApiConnection(connectionId, { name: 'Stock', baseUrl: connection.baseUrl, authHeader: 'X-Api-Key', secret: 'clave' });

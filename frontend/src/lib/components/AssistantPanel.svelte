@@ -17,7 +17,11 @@
 
   const connections = $derived(store.data.aiConnections);
   const onFlow = $derived(router.segments[0] === 'flows' && !!router.segments[1]);
-  const lastError = $derived(assistant.entries.filter((entry) => entry.kind === 'error').at(-1)?.id ?? null);
+  // "Try again" solo en un error que es lo último de la charla.
+  const lastError = $derived.by(() => {
+    const last = assistant.entries[assistant.entries.length - 1];
+    return last?.kind === 'error' ? last.id : null;
+  });
 
   const greeting = $derived.by(() => {
     if (store.data.apiConnections.length === 0) {
@@ -52,6 +56,14 @@
       send();
     }
   }
+
+  const hostOf = (url: string) => {
+    try {
+      return new URL(url).host;
+    } catch {
+      return url;
+    }
+  };
 
   async function saveKey(entryId: number) {
     savingKey = entryId;
@@ -114,9 +126,12 @@
         {:else if entry.done}
           <p class="step"><KeyRound size={13} />Key saved for “{card.name}”.</p>
         {:else}
+          {@const target = store.data.apiConnections.find((item) => item.id === card.connectionId)}
           <form class="key" onsubmit={(event) => { event.preventDefault(); void saveKey(entry.id); }}>
             <label for={`key-${entry.id}`}><KeyRound size={14} />Key for “{card.name}”</label>
-            <p class="hint">It's saved encrypted in Botear and sent in the {card.header} header. The assistant never sees it.</p>
+            <p class="hint">
+              It goes only to <strong>{target ? hostOf(target.baseUrl) : 'this connection'}</strong>, in the {target?.authHeader || card.header} header. It's saved encrypted in Botear and the assistant never sees it.
+            </p>
             <div class="row">
               <input id={`key-${entry.id}`} type="password" autocomplete="off" spellcheck="false" bind:value={keys[entry.id]} />
               <button class="btn small primary" disabled={!keys[entry.id]?.trim() || savingKey === entry.id}>Save</button>

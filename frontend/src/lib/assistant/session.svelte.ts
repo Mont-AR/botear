@@ -19,7 +19,6 @@ type NewEntry = AssistantEntry extends infer E ? (E extends unknown ? Omit<E, 'i
 
 /** Vueltas con herramientas por cada mensaje, para que el asistente no siga sin fin. */
 export const MAX_ROUNDS = 25;
-/** El servicio acepta hasta 1 MB y 400 mensajes por turno: se corta antes. */
 /** El servicio acepta pedidos de hasta 1 MB; queda lugar para la instrucción, las herramientas y un resultado más. */
 export const MAX_REQUEST_BYTES = 1 << 20;
 const MARGIN_BYTES = 120_000;
@@ -190,6 +189,7 @@ class AssistantSession {
   /** Vuelve a pedir el turno que falló. La conversación no cambió. */
   async retry(): Promise<void> {
     if (this.running || this.wire.length === 0 || this.wire[this.wire.length - 1].role === 'assistant') return;
+    if (this.entries[this.entries.length - 1]?.kind !== 'error') return;
     this.entries = this.entries.filter((entry) => entry.kind !== 'error');
     await this.loop();
   }
