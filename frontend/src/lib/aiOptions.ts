@@ -18,13 +18,13 @@ export const EFFORT_LABELS: Record<Exclude<AiEffort, ''>, string> = {
 export const ANTHROPIC_EFFORTS: Exclude<AiEffort, ''>[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const OPENAI_EFFORTS: Exclude<AiEffort, ''>[] = ['low', 'medium', 'high'];
 
-/** Fable, Mythos y Opus 5.5 no permiten apagar el pensamiento. */
 /** Saca el prefijo que algunas pasarelas ponen al nombre (us.anthropic.claude-…, anthropic/claude-…). */
 const family = (model: string) => {
   const at = model.indexOf('claude-');
   return at >= 0 ? model.slice(at) : model;
 };
 
+/** Fable, Mythos y Opus 5.5 no permiten apagar el pensamiento. */
 export const alwaysThinks = (model: string) => {
   const name = family(model);
   return name.startsWith('claude-fable-') || name.startsWith('claude-mythos-') || name.startsWith('claude-opus-5-5');

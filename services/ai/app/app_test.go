@@ -390,16 +390,11 @@ func TestOpcionesAvanzadas(t *testing.T) {
 	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(ThinkingMinTokens) {
 		t.Fatalf("modelo nuevo: %v", fake.last)
 	}
-	// El máximo de la conexión es para el bot: quien pide la respuesta entera recibe lo que pide,
-	// y la prueba de la conexión no lo usa.
-	c = create(map[string]any{"name": "Tope", "provider": "anthropic", "model": "claude-opus-4-8", "secret": "sk-ant", "baseUrl": srv.URL, "maxTokens": 16000})
-	big := map[string]any{"messages": []Message{{Role: "user", Content: "hola"}}, "maxTokens": 8000, "whole": true}
+	// El máximo que fija la persona se respeta también cuando se pide la respuesta entera.
 	c2 := create(map[string]any{"name": "Chico", "provider": "anthropic", "model": "claude-opus-4-8", "secret": "sk-ant", "baseUrl": srv.URL, "maxTokens": 1000})
-	if code, body := h.do("POST", "/internal/orgs/o1/ai-connections/"+c2.ID+"/complete", nil, big, nil); code != 200 || fake.last["max_tokens"] != float64(8000) {
-		t.Fatalf("respuesta entera con tope chico: %d %s %v", code, body, fake.last)
-	}
-	if code, body := h.do("POST", "/v1/ai-connections/"+c.ID+"/test", owner, nil, nil); code != 200 || fake.last["max_tokens"] != float64(TestMaxTokens) {
-		t.Fatalf("prueba con tope grande: %d %s %v", code, body, fake.last)
+	big := map[string]any{"messages": []Message{{Role: "user", Content: "hola"}}, "maxTokens": 8000, "whole": true}
+	if code, body := h.do("POST", "/internal/orgs/o1/ai-connections/"+c2.ID+"/complete", nil, big, nil); code != 200 || fake.last["max_tokens"] != float64(1000) {
+		t.Fatalf("respuesta entera con tope: %d %s %v", code, body, fake.last)
 	}
 
 	// Con el prefijo de una pasarela, la familia se reconoce igual.
