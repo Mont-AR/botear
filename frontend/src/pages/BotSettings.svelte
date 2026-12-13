@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { api } from '../lib/api';
   import Modal from '../lib/components/Modal.svelte';
+  import Combobox from '../lib/components/Combobox.svelte';
   import { router } from '../lib/router.svelte';
   import { REAL_API } from '../lib/config';
   import { CONNECTION_LABELS, SERVICES } from '../lib/services';
@@ -102,11 +103,7 @@
         <label class="row">
           <span class="row-text">Flow</span>
           <span class="row-control">
-            <select bind:value={flowId}>
-              {#each flows as flow (flow.id)}
-                <option value={flow.id}>{flow.name}</option>
-              {/each}
-            </select>
+            <Combobox bind:value={flowId} options={flows.map((flow) => ({ value: flow.id, label: flow.name }))} />
           </span>
         </label>
         <label class="row">

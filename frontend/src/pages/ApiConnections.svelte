@@ -3,6 +3,7 @@
   import { DEMO_OPENAPI, api } from '../lib/api';
   import { schemaExample, schemaFields, schemaSummary } from '../lib/apiSchema';
   import Modal from '../lib/components/Modal.svelte';
+  import Combobox from '../lib/components/Combobox.svelte';
   import { store } from '../lib/store.svelte';
   import type { ApiConnection, ApiEndpoint } from '../lib/types';
 
@@ -244,10 +245,7 @@
     <div class="method-path">
       <label class="field">
         Method
-        <select bind:value={endpointDraft.method}>
-          <option>GET</option>
-          <option>POST</option>
-        </select>
+        <Combobox bind:value={endpointDraft.method} options={[{ value: 'GET', label: 'GET' }, { value: 'POST', label: 'POST' }]} />
       </label>
       <label class="field">
         Path

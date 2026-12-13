@@ -2,6 +2,7 @@
   import { REAL_API } from '../lib/config';
   import { api } from '../lib/api';
   import Modal from '../lib/components/Modal.svelte';
+  import Combobox from '../lib/components/Combobox.svelte';
   import { store } from '../lib/store.svelte';
   import { AI_PROVIDERS, type AiConnection, type AiProviderId } from '../lib/types';
 
@@ -107,11 +108,7 @@
     </label>
     <label class="field">
       Provider
-      <select bind:value={draft.provider}>
-        {#each AI_PROVIDERS as item (item.id)}
-          <option value={item.id}>{item.name}</option>
-        {/each}
-      </select>
+      <Combobox bind:value={draft.provider} options={AI_PROVIDERS.map((item) => ({ value: item.id, label: item.name }))} />
     </label>
     <label class="field">
       Model
