@@ -303,8 +303,12 @@ func tidyDraft(flow json.RawMessage, connectionID string, previous json.RawMessa
 			node["position"] = p
 		}
 		if node["kind"] == "goto" {
-			delete(node, "connectionId")
-			delete(node, "options")
+			// Solo sus campos: un "saveAs" o unas opciones de más no harían nada en el motor.
+			for key := range node {
+				if key != "kind" && key != "mode" && key != "message" && key != "position" {
+					delete(node, key)
+				}
+			}
 		} else if node["kind"] != "api" {
 			if _, ok := node["options"]; !ok {
 				node["options"] = []any{}

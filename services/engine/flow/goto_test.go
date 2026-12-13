@@ -35,6 +35,13 @@ func TestGotoValidation(t *testing.T) {
 	if !contains(messages(Validate(gotoFlow(GotoStart, "Chau {{apodo}}"))), "apodo") {
 		t.Fatal("expected a variable issue")
 	}
+	withSave := gotoFlow(GotoStart, "Chau {{x}}")
+	g := withSave.Nodes["volver"]
+	g.SaveAs = "x"
+	withSave.Nodes["volver"] = g
+	if !contains(messages(Validate(withSave)), "“x”") {
+		t.Fatal("a go back step saves nothing")
+	}
 	def := gotoFlow(GotoStart, "")
 	def.Start = "volver"
 	if !contains(messages(Validate(def)), "start with a message") {

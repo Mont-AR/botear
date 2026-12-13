@@ -126,7 +126,8 @@ func Validate(def Definition) []Issue {
 	ids := make([]string, 0, len(def.Nodes))
 	for id, n := range def.Nodes {
 		ids = append(ids, id)
-		if n.SaveAs != "" {
+		// Una vuelta al inicio no guarda nada, aunque traiga saveAs.
+		if n.SaveAs != "" && !n.IsGoto() {
 			saved[n.SaveAs] = true
 		}
 	}

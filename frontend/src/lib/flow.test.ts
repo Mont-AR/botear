@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { flowPorts, goesBack, normalizeDefinition, previewSteps, stepDepths } from './flow';
+import { backExits, flowPorts, normalizeDefinition, previewSteps } from './flow';
 import type { FlowDefinition } from './types';
 
 const position = { x: 0, y: 0 };
@@ -72,13 +72,20 @@ describe('vuelta al inicio y salidas que vuelven atrás', () => {
     },
   };
 
-  it('marca como vuelta atrás las salidas a un paso igual o más cerca del inicio', () => {
-    const depths = stepDepths(definition);
-    expect(goesBack(depths, 'menu', 'inicio')).toBe(true);
-    expect(goesBack(depths, 'menu', 'menu')).toBe(true);
-    expect(goesBack(depths, 'mas', 'menu')).toBe(true);
-    expect(goesBack(depths, 'menu', 'mas')).toBe(false);
-    expect(goesBack(depths, 'menu', 'reiniciar')).toBe(false);
+  it('marca las salidas al inicio y a un paso del camino recorrido, no las que se juntan', () => {
+    expect([...backExits(definition)].sort()).toEqual(['mas:opt-0', 'menu:opt-0', 'menu:opt-1']);
+    // Dos caminos que llegan al mismo paso, o un hermano que lleva a otro, van hacia adelante.
+    const merge: FlowDefinition = {
+      start: 'inicio',
+      nodes: {
+        inicio: { message: 'Hola', options: [{ label: 'A', next: 'a' }, { label: 'Gracias', next: 'gracias' }], position },
+        a: { message: 'A', options: [{ label: 'Confirmar', next: 'confirmar' }, { label: 'B', next: 'b' }], position },
+        b: { message: 'B', options: [], position },
+        confirmar: { message: 'Ok', options: [{ label: 'Fin', next: 'gracias' }, { label: 'B', next: 'b' }], position },
+        gracias: { message: 'Gracias', options: [], position },
+      },
+    };
+    expect(backExits(merge).size).toBe(0);
   });
 
   it('una vuelta al inicio no tiene salidas y se resume con su modo', () => {

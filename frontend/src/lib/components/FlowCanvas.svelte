@@ -9,7 +9,7 @@
     type Node,
   } from '@xyflow/svelte';
   import { untrack } from 'svelte';
-  import { flowPorts, goesBack, gotoLabel, stepDepths } from '../flow';
+  import { backExits, flowPorts, gotoLabel } from '../flow';
   import type { AiConnection, ApiConnection, FlowDefinition, FlowIssue, FlowNode } from '../types';
   import FlowNodeCard, { type FlowNodeData, type FlowPort } from './FlowNodeCard.svelte';
 
@@ -84,13 +84,12 @@
 
   // Las salidas que vuelven al inicio no llevan línea (cruzaría todo el lienzo): la salida se
   // marca con el color del inicio. Las que vuelven a otro paso anterior van punteadas.
-  const depths = $derived(stepDepths(definition));
+  const back = $derived(backExits(definition));
 
   function ports(id: string, node: FlowNode): FlowPort[] {
     return flowPorts(node).map((port) => {
-      if (!port.next || !definition.nodes[port.next]) return port;
-      if (port.next === definition.start) return { ...port, back: 'start' };
-      return goesBack(depths, id, port.next) ? { ...port, back: 'step' } : port;
+      if (!back.has(`${id}:${port.id}`)) return port;
+      return { ...port, back: port.next === definition.start ? 'start' : 'step' };
     });
   }
 
@@ -109,6 +108,8 @@
         isStart: id === definition.start,
         active: id === activeId,
         issueCount: issues.filter((issue) => issue.nodeId === id).length,
+        // Las salidas al inicio no tienen línea que borrar: se desconectan desde su marca.
+        ondisconnect: readonly ? undefined : (portId: string) => ondeleteitems([], [{ nodeId: id, portId }]),
       },
     }));
   }

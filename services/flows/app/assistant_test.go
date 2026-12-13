@@ -203,7 +203,7 @@ func TestAsistenteArmaVueltaAlInicio(t *testing.T) {
 		system = req.System
 		return `{"reply":"Listo","name":"Menú","flow":{"start":"inicio","nodes":{
 			"inicio":{"message":"Hola","options":[{"label":"Empezar de nuevo","next":"reiniciar"}]},
-			"reiniciar":{"kind":"goto","mode":"restart","message":"Empezamos de cero","connectionId":"x","options":[]}}}}`, nil
+			"reiniciar":{"kind":"goto","mode":"restart","message":"Empezamos de cero","connectionId":"x","options":[],"saveAs":"x","handoff":true}}}}`, nil
 	}
 	var out assistantReply
 	if code := h.do("POST", "/v1/flows/assistant", owner, map[string]any{"connectionId": "ai_ok", "messages": user("Un menú que se pueda reiniciar")}, &out); code != 200 {
@@ -219,7 +219,7 @@ func TestAsistenteArmaVueltaAlInicio(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := def.Nodes["reiniciar"]
-	if g["mode"] != "restart" || g["connectionId"] != nil || g["options"] != nil || g["position"] == nil {
+	if len(g) != 4 || g["mode"] != "restart" || g["message"] != "Empezamos de cero" || g["position"] == nil {
 		t.Fatalf("vuelta al inicio: %v", g)
 	}
 }

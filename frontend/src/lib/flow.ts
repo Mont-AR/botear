@@ -127,30 +127,39 @@ export const newGotoNode = (position: FlowNode['position'], mode: 'start' | 'res
 export const gotoLabel = (mode: string) => (mode === 'restart' ? 'Start over' : 'Back to start');
 
 /**
- * Distancia de cada paso al inicio, contando salidas. Una salida que lleva a un paso a la misma
- * distancia o más cerca del inicio vuelve atrás: el lienzo la marca en lugar de tirar una línea larga.
+ * Salidas que vuelven atrás: las que llevan al inicio o a un paso por el que ya pasó el camino
+ * desde el inicio (recorriendo en profundidad, en el orden de las salidas). Un paso al que se
+ * llega por dos caminos no cuenta como vuelta. El lienzo las marca en lugar de tirar una línea larga.
+ * Devuelve las claves `paso:salida`.
  */
-export function stepDepths(definition: FlowDefinition): Map<string, number> {
-  const depth = new Map<string, number>();
-  if (!definition.nodes[definition.start]) return depth;
-  depth.set(definition.start, 0);
-  const queue = [definition.start];
-  for (let i = 0; i < queue.length; i++) {
-    for (const port of flowPorts(definition.nodes[queue[i]])) {
-      if (port.next && definition.nodes[port.next] && !depth.has(port.next)) {
-        depth.set(port.next, depth.get(queue[i])! + 1);
-        queue.push(port.next);
-      }
+export function backExits(definition: FlowDefinition): Set<string> {
+  const back = new Set<string>();
+  const { nodes, start } = definition;
+  for (const [id, node] of Object.entries(nodes)) {
+    for (const port of flowPorts(node)) if (port.next === start && nodes[start]) back.add(`${id}:${port.id}`);
+  }
+  if (!nodes[start]) return back;
+  const done = new Set<string>();
+  const onPath = new Set<string>([start]);
+  const stack = [{ id: start, ports: flowPorts(nodes[start]), next: 0 }];
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    if (top.next >= top.ports.length) {
+      stack.pop();
+      onPath.delete(top.id);
+      done.add(top.id);
+      continue;
+    }
+    const port = top.ports[top.next++];
+    const target = port.next;
+    if (!target || !nodes[target]) continue;
+    if (onPath.has(target)) back.add(`${top.id}:${port.id}`);
+    else if (!done.has(target)) {
+      onPath.add(target);
+      stack.push({ id: target, ports: flowPorts(nodes[target]), next: 0 });
     }
   }
-  return depth;
-}
-
-/** Si la salida de `from` hacia `to` vuelve a un paso anterior (o al mismo). */
-export function goesBack(depths: Map<string, number>, from: string, to: string): boolean {
-  const a = depths.get(from);
-  const b = depths.get(to);
-  return a !== undefined && b !== undefined && b <= a;
+  return back;
 }
 
 /** Un paso del flujo tal como se resume en la vista previa de la IA. */

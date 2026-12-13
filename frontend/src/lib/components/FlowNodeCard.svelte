@@ -22,6 +22,8 @@
     isStart: boolean;
     active: boolean;
     issueCount: number;
+    /** Desconecta una salida que va al inicio, que no tiene línea en el lienzo. */
+    ondisconnect?: (portId: string) => void;
   };
 </script>
 
@@ -63,7 +65,20 @@
         <li class:loose={!port.next} class:to-start={port.back === 'start'}>
           <span>{port.id.startsWith('opt-') ? `${index + 1}. ` : ''}{port.label}</span>
           {#if port.back === 'start'}
-            <span class="back" title="Goes back to the start step">↩ Start</span>
+            <span class="back" title="Goes back to the start step">
+              ↩ Start
+              {#if data.ondisconnect}
+                <button
+                  class="nodrag unlink"
+                  aria-label={`Disconnect “${port.label}” from the start`}
+                  title="Disconnect"
+                  onclick={(event) => {
+                    event.stopPropagation();
+                    data.ondisconnect?.(port.id);
+                  }}>✕</button
+                >
+              {/if}
+            </span>
           {:else if port.back === 'step'}
             <span class="back step" title="Goes back to an earlier step">↩ Back</span>
           {/if}
@@ -142,5 +157,16 @@
     white-space: nowrap;
   }
   .back.step { background: var(--accent-soft); color: var(--accent); }
+  .unlink {
+    margin-left: 0.15rem;
+    padding: 0 0.15rem;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    opacity: 0.75;
+  }
+  .unlink:hover { opacity: 1; }
   li.to-start :global(.svelte-flow__handle) { background: var(--accent); border-color: var(--accent); }
 </style>

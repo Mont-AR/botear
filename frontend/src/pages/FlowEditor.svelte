@@ -586,7 +586,7 @@
 
               <p class="hint">To go back to another step, connect an option straight to that step. The canvas marks those exits with ↩.</p>
 
-              {#if !readonly}
+              {#if !readonly && id !== definition.start}
                 <button class="btn small danger" onclick={() => removeItems([id], [])}>Delete this step</button>
               {/if}
             </div>
