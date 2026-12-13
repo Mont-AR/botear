@@ -1,21 +1,68 @@
 <script lang="ts">
   import { REAL_API } from '../lib/config';
-  import { api } from '../lib/api';
+  import { api, ApiError } from '../lib/api';
   import Modal from '../lib/components/Modal.svelte';
   import Combobox from '../lib/components/Combobox.svelte';
   import { store } from '../lib/store.svelte';
-  import { AI_PROVIDERS, type AiConnection, type AiProviderId } from '../lib/types';
+  import { effortOptions, fitOptions, MAX_CONNECTION_TOKENS, MIN_CONNECTION_TOKENS, noOptionsHint, thinkingOptions } from '../lib/aiOptions';
+  import { AI_PROVIDERS, type AiConnection, type AiEffort, type AiModel, type AiProviderId, type AiThinking } from '../lib/types';
 
-  type Draft = { id: string | null; name: string; provider: AiProviderId; model: string; baseUrl: string; secret: string; secretSet: boolean };
+  type Draft = {
+    id: string | null;
+    name: string;
+    provider: AiProviderId;
+    model: string;
+    baseUrl: string;
+    secret: string;
+    secretSet: boolean;
+    /** Vacío (null): Botear elige. Un campo numérico da un número, o null si se borra. */
+    maxTokens: number | null;
+    thinking: AiThinking;
+    effort: AiEffort;
+  };
+
+  const MANUAL = '__manual';
 
   let draft = $state<Draft | null>(null);
   let removing = $state<AiConnection | null>(null);
   let testing = $state<string | null>(null);
   let replies = $state<Record<string, string>>({});
 
+  // Modelos que ofrece el proveedor con la URL y la clave del formulario.
+  let models = $state<AiModel[] | null>(null);
+  let modelsError = $state('');
+  let loadingModels = $state(false);
+  /** Escribir el modelo a mano, cuando el proveedor no los lista o el que se busca no está. */
+  let manual = $state(false);
+  let loadedFor = '';
+  let previousProvider: AiProviderId | null = null;
+  /** Las opciones avanzadas se ven abiertas si la conexión ya usa alguna. */
+  let advancedOpen = $state(false);
+  let requestId = 0;
+
   const connections = $derived(store.data.aiConnections);
   const provider = (id: AiProviderId) => AI_PROVIDERS.find((item) => item.id === id) ?? AI_PROVIDERS[0];
   const current = $derived(draft ? provider(draft.provider) : null);
+  const selectedModel = $derived(draft && models ? (models.find((item) => item.id === draft!.model) ?? null) : null);
+  const modelOptions = $derived.by(() => {
+    if (!draft || !models) return [];
+    const options = models.map((item) => ({ value: item.id, label: item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id }));
+    if (draft.model && !models.some((item) => item.id === draft!.model)) options.unshift({ value: draft.model, label: `${draft.model} (not in the list)` });
+    return options;
+  });
+  const thinkingChoices = $derived(draft ? thinkingOptions(selectedModel, draft.thinking) : []);
+  const effortChoices = $derived(draft ? effortOptions(selectedModel, draft.thinking, draft.effort) : []);
+
+  const effortLabel: Record<string, string> = { low: 'low', medium: 'medium', high: 'high', xhigh: 'extra high', max: 'max' };
+  /** Resumen de las opciones avanzadas para la tarjeta de la conexión. */
+  function summary(connection: AiConnection): string {
+    const parts: string[] = [];
+    if (connection.maxTokens) parts.push(`up to ${connection.maxTokens.toLocaleString('en-US')} tokens`);
+    if (connection.thinking === 'off') parts.push("doesn't think");
+    else if (connection.thinking) parts.push('thinks');
+    if (connection.effort) parts.push(`${effortLabel[connection.effort]} effort`);
+    return parts.join(' · ');
+  }
 
   const open = (item?: AiConnection) => {
     draft = {
@@ -26,13 +73,91 @@
       baseUrl: item && item.baseUrl !== provider(item.provider).defaultUrl ? item.baseUrl : '',
       secret: '',
       secretSet: !!item?.secretSet,
+      maxTokens: item?.maxTokens || null,
+      thinking: item?.thinking ?? '',
+      effort: item?.effort ?? '',
     };
+    advancedOpen = !!(item?.maxTokens || item?.thinking || item?.effort);
+    previousProvider = draft.provider;
+    resetModels();
+    loadModels();
   };
+
+  /** Olvida la lista y descarta la que esté en camino, que es de otro formulario o proveedor. */
+  function resetModels() {
+    requestId++;
+    loadingModels = false;
+    models = null;
+    modelsError = '';
+    manual = false;
+    loadedFor = '';
+  }
+
+  /** Con lo cargado alcanza para pedir los modelos: la clave (nueva o guardada) y la URL. */
+  function canLoad(d: Draft): boolean {
+    const p = provider(d.provider);
+    if (!d.baseUrl.trim() && !p.defaultUrl) return false;
+    return !p.keyRequired || !!d.secret.trim() || d.secretSet;
+  }
+
+  async function loadModels(force = false) {
+    if (!draft || !canLoad(draft)) return;
+    const { id, provider: providerId, baseUrl, secret } = draft;
+    const key = `${providerId}|${baseUrl.trim()}|${secret.trim()}`;
+    if (!force && key === loadedFor) return;
+    loadedFor = key;
+    const mine = ++requestId;
+    loadingModels = true;
+    try {
+      const result = await api.listAiModels({ id, provider: providerId, baseUrl, secret });
+      if (mine !== requestId || !draft) return;
+      models = result.models;
+      modelsError = result.models.length === 0 ? "The provider didn't list any models. Write the model name." : '';
+      manual = result.models.length === 0;
+    } catch (error) {
+      if (mine !== requestId) return;
+      models = null;
+      modelsError = error instanceof ApiError ? error.message : 'The models could not be loaded.';
+      manual = true;
+    } finally {
+      if (mine === requestId) loadingModels = false;
+    }
+  }
+
+  function changeProvider() {
+    if (!draft || draft.provider === previousProvider) return;
+    previousProvider = draft.provider;
+    draft.model = '';
+    draft.thinking = '';
+    draft.effort = '';
+    resetModels();
+    loadModels();
+  }
+
+  function changeModel(value: string) {
+    if (!draft) return;
+    if (value === MANUAL) {
+      manual = true;
+      return;
+    }
+    const fitted = fitOptions(selectedModel, draft.thinking, draft.effort);
+    draft.thinking = fitted.thinking;
+    draft.effort = fitted.effort;
+  }
+
+  function changeThinking() {
+    if (!draft) return;
+    if (draft.thinking === 'off' && (draft.effort === 'xhigh' || draft.effort === 'max')) draft.effort = '';
+  }
 
   async function save() {
     if (!draft) return;
-    const { id, name, provider: providerId, model, baseUrl, secret } = draft;
-    const saved = await store.run(() => api.saveAiConnection(id, { name, provider: providerId, model, baseUrl, secret }), 'Connection saved.');
+    const { id, name, provider: providerId, model, baseUrl, secret, thinking, effort } = draft;
+    const maxTokens = draft.maxTokens ?? 0;
+    const saved = await store.run(
+      () => api.saveAiConnection(id, { name, provider: providerId, model, baseUrl, secret, maxTokens, thinking, effort }),
+      'Connection saved.',
+    );
     if (saved) draft = null;
   }
 
@@ -73,6 +198,9 @@
             <div class="title">
               <h2>{connection.name}</h2>
               <p class="meta">{provider(connection.provider).name} · <code>{connection.model}</code></p>
+              {#if summary(connection)}
+                <p class="meta">{summary(connection)}</p>
+              {/if}
               {#if connection.baseUrl !== provider(connection.provider).defaultUrl}
                 <p class="meta">{connection.baseUrl}</p>
               {/if}
@@ -108,12 +236,7 @@
     </label>
     <label class="field">
       Provider
-      <Combobox bind:value={draft.provider} options={AI_PROVIDERS.map((item) => ({ value: item.id, label: item.name }))} />
-    </label>
-    <label class="field">
-      Model
-      <input bind:value={draft.model} spellcheck="false" placeholder={current.modelPlaceholder} />
-      <span class="hint">Exactly as your provider shows it.</span>
+      <Combobox bind:value={draft.provider} options={AI_PROVIDERS.map((item) => ({ value: item.id, label: item.name }))} onchange={changeProvider} />
     </label>
     <label class="field">
       {#if current.defaultUrl}
@@ -121,7 +244,7 @@
       {:else}
         URL
       {/if}
-      <input bind:value={draft.baseUrl} type="url" spellcheck="false" placeholder={current.defaultUrl || 'http://host.docker.internal:1234/v1'} />
+      <input bind:value={draft.baseUrl} onblur={() => loadModels()} type="url" spellcheck="false" placeholder={current.defaultUrl || 'http://host.docker.internal:1234/v1'} />
       <span class="hint">
         {#if current.defaultUrl}
           Leave it empty to use {current.defaultUrl}.
@@ -137,9 +260,75 @@
       {:else}
         <span>API key <span class="hint">(optional)</span></span>
       {/if}
-      <input bind:value={draft.secret} type="password" autocomplete="off" placeholder={draft.secretSet ? 'Saved. Leave empty to keep it.' : ''} />
+      <input
+        bind:value={draft.secret}
+        onblur={() => loadModels()}
+        type="password"
+        autocomplete="off"
+        placeholder={draft.secretSet ? 'Saved. Leave empty to keep it.' : ''}
+      />
       <span class="hint">It can be replaced but never shown again.</span>
     </label>
+    <div class="field model">
+      <span class="label-row">
+        {#if models && models.length > 0 && !manual}<span>Model</span>{:else}<label for="ai-model">Model</label>{/if}
+        <button type="button" class="link" disabled={loadingModels || !canLoad(draft)} onclick={() => loadModels(true)}>
+          {loadingModels ? 'Loading models…' : models ? 'Reload models' : 'Load models'}
+        </button>
+      </span>
+      {#if models && models.length > 0 && !manual}
+        <Combobox
+          bind:value={draft.model}
+          options={modelOptions}
+          actions={[{ value: MANUAL, label: 'Write another model…' }]}
+          placeholder="Choose a model…"
+          ariaLabel="Model"
+          onchange={changeModel}
+        />
+        <span class="hint">The models this URL and key can use.</span>
+      {:else}
+        <input id="ai-model" bind:value={draft.model} spellcheck="false" placeholder={current.modelPlaceholder} />
+        <span class="hint">
+          {#if modelsError}
+            {modelsError}
+          {:else if models && manual}
+            Exactly as your provider shows it. <button type="button" class="link" onclick={() => (manual = false)}>Choose from the list</button>
+          {:else}
+            Exactly as your provider shows it, or load the models once the {current.keyRequired ? 'key' : 'URL'} is in.
+          {/if}
+        </span>
+      {/if}
+    </div>
+    <details class="advanced" open={advancedOpen}>
+      <summary>Advanced options</summary>
+      <div class="advanced-body">
+      <label class="field">
+        <span>Max tokens per answer <span class="hint">(optional)</span></span>
+        <input bind:value={draft.maxTokens} type="number" inputmode="numeric" min={MIN_CONNECTION_TOKENS} max={MAX_CONNECTION_TOKENS} step="256" placeholder="Automatic" />
+        <span class="hint">
+          The most the model can use for each answer, thinking included, up to {MAX_CONNECTION_TOKENS.toLocaleString('en-US')}{#if selectedModel?.maxTokens}
+            (this model allows {selectedModel.maxTokens.toLocaleString('en-US')}){/if}. Empty: Botear chooses for each use.
+        </span>
+      </label>
+      {#if thinkingChoices.length > 1}
+        <label class="field">
+          Thinking
+          <Combobox bind:value={draft.thinking} options={thinkingChoices} ariaLabel="Thinking" onchange={changeThinking} />
+          <span class="hint">Thinking gives better answers to hard questions, but takes longer and uses more tokens.</span>
+        </label>
+      {/if}
+      {#if effortChoices.length > 1}
+        <label class="field">
+          Effort
+          <Combobox bind:value={draft.effort} options={effortChoices} ariaLabel="Effort" />
+          <span class="hint">Lower effort answers faster and costs less. Higher effort is for harder tasks.</span>
+        </label>
+      {/if}
+      {#if thinkingChoices.length <= 1 && effortChoices.length <= 1}
+        <p class="hint">{noOptionsHint(draft.provider, !!models && !!selectedModel)}</p>
+      {/if}
+      </div>
+    </details>
     {#snippet actions()}
       <button type="button" class="btn" onclick={() => (draft = null)}>Cancel</button>
       <button type="submit" class="btn primary" onclick={save}>Save</button>
@@ -165,5 +354,13 @@
   .meta { margin: 0.1rem 0 0; color: var(--text-2); font-size: 0.82rem; overflow-wrap: anywhere; }
   .buttons { display: flex; flex-wrap: wrap; gap: 0.4rem; }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
+  .label-row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+  .model { display: grid; gap: 0.3rem; font-size: 0.85rem; font-weight: 500; }
+  .link { border: 0; background: none; padding: 0; color: var(--accent, inherit); font: inherit; font-weight: 400; cursor: pointer; text-decoration: underline; }
+  .link:disabled { opacity: 0.6; cursor: default; text-decoration: none; }
+  .advanced { border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.8rem; }
+  .advanced-body { display: grid; gap: 0.8rem; margin-top: 0.8rem; }
+  .advanced summary { cursor: pointer; font-size: 0.85rem; font-weight: 500; }
+  .advanced .hint { margin: 0; }
   .reply { margin: 0; padding: 0.75rem 1rem; border-top: 1px solid var(--line); font-size: 0.88rem; white-space: pre-wrap; }
 </style>

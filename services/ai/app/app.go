@@ -53,6 +53,12 @@ type Connection struct {
 	Model     string `json:"model"`
 	BaseURL   string `json:"baseUrl"`
 	SecretSet bool   `json:"secretSet"`
+	// MaxTokens es el máximo por respuesta, pensamiento incluido. 0: Botear elige según el uso.
+	MaxTokens int `json:"maxTokens"`
+	// Thinking es adaptive, enabled u off (solo Claude). Vacío: lo que haga el modelo.
+	Thinking string `json:"thinking"`
+	// Effort es el nivel de esfuerzo. Vacío: el del modelo.
+	Effort string `json:"effort"`
 
 	secret []byte
 }
@@ -66,16 +72,17 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("PUT /v1/ai-connections/{id}", svc.Authed(a.update))
 	mux.HandleFunc("DELETE /v1/ai-connections/{id}", svc.Authed(a.delete))
 	mux.HandleFunc("POST /v1/ai-connections/{id}/test", svc.Authed(a.test))
+	mux.HandleFunc("POST /v1/ai-connections/models", svc.Authed(a.models))
 	mux.HandleFunc("GET /internal/orgs/{org}/ai-connections", a.internalList)
 	mux.HandleFunc("POST /internal/orgs/{org}/ai-connections/{id}/complete", a.complete)
 	return mux
 }
 
-const columns = `id, name, provider, model, base_url, secret`
+const columns = `id, name, provider, model, base_url, secret, max_tokens, thinking, effort`
 
 func scan(row pgx.Row) (Connection, error) {
 	var c Connection
-	err := row.Scan(&c.ID, &c.Name, &c.Provider, &c.Model, &c.BaseURL, &c.secret)
+	err := row.Scan(&c.ID, &c.Name, &c.Provider, &c.Model, &c.BaseURL, &c.secret, &c.MaxTokens, &c.Thinking, &c.Effort)
 	c.SecretSet = len(c.secret) > 0
 	return c, err
 }
@@ -121,6 +128,10 @@ type connectionInput struct {
 	Model    string `json:"model"`
 	BaseURL  string `json:"baseUrl"`
 	Secret   string `json:"secret"`
+	// Opciones avanzadas: vacías o 0 si no se tocan.
+	MaxTokens int    `json:"maxTokens"`
+	Thinking  string `json:"thinking"`
+	Effort    string `json:"effort"`
 }
 
 var modelPattern = regexp.MustCompile(`^[\x21-\x7E]+$`)
@@ -131,6 +142,8 @@ func (a *App) clean(in *connectionInput, hadSecret bool) string {
 	in.Model = strings.TrimSpace(in.Model)
 	in.BaseURL = strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
 	in.Secret = strings.TrimSpace(in.Secret)
+	in.Thinking = strings.TrimSpace(in.Thinking)
+	in.Effort = strings.TrimSpace(in.Effort)
 	p, ok := FindProvider(in.Provider)
 	switch {
 	case in.Name == "":
@@ -149,6 +162,9 @@ func (a *App) clean(in *connectionInput, hadSecret bool) string {
 		return "The API key can't have line breaks."
 	case p.KeyRequired && in.Secret == "" && !hadSecret:
 		return "Enter the API key."
+	}
+	if msg := cleanOptions(in.Provider, in.Model, in.MaxTokens, in.Thinking, in.Effort); msg != "" {
+		return msg
 	}
 	if in.BaseURL == "" {
 		in.BaseURL = p.DefaultURL
@@ -187,8 +203,9 @@ func (a *App) create(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not save the API key.")
 		return
 	}
-	c, err := scan(a.DB.QueryRow(r.Context(), `INSERT INTO ai_connections (id, org_id, name, provider, model, base_url, secret)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+columns, connID, id.OrgID, in.Name, in.Provider, in.Model, in.BaseURL, secret))
+	c, err := scan(a.DB.QueryRow(r.Context(), `INSERT INTO ai_connections (id, org_id, name, provider, model, base_url, secret, max_tokens, thinking, effort)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+columns,
+		connID, id.OrgID, in.Name, in.Provider, in.Model, in.BaseURL, secret, in.MaxTokens, in.Thinking, in.Effort))
 	if err != nil {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not save the AI connection.")
 		return
@@ -225,8 +242,10 @@ func (a *App) update(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter the API key again to use it with the new URL.")
 		return
 	}
-	c, err := scan(a.DB.QueryRow(r.Context(), `UPDATE ai_connections SET name = $3, provider = $4, model = $5, base_url = $6, secret = $7, updated_at = now()
-		WHERE org_id = $1 AND id = $2 RETURNING `+columns, id.OrgID, current.ID, in.Name, in.Provider, in.Model, in.BaseURL, secret))
+	c, err := scan(a.DB.QueryRow(r.Context(), `UPDATE ai_connections SET name = $3, provider = $4, model = $5, base_url = $6, secret = $7,
+		max_tokens = $8, thinking = $9, effort = $10, updated_at = now()
+		WHERE org_id = $1 AND id = $2 RETURNING `+columns,
+		id.OrgID, current.ID, in.Name, in.Provider, in.Model, in.BaseURL, secret, in.MaxTokens, in.Thinking, in.Effort))
 	if err != nil {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not save the AI connection.")
 		return
@@ -260,23 +279,57 @@ func (a *App) delete(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// key descifra la clave de la conexión, si tiene.
+func (a *App) key(c Connection) (string, error) {
+	if !c.SecretSet {
+		return "", nil
+	}
+	secrets, err := a.Sealer.Open(c.ID, c.secret)
+	if err != nil {
+		slog.Error("ai: no se pudo descifrar la clave", "connection", c.ID)
+		return "", &ProviderError{Message: "The connection's API key can't be read. Enter it again."}
+	}
+	return secrets["secret"], nil
+}
+
+// tokens es el máximo de la respuesta: el de la conexión si lo fijó; si no, el que pide quien llama,
+// con un mínimo cuando el modelo puede pensar, para que no gaste todo pensando. Es un tope: no se
+// cobra lo que no se usa.
+func tokens(c Connection, requested int) int {
+	if c.MaxTokens > 0 {
+		return min(c.MaxTokens, MaxConnectionTokens)
+	}
+	if mayThink(c) {
+		return max(requested, ThinkingMinTokens)
+	}
+	return requested
+}
+
+// mayThink dice si la conexión puede pensar antes de responder. Muchos modelos de Claude piensan
+// por defecto, así que con Claude es siempre, salvo que se apague.
+func mayThink(c Connection) bool {
+	switch c.Provider {
+	case "anthropic":
+		return c.Thinking != "off"
+	case "openai":
+		return c.Effort != "" || reasons(c.Model)
+	}
+	return false
+}
+
 // run llama al proveedor de la conexión. El detalle del fallo queda en el registro, sin la clave ni el texto.
 func (a *App) run(ctx context.Context, c Connection, in CompleteRequest) (string, error) {
 	p, ok := FindProvider(c.Provider)
 	if !ok {
 		return "", &ProviderError{Message: "This connection's provider isn't available."}
 	}
-	key := ""
-	if c.SecretSet {
-		secrets, err := a.Sealer.Open(c.ID, c.secret)
-		if err != nil {
-			slog.Error("ai: no se pudo descifrar la clave", "connection", c.ID)
-			return "", &ProviderError{Message: "The connection's API key can't be read. Enter it again."}
-		}
-		key = secrets["secret"]
+	key, err := a.key(c)
+	if err != nil {
+		return "", err
 	}
+	in.MaxTokens = tokens(c, in.MaxTokens)
 	start := time.Now()
-	text, err := Complete(ctx, a.Outbound, p, c.BaseURL, c.Model, key, in)
+	text, err := Complete(ctx, a.Outbound, p, c.BaseURL, c.Model, key, Options{Thinking: c.Thinking, Effort: c.Effort}, in)
 	var pe *ProviderError
 	if errors.As(err, &pe) {
 		slog.Warn("ai: el proveedor falló", "connection", c.ID, "provider", c.Provider, "status", pe.Status, "error", pe.Message)
@@ -364,4 +417,77 @@ func (a *App) complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc.JSON(w, http.StatusOK, map[string]string{"text": text})
+}
+
+type modelsInput struct {
+	// ID es la conexión que se está editando, para usar su clave guardada. Vacío al crear una.
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	BaseURL  string `json:"baseUrl"`
+	Secret   string `json:"secret"`
+}
+
+// models lista los modelos que ofrece el proveedor con la URL y la clave del formulario. Si no se
+// escribe una clave, usa la guardada en la conexión, solo si la URL es la misma: la clave no se
+// manda a otro servidor.
+func (a *App) models(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	if !requireOwner(w, id) {
+		return
+	}
+	var in modelsInput
+	if !svc.Decode(w, r, &in) {
+		return
+	}
+	p, ok := FindProvider(in.Provider)
+	if !ok {
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Choose a provider.")
+		return
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = p.DefaultURL
+	}
+	key := strings.TrimSpace(in.Secret)
+	switch {
+	case baseURL == "":
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter the URL to see the models.")
+		return
+	case len(baseURL) > MaxURLLength:
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The URL is too long.")
+		return
+	case len(key) > MaxSecretLength || strings.ContainsAny(key, "\r\n"):
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The API key isn't valid.")
+		return
+	}
+	if msg := a.Outbound.CheckURL(baseURL); msg != "" {
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, msg)
+		return
+	}
+	if key == "" && in.ID != "" {
+		r.SetPathValue("id", in.ID)
+		c, ok := a.find(w, r, id.OrgID)
+		if !ok {
+			return
+		}
+		if c.BaseURL == baseURL && c.Provider == in.Provider {
+			var err error
+			if key, err = a.key(c); err != nil {
+				svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
+				return
+			}
+		}
+	}
+	if key == "" && p.KeyRequired {
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter the API key to see the models.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), ModelsTimeout)
+	defer cancel()
+	list, err := ListModels(ctx, a.Outbound, p, baseURL, key)
+	if err != nil {
+		slog.Warn("ai: no se pudieron listar los modelos", "provider", p.ID, "error", err.Error())
+		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
+		return
+	}
+	svc.JSON(w, http.StatusOK, map[string]any{"models": list})
 }

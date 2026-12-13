@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Mont-AR/botear/pkg/svc"
 )
@@ -92,8 +93,45 @@ func normalize(messages []Message) []Message {
 	return out
 }
 
+// Options son las opciones avanzadas de una conexión que cambian el pedido al proveedor.
+type Options struct {
+	// Thinking es adaptive, enabled u off (solo Claude). Vacío: lo que haga el modelo.
+	Thinking string
+	// Effort es el nivel de esfuerzo. Vacío: el del modelo.
+	Effort string
+}
+
+// ThinkingBudgetMin es lo mínimo que Claude acepta pensar con el modo enabled.
+const ThinkingBudgetMin = 1024
+
+// anthropicBody arma el pedido a la Messages API con las opciones de la conexión.
+func anthropicBody(model string, maxTokens int, system string, messages []Message, opts Options) map[string]any {
+	body := map[string]any{"model": model, "messages": messages}
+	switch opts.Thinking {
+	case "adaptive":
+		body["thinking"] = map[string]any{"type": "adaptive"}
+	case "enabled":
+		// Los modelos que solo piensan con un presupuesto fijo: la mitad de la respuesta, y al menos lo que pide Claude.
+		budget := max(ThinkingBudgetMin, maxTokens/2)
+		if maxTokens <= budget {
+			maxTokens = budget + ThinkingBudgetMin
+		}
+		body["thinking"] = map[string]any{"type": "enabled", "budget_tokens": budget}
+	case "off":
+		body["thinking"] = map[string]any{"type": offThinkingType(model)}
+	}
+	if opts.Effort != "" {
+		body["output_config"] = map[string]any{"effort": opts.Effort}
+	}
+	body["max_tokens"] = maxTokens
+	if system != "" {
+		body["system"] = system
+	}
+	return body
+}
+
 // Complete le pide una respuesta al proveedor.
-func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model, key string, in CompleteRequest) (string, error) {
+func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model, key string, opts Options, in CompleteRequest) (string, error) {
 	messages := normalize(in.Messages)
 	var (
 		path string
@@ -102,10 +140,7 @@ func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model,
 	switch p.format {
 	case "anthropic":
 		path = "/v1/messages"
-		body = map[string]any{"model": model, "max_tokens": in.MaxTokens, "messages": messages}
-		if in.System != "" {
-			body["system"] = in.System
-		}
+		body = anthropicBody(model, in.MaxTokens, in.System, messages, opts)
 	default:
 		path = "/chat/completions"
 		all := messages
@@ -113,23 +148,17 @@ func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model,
 			all = append([]Message{{Role: "system", Content: in.System}}, messages...)
 		}
 		body = map[string]any{"model": model, "messages": all, p.tokensField: in.MaxTokens}
+		if opts.Effort != "" {
+			body["reasoning_effort"] = opts.Effort
+		}
 	}
 	raw, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+path, bytes.NewReader(raw))
 	if err != nil {
 		return "", &ProviderError{Message: "The connection's URL isn't valid."}
 	}
+	setHeaders(req, p, key)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Botear")
-	if p.format == "anthropic" {
-		req.Header.Set("anthropic-version", AnthropicVersion)
-		if key != "" {
-			req.Header.Set("x-api-key", key)
-		}
-	} else if key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
 	status, resp, err := out.Do(ctx, req)
 	if err != nil {
 		var urlErr *url.Error
@@ -148,7 +177,7 @@ func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model,
 		return "", &ProviderError{Message: "The provider didn't answer. Try again."}
 	}
 	if status < 200 || status > 299 {
-		return "", &ProviderError{Status: status, Message: statusMessage(status)}
+		return "", &ProviderError{Status: status, Message: statusMessage(status, resp, key)}
 	}
 	if p.format == "anthropic" {
 		return anthropicText(resp)
@@ -156,7 +185,51 @@ func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model,
 	return openAIText(resp)
 }
 
-func statusMessage(status int) string {
+// setHeaders pone los encabezados comunes y la clave en el lugar que usa cada proveedor.
+func setHeaders(req *http.Request, p Provider, key string) {
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Botear")
+	if p.format == "anthropic" {
+		req.Header.Set("anthropic-version", AnthropicVersion)
+		if key != "" {
+			req.Header.Set("x-api-key", key)
+		}
+	} else if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+}
+
+// MaxProviderMessage es lo más que se muestra del mensaje de error del proveedor.
+const MaxProviderMessage = 300
+
+// providerMessage saca el mensaje de error que mandan Anthropic y las APIs tipo OpenAI,
+// en una línea, corto y sin la clave.
+func providerMessage(raw []byte, key string) string {
+	var r struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return ""
+	}
+	msg := strings.Join(strings.Fields(r.Error.Message), " ")
+	if key != "" {
+		msg = strings.ReplaceAll(msg, key, "…")
+	}
+	if utf8.RuneCountInString(msg) > MaxProviderMessage {
+		msg = string([]rune(msg)[:MaxProviderMessage]) + "…"
+	}
+	return msg
+}
+
+func statusMessage(status int, raw []byte, key string) string {
+	// Un pedido rechazado trae el motivo, por ejemplo una opción que el modelo no acepta.
+	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
+		if msg := providerMessage(raw, key); msg != "" {
+			return "The provider rejected the request: " + msg
+		}
+	}
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return "The provider rejected the API key."
@@ -183,6 +256,7 @@ func anthropicText(raw []byte) (string, error) {
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return "", &ProviderError{Message: "The provider's answer couldn't be read."}
 	}
+	cut := r.StopReason == "max_tokens"
 	if r.StopReason == "refusal" {
 		return "", &ProviderError{Message: "The model declined to answer."}
 	}
@@ -193,7 +267,7 @@ func anthropicText(raw []byte) (string, error) {
 			text.WriteString(block.Text)
 		}
 	}
-	return nonEmpty(text.String())
+	return nonEmpty(text.String(), cut)
 }
 
 func openAIText(raw []byte) (string, error) {
@@ -202,12 +276,13 @@ func openAIText(raw []byte) (string, error) {
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil || len(r.Choices) == 0 {
 		return "", &ProviderError{Message: "The provider's answer couldn't be read."}
 	}
-	return nonEmpty(stripThinking(r.Choices[0].Message.Content))
+	return nonEmpty(stripThinking(r.Choices[0].Message.Content), r.Choices[0].FinishReason == "length")
 }
 
 // stripThinking saca el razonamiento que algunos modelos locales escriben entre <think> y </think>.
@@ -225,8 +300,13 @@ func stripThinking(s string) string {
 	}
 }
 
-func nonEmpty(s string) (string, error) {
+// nonEmpty devuelve el texto, o un error claro si quedó vacío. cut indica que el modelo llegó al
+// máximo de tokens: con pensamiento, puede gastarlos todos antes de responder.
+func nonEmpty(s string, cut bool) (string, error) {
 	s = strings.TrimSpace(s)
+	if s == "" && cut {
+		return "", &ProviderError{Message: "The model used all its tokens before answering. Raise the max tokens in the connection's advanced options, or lower the thinking."}
+	}
 	if s == "" {
 		return "", &ProviderError{Message: "The model gave an empty answer."}
 	}

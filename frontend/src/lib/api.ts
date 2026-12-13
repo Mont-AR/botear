@@ -8,6 +8,8 @@ import { auth as realAuth, realApi } from './realApi';
 import type {
   AiConnection,
   AiConnectionInput,
+  AiModel,
+  AiModelsInput,
   ApiConnection,
   ApiEndpoint,
   ApiTestMode,
@@ -89,6 +91,8 @@ const mockApi = {
     call(() => backend.saveAiConnection(userId, connectionId, input)),
   /** DELETE /api/ai-connections/:id */
   deleteAiConnection: (connectionId: string) => call(() => backend.deleteAiConnection(userId, connectionId)),
+  /** POST /api/ai-connections/models. Los modelos que ofrece el proveedor con esa URL y esa clave. */
+  listAiModels: (input: AiModelsInput): Promise<{ models: AiModel[] }> => call(() => backend.listAiModels(userId, input)),
   /** POST /api/ai-connections/:id/test. Pide una respuesta corta al proveedor. */
   testAiConnection: (connectionId: string): Promise<{ reply: string }> => call(() => backend.testAiConnection(userId, connectionId)),
 

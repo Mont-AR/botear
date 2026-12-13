@@ -5,6 +5,8 @@
 //	POST /anthropic/v1/messages  imita la API de Claude. Pide "x-api-key: <FAKE_API_KEY>".
 //	POST /openai/v1/chat/completions  imita las APIs con la forma de OpenAI (ChatGPT,
 //	   DeepSeek, LM Studio). Pide "Authorization: Bearer <FAKE_API_KEY>".
+//	GET /anthropic/v1/models y GET /openai/v1/models  listan los modelos simulados, con la
+//	   misma clave que la respuesta.
 //	GET /test/calls  pedidos que recibió, sin los encabezados ni las claves.
 //
 // El modelo simulado contesta con reglas fijas (ver answer), para que las pruebas
@@ -166,6 +168,38 @@ func (s *state) openai(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// anthropicModels imita la Models API: dice qué admite cada modelo.
+func (s *state) anthropicModels(w http.ResponseWriter, r *http.Request) {
+	s.record(r, nil)
+	if r.Header.Get("x-api-key") != s.key || r.Header.Get("anthropic-version") == "" {
+		reply(w, http.StatusUnauthorized, map[string]any{"type": "error", "error": map[string]string{"type": "authentication_error", "message": "invalid x-api-key"}})
+		return
+	}
+	supported := map[string]bool{"supported": true}
+	reply(w, http.StatusOK, map[string]any{
+		"data": []map[string]any{{
+			"type": "model", "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "max_tokens": 128000,
+			"capabilities": map[string]any{
+				"thinking": map[string]any{"supported": true, "types": map[string]any{"enabled": map[string]bool{"supported": false}, "adaptive": supported}},
+				"effort":   map[string]any{"supported": true, "low": supported, "medium": supported, "high": supported, "xhigh": supported, "max": supported},
+			},
+		}},
+		"has_more": false, "first_id": "claude-opus-5-5", "last_id": "claude-opus-5-5",
+	})
+}
+
+// openAIModels imita GET /models de las APIs tipo OpenAI.
+func (s *state) openAIModels(w http.ResponseWriter, r *http.Request) {
+	s.record(r, nil)
+	if r.Header.Get("Authorization") != "Bearer "+s.key {
+		reply(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"message": "Incorrect API key provided."}})
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"object": "list", "data": []map[string]string{
+		{"id": "deepseek-chat", "object": "model"}, {"id": "deepseek-reasoner", "object": "model"},
+	}})
+}
+
 func (s *state) stock(w http.ResponseWriter, r *http.Request) {
 	s.record(r, nil)
 	if r.Header.Get("Authorization") != "Bearer "+s.key {
@@ -203,6 +237,8 @@ func Handler(key string) http.Handler {
 	mux.HandleFunc("GET /openapi.json", openAPI)
 	mux.HandleFunc("POST /anthropic/v1/messages", s.anthropic)
 	mux.HandleFunc("POST /openai/v1/chat/completions", s.openai)
+	mux.HandleFunc("GET /anthropic/v1/models", s.anthropicModels)
+	mux.HandleFunc("GET /openai/v1/models", s.openAIModels)
 	mux.HandleFunc("GET /test/calls", s.list)
 	return mux
 }

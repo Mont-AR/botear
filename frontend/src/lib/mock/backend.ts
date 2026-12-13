@@ -3,6 +3,9 @@
 import type {
   AiConnection,
   AiConnectionInput,
+  AiModel,
+  AiModelsInput,
+  AiProviderId,
   ApiConnection,
   ApiEndpoint,
   ApiTestMode,
@@ -26,6 +29,7 @@ import { withDetectedEndpoints, withEndpoint, withoutEndpoint, type DetectResult
 import { SERVICES, templateAccount } from '../services';
 import { templateVariables, validateTemplateContent, validateTemplateName } from '../templates';
 import { AI_PROVIDERS } from '../types';
+import { checkOptions } from '../aiOptions';
 import { stepFlow, validateFlow } from './engine';
 import type { FlowImport } from '../flowFile';
 import { normalizeDefinition } from '../flow';
@@ -161,8 +165,26 @@ function aiConnectionInput(input: AiConnectionInput, hadSecret: boolean): Omit<A
   if (url.search || url.hash || url.username || url.password) {
     throw new ApiError('invalid', 'Keep the URL to the server and base path. The key goes in its own field.');
   }
-  return { name, provider: provider.id, model, baseUrl, secretSet: !!secret || hadSecret };
+  const maxTokens = input.maxTokens || 0;
+  const thinking = input.thinking || '';
+  const effort = input.effort || '';
+  const problem = checkOptions(provider.id, model, maxTokens, thinking, effort);
+  if (problem) throw new ApiError('invalid', problem);
+  return { name, provider: provider.id, model, baseUrl, secretSet: !!secret || hadSecret, maxTokens, thinking, effort };
 }
+
+/** Modelos que la demo muestra sin llamar a nadie: los de Claude y DeepSeek, con lo que admite cada uno. */
+const DEMO_MODELS: Partial<Record<AiProviderId, AiModel[]>> = {
+  anthropic: [
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', maxTokens: 128000, thinking: ['adaptive'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', maxTokens: 128000, thinking: ['adaptive', 'off'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', maxTokens: 128000, thinking: ['adaptive', 'off'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  ],
+  deepseek: [
+    { id: 'deepseek-chat', name: 'deepseek-chat', thinking: [], efforts: [] },
+    { id: 'deepseek-reasoner', name: 'deepseek-reasoner', thinking: [], efforts: [] },
+  ],
+};
 
 function assertValid(definition: FlowDefinition): void {
   const issues = validateFlow(definition);
@@ -383,6 +405,13 @@ export const backend = {
   ): FlowAssistantResult {
     getAiConnection(connectionId);
     throw new ApiError('invalid', "The demo doesn't call AI providers. Install Botear to create flows with AI.");
+  },
+
+  listAiModels(userId: string, input: AiModelsInput): { models: AiModel[] } {
+    if (!AI_PROVIDERS.some((item) => item.id === input.provider)) throw new ApiError('invalid', 'Choose a provider.');
+    const models = DEMO_MODELS[input.provider];
+    if (!models) throw new ApiError('invalid', "The demo doesn't call AI providers, so it can't list these models. Write the model name.");
+    return { models };
   },
 
   testAiConnection(userId: string, connectionId: string): { reply: string } {

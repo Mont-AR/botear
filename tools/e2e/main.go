@@ -311,21 +311,42 @@ func llamadas(path string) int {
 // conectarIA conecta modelos simulados con la forma de la API de Claude y la de OpenAI, y
 // prueba cada conexión. La clave queda cifrada y nunca vuelve.
 func conectarIA() (claudeID string) {
-	criterio("Conectar la IA: Claude y un proveedor con la forma de OpenAI responden la prueba", func() error {
-		conexiones := []struct{ provider, model, url string }{
-			{"anthropic", "claude-opus-5-5", apisURL + "/anthropic"},
-			{"deepseek", "deepseek-chat", apisURL + "/openai/v1"},
+	criterio("Conectar la IA: Claude y un proveedor con la forma de OpenAI listan sus modelos y responden la prueba", func() error {
+		conexiones := []struct{ provider, model, url, effort string }{
+			{"anthropic", "claude-opus-5-5", apisURL + "/anthropic", "medium"},
+			{"deepseek", "deepseek-chat", apisURL + "/openai/v1", ""},
 		}
 		for _, c := range conexiones {
-			r := api("POST", "/ai-connections", map[string]any{"name": "Asistente " + c.provider, "provider": c.provider, "model": c.model, "baseUrl": c.url, "secret": apiKey})
+			// El formulario muestra los modelos que ofrece el proveedor con esa URL y esa clave.
+			r := api("POST", "/ai-connections/models", map[string]any{"provider": c.provider, "baseUrl": c.url, "secret": apiKey})
+			if err := expect(r, 200, "POST /api/ai-connections/models ("+c.provider+")"); err != nil {
+				return err
+			}
+			var list struct {
+				Models []struct {
+					ID      string
+					Efforts []string
+				}
+			}
+			r.json(&list)
+			if len(list.Models) == 0 || list.Models[0].ID != c.model {
+				return fmt.Errorf("%s listó %+v", c.provider, list.Models)
+			}
+			if c.provider == "anthropic" && len(list.Models[0].Efforts) != 5 {
+				return fmt.Errorf("Claude no informó los niveles de esfuerzo: %+v", list.Models[0])
+			}
+			r = api("POST", "/ai-connections", map[string]any{"name": "Asistente " + c.provider, "provider": c.provider, "model": c.model, "baseUrl": c.url, "secret": apiKey, "effort": c.effort})
 			if err := expect(r, 201, "POST /api/ai-connections ("+c.provider+")"); err != nil {
 				return err
 			}
 			if strings.Contains(string(r.Body), apiKey) {
 				return fmt.Errorf("la API devuelve la clave de la IA")
 			}
-			var created struct{ ID string }
+			var created struct{ ID, Effort string }
 			r.json(&created)
+			if created.Effort != c.effort {
+				return fmt.Errorf("la conexión guardó el esfuerzo %q y se esperaba %q", created.Effort, c.effort)
+			}
 			if c.provider == "anthropic" {
 				claudeID = created.ID
 			}

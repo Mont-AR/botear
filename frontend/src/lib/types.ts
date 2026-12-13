@@ -175,12 +175,46 @@ export interface AiConnection {
   model: string;
   baseUrl: string;
   secretSet: boolean;
+  /** Máximo de tokens por respuesta, pensamiento incluido. 0: Botear elige según el uso. */
+  maxTokens: number;
+  /** Solo Claude. Vacío: lo que haga el modelo. */
+  thinking: AiThinking;
+  /** Vacío: el esfuerzo del modelo. */
+  effort: AiEffort;
 }
+
+/** `adaptive` y `enabled` son pensar (según lo que admita el modelo); `off`, no pensar. */
+export type AiThinking = '' | 'adaptive' | 'enabled' | 'off';
+export type AiEffort = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface AiConnectionInput {
   name: string;
   provider: AiProviderId;
   model: string;
+  baseUrl: string;
+  secret: string;
+  /** Opciones avanzadas. Si faltan, quedan en lo que decidan Botear o el modelo. */
+  maxTokens?: number;
+  thinking?: AiThinking;
+  effort?: AiEffort;
+}
+
+/** Modelo que ofrece el proveedor, con las opciones avanzadas que admite. */
+export interface AiModel {
+  id: string;
+  name: string;
+  /** Lo más que puede responder, si el proveedor lo informa. */
+  maxTokens?: number;
+  /** Modos de pensamiento que se pueden elegir además del del modelo. */
+  thinking: Exclude<AiThinking, ''>[];
+  /** Niveles de esfuerzo que acepta, de menor a mayor. */
+  efforts: Exclude<AiEffort, ''>[];
+}
+
+/** Para pedir los modelos: lo que está cargado en el formulario. Sin clave, se usa la guardada en la conexión `id`. */
+export interface AiModelsInput {
+  id: string | null;
+  provider: AiProviderId;
   baseUrl: string;
   secret: string;
 }
