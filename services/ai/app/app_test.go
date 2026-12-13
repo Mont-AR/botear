@@ -407,7 +407,7 @@ func TestOpcionesAvanzadas(t *testing.T) {
 	if _, err := h.app.DB.Exec(context.Background(), `UPDATE ai_connections SET effort = 'low' WHERE id = $1`, c.ID); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := complete(c); code != 200 || fake.last["reasoning_effort"] != nil {
+	if code, body := complete(c); code != 200 || fake.last["reasoning_effort"] != nil || fake.last["max_completion_tokens"] != float64(1000) {
 		t.Fatalf("esfuerzo viejo: %d %s %v", code, body, fake.last)
 	}
 
@@ -420,7 +420,7 @@ func TestOpcionesAvanzadas(t *testing.T) {
 
 	// Una respuesta cortada por el máximo de tokens se usa igual, salvo que se pida entera.
 	c = create(map[string]any{"name": "Cortada", "provider": "anthropic", "model": "cortada", "secret": "sk-ant", "baseUrl": srv.URL})
-	if code, body := complete(c); code != 200 || !strings.Contains(body, "hola") {
+	if code, body := complete(c); code != 200 || !strings.Contains(body, "hola") || !strings.Contains(body, `"cut":true`) {
 		t.Fatalf("respuesta cortada: %d %s", code, body)
 	}
 	whole := map[string]any{"messages": []Message{{Role: "user", Content: "hola"}}, "maxTokens": 1000, "whole": true}

@@ -46,11 +46,16 @@ func alwaysThinks(model string) bool {
 	return strings.HasPrefix(model, "claude-fable-") || strings.HasPrefix(model, "claude-mythos-") || strings.HasPrefix(model, "claude-opus-5-5")
 }
 
-// thinksByDefault dice si el modelo de Claude piensa cuando no se le dice nada: los que siempre
-// piensan, Opus 5, Sonnet 5 y 5.5 y Haiku 5.5. Opus 4.x, Sonnet 4.x y Haiku 4.5 no.
+// thinksByDefault dice si el modelo de Claude piensa cuando no se le dice nada: desde la familia 5
+// (Opus 5 y 5.5, Sonnet 5 y 5.5, Haiku 5.5, Fable, Mythos). Opus 4.x, Sonnet 4.x, Haiku 4.5 y
+// anteriores no.
 func thinksByDefault(model string) bool {
 	// Las familias anteriores a la 5 no piensan si no se les pide. Un modelo de Claude que no está en
-	// esta lista, como uno nuevo, se trata como uno que piensa: un tope de más no rompe nada.
+	// esta lista, como uno nuevo, se trata como uno que piensa. Un nombre que no es de Claude (una URL
+	// compatible con otro modelo) no.
+	if !strings.HasPrefix(model, "claude-") {
+		return false
+	}
 	for _, prefix := range []string{"claude-opus-4", "claude-sonnet-4", "claude-haiku-4", "claude-3", "claude-2", "claude-instant"} {
 		if strings.HasPrefix(model, prefix) {
 			return false

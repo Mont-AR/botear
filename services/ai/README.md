@@ -18,8 +18,8 @@ Claude usa `POST {url}/v1/messages` con `anthropic-version: 2026-10-21`. Los dem
 - `POST /v1/ai-connections/models` lista los modelos del proveedor: Claude con `GET {url}/v1/models` (la Models API, que dice qué admite cada modelo) y los demás con `GET {url}/models`, sin los modelos de imágenes, audio y embeddings.
 - Cada conexión guarda `maxTokens` (256 a 16.000; 0 es automático), `thinking` (solo Claude: `adaptive`, `enabled` u `off`; vacío es lo que haga el modelo) y `effort` (Claude: `low` a `max`; OpenAI, solo en modelos que razonan: `low`, `medium` o `high`). Un PUT reemplaza la conexión entera: si no trae las opciones, quedan en 0 y vacías.
 - Con Claude, `thinking` va como `{type: adaptive}`, `{type: enabled, budget_tokens}` (la mitad del máximo, al menos 1.024; pide al menos 2.048 tokens) o apagado (`disabled`, o `between_tools` en Sonnet 5.5). Fable, Mythos y Opus 5.5 no se pueden apagar. El esfuerzo va en `output_config.effort`. Con OpenAI, en `reasoning_effort`.
-- `maxTokens` de la conexión reemplaza el que pide quien llama. Si es automático y el modelo puede pensar, el tope es al menos 4.096, para que no gaste todo pensando. Cuentan como que piensan: Claude cuando se le pide o cuando el modelo piensa por defecto (todos salvo las familias 4 y anteriores, así que uno nuevo cuenta), OpenAI con esfuerzo o en modelos que razonan, `deepseek-reasoner` y LM Studio, porque no se sabe qué modelo tiene cargado.
-- Una respuesta cortada por el máximo de tokens se devuelve igual, salvo que quien llama mande `whole: true` (el asistente que arma flujos lo hace, porque un flujo cortado no sirve). Si el modelo gastó todo pensando y no respondió nada, es un error que dice qué ajustar.
+- `maxTokens` de la conexión reemplaza el que pide quien llama. Si es automático y el modelo puede pensar, el tope es al menos 4.096, para que no gaste todo pensando. Cuentan como que piensan: Claude cuando se le pide o cuando el modelo piensa por defecto (todo `claude-` salvo las familias 4 y anteriores, así que uno nuevo cuenta), los modelos de OpenAI que razonan, `deepseek-reasoner` y LM Studio, porque no se sabe qué modelo tiene cargado.
+- Una respuesta cortada por el máximo de tokens se devuelve igual, con `cut: true` (el paso de IA lo anota en la traza), salvo que quien llama mande `whole: true` (el asistente que arma flujos lo hace, porque un flujo cortado no sirve). Si el modelo gastó todo pensando y no respondió nada, es un error que dice qué ajustar.
 - Una conexión de OpenAI guardada con esfuerzo en un modelo que no razona no lo manda al proveedor.
 
 ## Secretos
@@ -46,7 +46,7 @@ Claude usa `POST {url}/v1/messages` con `anthropic-version: 2026-10-21`. Los dem
 | `POST /v1/ai-connections/models` | `{id?, provider, baseUrl, secret}` devuelve `{models: [{id, name, maxTokens?, thinking, efforts}]}`. Sin `secret`, usa la clave guardada de `id` solo si la URL y el proveedor son los mismos. Solo el dueño. |
 | `POST /v1/ai-connections/{id}/test` | Pide una respuesta corta al modelo: `{reply}`. Solo el dueño. |
 | `GET /internal/orgs/{org}/ai-connections` | Para `flows`: `{ids}` de las conexiones de la organización. |
-| `POST /internal/orgs/{org}/ai-connections/{id}/complete` | Para `engine` (paso de IA) y `flows` (crear un flujo): `{system, messages, maxTokens, timeoutSeconds?, whole?}` devuelve `{text}`. Espera al proveedor 45 s, o lo que pida `timeoutSeconds` hasta 110 s. |
+| `POST /internal/orgs/{org}/ai-connections/{id}/complete` | Para `engine` (paso de IA) y `flows` (crear un flujo): `{system, messages, maxTokens, timeoutSeconds?, whole?}` devuelve `{text, cut?}`. Espera al proveedor 45 s, o lo que pida `timeoutSeconds` hasta 110 s. |
 
 ## Variables
 

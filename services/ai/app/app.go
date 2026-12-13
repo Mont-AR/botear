@@ -312,23 +312,26 @@ func mayThink(c Connection) bool {
 	case "anthropic":
 		return c.Thinking == "adaptive" || c.Thinking == "enabled" || (c.Thinking == "" && thinksByDefault(c.Model))
 	case "openai":
-		return c.Effort != "" || reasons(c.Model)
+		// El esfuerzo solo se acepta en modelos que razonan; uno viejo guardado en otro no cuenta.
+		return reasons(c.Model)
 	case "deepseek":
 		return strings.Contains(c.Model, "reasoner")
+	case "lmstudio":
+		// Puede tener cargado un modelo que piensa (escribe entre <think> y </think>): no se sabe.
+		return true
 	}
-	// LM Studio puede tener cargado un modelo que piensa (escribe entre <think> y </think>): no se sabe.
-	return true
+	return false
 }
 
 // run llama al proveedor de la conexión. El detalle del fallo queda en el registro, sin la clave ni el texto.
-func (a *App) run(ctx context.Context, c Connection, in CompleteRequest) (string, error) {
+func (a *App) run(ctx context.Context, c Connection, in CompleteRequest) (Answer, error) {
 	p, ok := FindProvider(c.Provider)
 	if !ok {
-		return "", &ProviderError{Message: "This connection's provider isn't available."}
+		return Answer{}, &ProviderError{Message: "This connection's provider isn't available."}
 	}
 	key, err := a.key(c)
 	if err != nil {
-		return "", err
+		return Answer{}, err
 	}
 	in.MaxTokens = tokens(c, in.MaxTokens)
 	start := time.Now()
@@ -367,7 +370,7 @@ func (a *App) test(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
 		return
 	}
-	svc.JSON(w, http.StatusOK, map[string]string{"reply": text})
+	svc.JSON(w, http.StatusOK, map[string]string{"reply": text.Text})
 }
 
 // internalList da los ids de las conexiones de una organización, para validar flujos.
@@ -419,12 +422,12 @@ func (a *App) complete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	text, err := a.run(ctx, c, in)
+	answer, err := a.run(ctx, c, in)
 	if err != nil {
 		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
 		return
 	}
-	svc.JSON(w, http.StatusOK, map[string]string{"text": text})
+	svc.JSON(w, http.StatusOK, answer)
 }
 
 type modelsInput struct {

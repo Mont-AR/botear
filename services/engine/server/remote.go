@@ -105,11 +105,16 @@ func (a liveAssistant) Complete(ctx context.Context, req flow.AIRequest) (string
 	defer cancel()
 	var out struct {
 		Text string `json:"text"`
+		Cut  bool   `json:"cut"`
 	}
 	path := a.remote.AIURL + "/internal/orgs/" + url.PathEscape(a.orgID) + "/ai-connections/" + url.PathEscape(req.ConnectionID) + "/complete"
 	body := map[string]any{"system": req.System, "messages": req.Messages, "maxTokens": req.MaxTokens}
 	if err := a.remote.post(ctx, path, body, &out); err != nil {
 		return "", "failed: " + err.Error(), err
+	}
+	if out.Cut {
+		// La respuesta se usa igual; la traza le muestra al dueño por qué quedó a medias.
+		return out.Text, "answered, cut at the max tokens", nil
 	}
 	return out.Text, "answered", nil
 }

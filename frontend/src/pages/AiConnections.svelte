@@ -60,7 +60,8 @@
     if (connection.maxTokens) parts.push(`up to ${connection.maxTokens.toLocaleString('en-US')} tokens`);
     if (connection.thinking === 'off') parts.push("doesn't think");
     else if (connection.thinking) parts.push('thinks');
-    if (connection.effort) parts.push(`${effortLabel[connection.effort]} effort`);
+    const effort = connection.provider === 'openai' && !reasons(connection.model) ? '' : connection.effort;
+    if (effort) parts.push(`${effortLabel[effort]} effort`);
     return parts.join(' · ');
   }
 
@@ -78,7 +79,7 @@
       // Una conexión guardada antes de la regla puede tener esfuerzo en un modelo que no razona.
       effort: item && item.provider === 'openai' && !reasons(item.model) ? '' : (item?.effort ?? ''),
     };
-    advancedOpen = !!(item?.maxTokens || item?.thinking || item?.effort);
+    advancedOpen = !!(draft.maxTokens || draft.thinking || draft.effort);
     previousProvider = draft.provider;
     resetModels();
     loadModels();
@@ -109,6 +110,7 @@
     loadedFor = key;
     const mine = ++requestId;
     loadingModels = true;
+    modelsError = '';
     try {
       const result = await api.listAiModels({ id, provider: providerId, baseUrl, secret });
       if (mine !== requestId || !draft) return;
@@ -158,8 +160,9 @@
     const saved = await store.run(
       () => {
         // Lo mismo que revisa el servicio, con su mensaje, antes de mandar un número con decimales.
-        // Sin modelo, el servicio da el mensaje que corresponde ("Enter the model name").
-        const problem = model.trim() ? checkOptions(providerId, model.trim(), maxTokens, thinking, effort) : '';
+        // Sin modelo, solo se revisa el número: el servicio da el mensaje que corresponde ("Enter the model name").
+        const named = !!model.trim();
+        const problem = checkOptions(providerId, model.trim(), maxTokens, named ? thinking : '', named ? effort : '');
         if (problem) throw new ApiError('invalid', problem);
         return api.saveAiConnection(id, { name, provider: providerId, model, baseUrl, secret, maxTokens, thinking, effort });
       },

@@ -68,6 +68,12 @@ type CompleteRequest struct {
 	Whole bool `json:"whole,omitempty"`
 }
 
+// Answer es la respuesta del modelo. Cut dice que llegó al máximo de tokens antes de terminar.
+type Answer struct {
+	Text string `json:"text"`
+	Cut  bool   `json:"cut,omitempty"`
+}
+
 // ProviderError es un fallo del proveedor, con un mensaje para la interfaz que nunca trae la clave.
 type ProviderError struct {
 	Status  int
@@ -134,7 +140,7 @@ func anthropicBody(model string, maxTokens int, system string, messages []Messag
 }
 
 // Complete le pide una respuesta al proveedor.
-func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model, key string, opts Options, in CompleteRequest) (string, error) {
+func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model, key string, opts Options, in CompleteRequest) (Answer, error) {
 	messages := normalize(in.Messages)
 	var (
 		path string
@@ -158,7 +164,7 @@ func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model,
 	raw, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+path, bytes.NewReader(raw))
 	if err != nil {
-		return "", &ProviderError{Message: "The connection's URL isn't valid."}
+		return Answer{}, &ProviderError{Message: "The connection's URL isn't valid."}
 	}
 	setHeaders(req, p, key)
 	req.Header.Set("Content-Type", "application/json")
@@ -169,18 +175,18 @@ func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model,
 			err = urlErr.Err
 		}
 		if errors.Is(err, svc.ErrBlockedAddress) {
-			return "", &ProviderError{Message: "This address isn't allowed."}
+			return Answer{}, &ProviderError{Message: "This address isn't allowed."}
 		}
 		if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
-			return "", &ProviderError{Message: "The provider took too long to answer. Try again."}
+			return Answer{}, &ProviderError{Message: "The provider took too long to answer. Try again."}
 		}
 		if p.ID == "lmstudio" {
-			return "", &ProviderError{Message: "LM Studio didn't answer. Check that its local server is running and the URL is right."}
+			return Answer{}, &ProviderError{Message: "LM Studio didn't answer. Check that its local server is running and the URL is right."}
 		}
-		return "", &ProviderError{Message: "The provider didn't answer. Try again."}
+		return Answer{}, &ProviderError{Message: "The provider didn't answer. Try again."}
 	}
 	if status < 200 || status > 299 {
-		return "", &ProviderError{Status: status, Message: statusMessage(status, resp, key)}
+		return Answer{}, &ProviderError{Status: status, Message: statusMessage(status, resp, key)}
 	}
 	if p.format == "anthropic" {
 		return anthropicText(resp, in.Whole)
@@ -248,7 +254,7 @@ func statusMessage(status int, raw []byte, key string) string {
 	return fmt.Sprintf("The provider had an error (%d). Try again later.", status)
 }
 
-func anthropicText(raw []byte, whole bool) (string, error) {
+func anthropicText(raw []byte, whole bool) (Answer, error) {
 	var r struct {
 		Content []struct {
 			Type string `json:"type"`
@@ -257,11 +263,11 @@ func anthropicText(raw []byte, whole bool) (string, error) {
 		StopReason string `json:"stop_reason"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return "", &ProviderError{Message: "The provider's answer couldn't be read."}
+		return Answer{}, &ProviderError{Message: "The provider's answer couldn't be read."}
 	}
 	cut := r.StopReason == "max_tokens"
 	if r.StopReason == "refusal" {
-		return "", &ProviderError{Message: "The model declined to answer."}
+		return Answer{}, &ProviderError{Message: "The model declined to answer."}
 	}
 	// Los modelos con razonamiento devuelven también bloques de tipo thinking: solo cuenta el texto.
 	var text strings.Builder
@@ -273,7 +279,7 @@ func anthropicText(raw []byte, whole bool) (string, error) {
 	return nonEmpty(text.String(), cut, whole)
 }
 
-func openAIText(raw []byte, whole bool) (string, error) {
+func openAIText(raw []byte, whole bool) (Answer, error) {
 	var r struct {
 		Choices []struct {
 			Message struct {
@@ -283,7 +289,7 @@ func openAIText(raw []byte, whole bool) (string, error) {
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil || len(r.Choices) == 0 {
-		return "", &ProviderError{Message: "The provider's answer couldn't be read."}
+		return Answer{}, &ProviderError{Message: "The provider's answer couldn't be read."}
 	}
 	return nonEmpty(stripThinking(r.Choices[0].Message.Content), r.Choices[0].FinishReason == "length", whole)
 }
@@ -306,16 +312,16 @@ func stripThinking(s string) string {
 // nonEmpty devuelve el texto, o un error claro si quedó vacío. cut indica que el modelo llegó al
 // máximo de tokens: pensando, puede gastarlos todos antes de responder. Una respuesta cortada se
 // devuelve igual, salvo que se pida entera (whole), como el flujo que arma la IA.
-func nonEmpty(s string, cut, whole bool) (string, error) {
+func nonEmpty(s string, cut, whole bool) (Answer, error) {
 	s = strings.TrimSpace(s)
 	if s == "" && cut {
-		return "", &ProviderError{Message: "The model used all its tokens before answering, thinking included. Raise the max tokens in the connection's advanced options."}
+		return Answer{}, &ProviderError{Message: "The model used all its tokens before answering, thinking included. Raise the max tokens in the connection's advanced options."}
 	}
 	if cut && whole {
-		return "", &ProviderError{Message: "The model reached the max tokens before finishing its answer. Raise the max tokens in the connection's advanced options."}
+		return Answer{}, &ProviderError{Message: "The model reached the max tokens before finishing its answer. Raise the max tokens in the connection's advanced options."}
 	}
 	if s == "" {
-		return "", &ProviderError{Message: "The model gave an empty answer."}
+		return Answer{}, &ProviderError{Message: "The model gave an empty answer."}
 	}
-	return s, nil
+	return Answer{Text: s, Cut: cut}, nil
 }
