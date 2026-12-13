@@ -21,6 +21,8 @@ const ctx: ToolContext = {
   },
 };
 
+const version = (flowId: string) => snapshot.flows.find((flow) => flow.id === flowId)!.updatedAt;
+
 const draft = {
   start: 'hola',
   nodes: {
@@ -68,14 +70,14 @@ describe('herramientas del asistente', () => {
   it('pide el OK antes de cambiar un flujo que usa un bot activo', async () => {
     allow = false;
     const original = snapshot.flows.find((flow) => flow.id === 'f-bakery')!;
-    const outcome = await runTool('update_flow', { flowId: 'f-bakery', definition: draft }, ctx);
+    const outcome = await runTool('update_flow', { flowId: 'f-bakery', version: original.updatedAt, definition: draft }, ctx);
     expect(asked).toHaveLength(1);
     expect(outcome).toMatchObject({ isError: true, note: 'Change not allowed' });
     await ctx.refresh();
     expect(snapshot.flows.find((flow) => flow.id === 'f-bakery')!.updatedAt).toBe(original.updatedAt);
 
     allow = true;
-    expect((await runTool('update_flow', { flowId: 'f-bakery', definition: draft }, ctx)).isError).toBeFalsy();
+    expect((await runTool('update_flow', { flowId: 'f-bakery', version: original.updatedAt, definition: draft }, ctx)).isError).toBeFalsy();
     expect(Object.keys(snapshot.flows.find((flow) => flow.id === 'f-bakery')!.definition.nodes)).toEqual(['hola', 'tortas']);
   });
 
@@ -88,7 +90,7 @@ describe('herramientas del asistente', () => {
       return true;
     };
     try {
-      const outcome = await runTool('update_flow', { flowId: 'f-bakery', definition: draft }, ctx);
+      const outcome = await runTool('update_flow', { flowId: 'f-bakery', version: original.updatedAt, definition: draft }, ctx);
       expect(outcome).toMatchObject({ isError: true, note: 'The flow changed meanwhile' });
     } finally {
       ctx.approve = approve;
@@ -105,14 +107,30 @@ describe('herramientas del asistente', () => {
     expect(outcome.content).toContain('"options" must be a list');
   });
 
+  it('no guarda sobre una versión vieja del flujo', async () => {
+    const outcome = await runTool('update_flow', { flowId: 'f-cakes', version: version('f-cakes') - 1, definition: draft }, ctx);
+    expect(outcome).toMatchObject({ isError: true, note: 'Read the flow again' });
+    expect((await runTool('update_flow', { flowId: 'f-cakes', definition: draft }, ctx)).isError).toBe(true);
+    const read = JSON.parse((await runTool('get_flow', { flowId: 'f-cakes' }, ctx)).content);
+    const saved = await runTool('update_flow', { flowId: 'f-cakes', version: read.version, definition: draft }, ctx);
+    expect(JSON.parse(saved.content).version).toBe(version('f-cakes'));
+  });
+
+  it('acepta options null y pasos de API sin options, y rechaza etiquetas que no son texto', async () => {
+    const conNull = { start: 'hola', nodes: { hola: { message: 'Hola', options: [{ label: 'Chau', next: 'fin' }] }, fin: { message: 'Chau', options: null } } };
+    expect((await runTool('create_flow', { name: 'Null', definition: conNull }, ctx)).isError).toBeFalsy();
+    const etiqueta = { start: 'hola', nodes: { hola: { message: 'Hola', options: [{ label: 1, next: null }] } } };
+    expect((await runTool('create_flow', { name: 'Etiqueta', definition: etiqueta }, ctx)).content).toContain('"options" must be a list');
+  });
+
   it('cambia sin preguntar un flujo que no usa ningún bot activo', async () => {
-    const outcome = await runTool('update_flow', { flowId: 'f-cakes', name: 'Tortas nuevas', definition: draft }, ctx);
+    const outcome = await runTool('update_flow', { flowId: 'f-cakes', version: version('f-cakes'), name: 'Tortas nuevas', definition: draft }, ctx);
     expect(outcome.isError).toBeFalsy();
     expect(asked).toHaveLength(0);
   });
 
   it('los ejemplos no se cambian', async () => {
-    const outcome = await runTool('update_flow', { flowId: 'ex-salon', definition: draft }, ctx);
+    const outcome = await runTool('update_flow', { flowId: 'ex-salon', version: 0, definition: draft }, ctx);
     expect(outcome.isError).toBe(true);
     expect(outcome.content).toContain('read-only');
   });
@@ -146,7 +164,7 @@ describe('herramientas del asistente', () => {
   });
 
   it('prueba un flujo con mensajes', async () => {
-    await runTool('update_flow', { flowId: 'f-cakes', definition: draft }, ctx);
+    await runTool('update_flow', { flowId: 'f-cakes', version: version('f-cakes'), definition: draft }, ctx);
     const outcome = await runTool('test_flow', { flowId: 'f-cakes', messages: ['Tortas'] }, ctx);
     const { transcript } = JSON.parse(outcome.content);
     expect(transcript.filter((line: { from: string }) => line.from === 'bot').map((line: { text: string }) => line.text)).toEqual([

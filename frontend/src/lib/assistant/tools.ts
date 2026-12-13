@@ -59,7 +59,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: 'get_flow',
-    description: 'One flow with its whole definition, without the editor positions.',
+    description: 'One flow with its whole definition, without the editor positions, and its version. Pass that version to update_flow.',
     parameters: obj({ flowId: str('The flow id.') }, ['flowId']),
   },
   {
@@ -71,8 +71,11 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'update_flow',
     description:
-      "Saves changes to one of the person's flows: send the whole definition, and keep the id of every step you keep. Examples are read-only: create a new flow instead. If an active bot uses the flow, the person is asked to allow the change first.",
-    parameters: obj({ flowId: str('The flow id.'), name: str('New name, if it changes.'), definition: definitionSchema }, ['flowId', 'definition']),
+      "Saves changes to one of the person's flows: send the whole definition, and keep the id of every step you keep. Send the version that get_flow (or your last create_flow or update_flow) returned: if the person changed the flow since then, nothing is saved and you read it again. Examples are read-only: create a new flow instead. If an active bot uses the flow, the person is asked to allow the change first.",
+    parameters: obj(
+      { flowId: str('The flow id.'), version: { type: 'number', description: 'The version you read.' }, name: str('New name, if it changes.'), definition: definitionSchema },
+      ['flowId', 'version', 'definition'],
+    ),
   },
   {
     name: 'test_flow',
@@ -161,10 +164,16 @@ function readDefinition(input: Input, previous?: FlowDefinition | null): FlowDef
   for (const [id, node] of Object.entries(nodes)) {
     if (!node || typeof node !== 'object' || Array.isArray(node)) throw new ToolInputError(`Step "${id}" must be an object.`);
   }
-  for (const [id, node] of Object.entries(nodes as Record<string, { options?: unknown }>)) {
+  const goodOption = (option: unknown) => {
+    if (!option || typeof option !== 'object' || Array.isArray(option)) return false;
+    const { label, next } = option as { label?: unknown; next?: unknown };
+    return (label == null || typeof label === 'string') && (next == null || typeof next === 'string');
+  };
+  for (const [id, node] of Object.entries(nodes as Record<string, { kind?: unknown; options?: unknown }>)) {
     const { options } = node;
-    if (options !== undefined && (!Array.isArray(options) || options.some((option) => !option || typeof option !== 'object' || Array.isArray(option)))) {
-      throw new ToolInputError(`Step "${id}": "options" must be a list of {"label", "next"}.`);
+    if (node.kind === 'api' || options == null) continue;
+    if (!Array.isArray(options) || !options.every(goodOption)) {
+      throw new ToolInputError(`Step "${id}": "options" must be a list of {"label": text, "next": step id or null}.`);
     }
   }
   // Primero se completan los campos que faltan (un paso sin options, por ejemplo); las
@@ -295,7 +304,7 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
       const flow = findFlow(ctx.data(), text(input, 'flowId'));
       const usedByBots = ctx.data().bots.filter((bot) => bot.flowId === flow.id).map((bot) => ({ id: bot.id, name: bot.name, status: bot.status }));
       return result(
-        { id: flow.id, name: flow.name, description: flow.description, isExample: flow.isExample, usedByBots, definition: withoutPositions(flow.definition) },
+        { id: flow.id, version: flow.updatedAt, name: flow.name, description: flow.description, isExample: flow.isExample, usedByBots, definition: withoutPositions(flow.definition) },
         `Read the flow “${flow.name}”`,
       );
     }
@@ -306,15 +315,16 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
       const issues = problems(definition);
       if (issues) return { content: issues, isError: true, note: 'Checked a flow draft' };
       const created = await api.createFlow(flowName);
+      let saved;
       try {
-        await api.saveFlow(created.id, { name: flowName, definition });
+        saved = await api.saveFlow(created.id, { name: flowName, definition });
       } catch (error) {
         // El flujo vacío que se creó recién no sirve: se borra.
         await api.deleteFlow(created.id).catch(() => undefined);
         throw error;
       }
       await ctx.refresh();
-      return result({ saved: true, flowId: created.id }, `Created the flow “${flowName}”`, {
+      return result({ saved: true, flowId: created.id, version: saved.updatedAt }, `Created the flow “${flowName}”`, {
         kind: 'link',
         label: `Open “${flowName}”`,
         href: `#/flows/${encodeURIComponent(created.id)}`,
@@ -326,6 +336,9 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
       const data = ctx.data();
       const flow = findFlow(data, text(input, 'flowId'));
       if (flow.isExample) throw new ToolInputError('Examples are read-only. Create a new flow with create_flow instead.');
+      if (input.version !== flow.updatedAt) {
+        return { content: `The flow changed since you read it, or the version is missing. Nothing was saved. Call get_flow and make your change on the current version.`, isError: true, note: 'Read the flow again' };
+      }
       const flowName = text(input, 'name', false) || flow.name;
       const definition = readDefinition(input, flow.definition);
       const issues = problems(definition);
@@ -342,9 +355,9 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
           return { content: 'The flow changed while you waited for the OK. Nothing was saved. Call get_flow and make your change on the new version.', isError: true, note: 'The flow changed meanwhile' };
         }
       }
-      await api.saveFlow(flow.id, { name: flowName, definition });
+      const saved = await api.saveFlow(flow.id, { name: flowName, definition });
       await ctx.refresh();
-      return result({ saved: true, flowId: flow.id }, `Saved the flow “${flowName}”`, {
+      return result({ saved: true, flowId: flow.id, version: saved.updatedAt }, `Saved the flow “${flowName}”`, {
         kind: 'link',
         label: `Open “${flowName}”`,
         href: `#/flows/${encodeURIComponent(flow.id)}`,
@@ -470,6 +483,12 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
         const flowName = [...data.flows, ...data.examples].find((flow) => flow.id === flowId)?.name ?? flowId;
         const allowed = await ctx.approve(`Change the flow of “${bot.name}” to “${flowName}”? The bot is active, so contacts get the new flow right away.`);
         if (!allowed) return { content: "The person didn't allow this change. Nothing was saved.", isError: true, note: 'Change not allowed' };
+        // Mientras esperaba el OK, la persona pudo cambiar el bot: no se pisan sus cambios.
+        await ctx.refresh();
+        const now = ctx.data().bots.find((item) => item.id === bot.id);
+        if (!now || now.name !== bot.name || now.flowId !== bot.flowId || now.status !== bot.status) {
+          return { content: 'The bot changed while you waited for the OK. Nothing was saved. Call get_overview and try again if it still makes sense.', isError: true, note: 'The bot changed meanwhile' };
+        }
       }
       await api.updateBot(bot.id, { name: botName, flowId });
       await ctx.refresh();

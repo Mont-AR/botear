@@ -123,6 +123,8 @@
             </div>
             {#if connection.secretSet}
               <span class="badge ok"><span class="dot"></span>{connection.authHeader}</span>
+            {:else if connection.authHeader}
+              <span class="badge warn">Key missing: {connection.authHeader}</span>
             {:else}
               <span class="badge">No authentication</span>
             {/if}
