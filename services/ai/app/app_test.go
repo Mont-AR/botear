@@ -390,10 +390,29 @@ func TestOpcionesAvanzadas(t *testing.T) {
 	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(ThinkingMinTokens) {
 		t.Fatalf("modelo nuevo: %v", fake.last)
 	}
+	// El máximo que fija la persona se respeta también cuando se pide la respuesta entera.
+	c2 := create(map[string]any{"name": "Chico", "provider": "anthropic", "model": "claude-opus-4-8", "secret": "sk-ant", "baseUrl": srv.URL, "maxTokens": 1000})
+	big := map[string]any{"messages": []Message{{Role: "user", Content: "hola"}}, "maxTokens": 8000, "whole": true}
+	if code, body := h.do("POST", "/internal/orgs/o1/ai-connections/"+c2.ID+"/complete", nil, big, nil); code != 200 || fake.last["max_tokens"] != float64(1000) {
+		t.Fatalf("respuesta entera con tope: %d %s %v", code, body, fake.last)
+	}
+
 	// Con el prefijo de una pasarela, la familia se reconoce igual.
 	c = create(map[string]any{"name": "Pasarela", "provider": "anthropic", "model": "us.anthropic.claude-sonnet-4-6", "secret": "sk-ant", "baseUrl": srv.URL})
 	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(1000) {
 		t.Fatalf("pasarela con un modelo que no piensa: %v", fake.last)
+	}
+	if cleanOptions("anthropic", "us.anthropic.claude-opus-5-5", 0, "off", "") == "" {
+		t.Fatal("Opus 5.5 detrás de una pasarela tampoco se puede apagar")
+	}
+	if cleanOptions("anthropic", "anthropic/claude-opus-5.5", 0, "off", "") == "" || cleanOptions("openai", "openai/o3", 0, "", "high") != "" {
+		t.Fatal("nombres de pasarela con punto o con el proveedor adelante")
+	}
+	if thinksByDefault("anthropic.claude-v2:1") {
+		t.Fatal("Claude 2 en Bedrock no piensa")
+	}
+	if offThinkingType("anthropic/claude-sonnet-5.5") != "between_tools" {
+		t.Fatal("Sonnet 5.5 detrás de una pasarela se apaga con between_tools")
 	}
 	// deepseek-reasoner piensa siempre; deepseek-chat no.
 	c = create(map[string]any{"name": "R", "provider": "deepseek", "model": "deepseek-reasoner", "secret": "sk-ds", "baseUrl": srv.URL + "/v1"})

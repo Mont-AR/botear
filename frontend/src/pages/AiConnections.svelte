@@ -309,7 +309,7 @@
         </span>
       {/if}
     </div>
-    <details class="advanced" open={advancedOpen}>
+    <details class="advanced" bind:open={advancedOpen}>
       <summary>Advanced options</summary>
       <div class="advanced-body">
       <label class="field">

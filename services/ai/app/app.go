@@ -294,7 +294,8 @@ func (a *App) key(c Connection) (string, error) {
 
 // tokens es el máximo de la respuesta: el de la conexión si lo fijó; si no, el que pide quien llama,
 // con un mínimo cuando el modelo puede pensar, para que no gaste todo pensando. Es un tope: no se
-// cobra lo que no se usa.
+// cobra lo que no se usa. El máximo que fija la persona se respeta siempre, también en la prueba:
+// puede ser el límite del modelo, y la prueba tiene que mostrar si anda.
 func tokens(c Connection, requested int) int {
 	if c.MaxTokens > 0 {
 		return min(c.MaxTokens, MaxConnectionTokens)

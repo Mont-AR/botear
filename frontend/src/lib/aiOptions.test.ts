@@ -52,3 +52,12 @@ describe('noOptionsHint', () => {
     expect(noOptionsHint('anthropic', 'claude-x', true, true)).toContain("doesn't have thinking options");
   });
 });
+
+describe('alwaysThinks', () => {
+  it('reconoce el modelo detrás de una pasarela', () => {
+    expect(checkOptions('anthropic', 'us.anthropic.claude-opus-5-5', 0, 'off', '')).toContain('always thinks');
+    expect(checkOptions('anthropic', 'anthropic/claude-sonnet-5-5', 0, 'off', '')).toBe('');
+    expect(checkOptions('anthropic', 'anthropic/claude-opus-5.5', 0, 'off', '')).toContain('always thinks');
+    expect(checkOptions('openai', 'openai/o3', 0, '', 'high')).toBe('');
+  });
+});
