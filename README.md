@@ -96,6 +96,8 @@ El archivo guarda el nombre y el tipo de cada conexión a una API o a la IA que 
 
 En **Flows**, tocá **Create with AI** y contale a la IA de tu negocio y de lo que tiene que hacer el bot. La IA arma el flujo, Botear lo revisa y, si encuentra problemas, le pide a la IA que los corrija. A la derecha ves cada paso. Podés pedir cambios en la misma charla y, cuando te convenza, tocá **Create flow**: se guarda y se abre en el editor. Nada se guarda antes.
 
+Para cambiar un flujo que ya existe, abrilo y tocá **Edit with AI**. La charla parte del flujo como está, y a la derecha ves cómo queda. Con **Apply changes** los cambios pasan al editor, y se guardan recién con **Save**. Los pasos de API, la conexión de cada paso de IA y la ubicación de los pasos en el lienzo se conservan: la IA puede reconectar los pasos de API, pero no crearlos.
+
 Conviene darle los datos reales (horarios, precios, zonas de envío): la IA tiene indicado no inventarlos. Con un modelo local chico, el flujo puede salir con problemas o tardar; los modelos grandes de Claude, ChatGPT o DeepSeek funcionan mejor para esto.
 
 ## Prueba de punta a punta

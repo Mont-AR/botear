@@ -106,7 +106,7 @@ func (a *App) assistant(w http.ResponseWriter, r *http.Request, id svc.Identity)
 			svc.Pass(w, err)
 			return
 		}
-		out, err = a.readDraft(ctx, id.OrgID, req.ConnectionID, text)
+		out, err = a.readDraft(ctx, id.OrgID, req.ConnectionID, text, draft)
 		if err != nil {
 			svc.Pass(w, err)
 			return
@@ -210,7 +210,7 @@ func (d draftAnswer) fixRequest() string {
 	return b.String()
 }
 
-func (a *App) readDraft(ctx context.Context, orgID, connectionID, text string) (draftAnswer, error) {
+func (a *App) readDraft(ctx context.Context, orgID, connectionID, text string, previous json.RawMessage) (draftAnswer, error) {
 	var raw struct {
 		Reply string          `json:"reply"`
 		Name  string          `json:"name"`
@@ -230,7 +230,7 @@ func (a *App) readDraft(ctx context.Context, orgID, connectionID, text string) (
 	if len(raw.Flow) == 0 || string(raw.Flow) == "null" {
 		return out, nil
 	}
-	definition, err := tidyDraft(raw.Flow, connectionID)
+	definition, err := tidyDraft(raw.Flow, connectionID, previous)
 	if err != nil {
 		out.Issues = []Issue{{Message: "The flow is not in a valid format."}}
 		return out, nil
@@ -262,8 +262,10 @@ func clip(text string, limit int) string {
 }
 
 // tidyDraft completa lo que el modelo no tiene que pensar: la versión, la conexión de los
-// pasos de IA y la posición de cada paso en el editor.
-func tidyDraft(flow json.RawMessage, connectionID string) (json.RawMessage, error) {
+// pasos de IA y la posición de cada paso en el editor. Al cambiar un flujo, los pasos que siguen
+// con el mismo id y tipo conservan su posición y su conexión, y los de API todo lo que el modelo
+// no mandó: los configuró el dueño y el modelo no los ve completos.
+func tidyDraft(flow json.RawMessage, connectionID string, previous json.RawMessage) (json.RawMessage, error) {
 	var def struct {
 		Start string                    `json:"start"`
 		Nodes map[string]map[string]any `json:"nodes"`
@@ -271,12 +273,32 @@ func tidyDraft(flow json.RawMessage, connectionID string) (json.RawMessage, erro
 	if err := json.Unmarshal(flow, &def); err != nil || def.Nodes == nil {
 		return nil, errors.New("formato")
 	}
-	for _, node := range def.Nodes {
+	before := draftNodes(previous)
+	for id, node := range def.Nodes {
 		if node == nil {
 			return nil, errors.New("formato")
 		}
-		if node["kind"] == "ai" {
+		prev := before[id]
+		if prev != nil && prev["kind"] != node["kind"] {
+			prev = nil
+		}
+		delete(node, "position")
+		switch node["kind"] {
+		case "ai":
 			node["connectionId"] = connectionID
+			if c, ok := prev["connectionId"].(string); ok && c != "" {
+				node["connectionId"] = c
+			}
+		case "api":
+			delete(node, "connectionId")
+			for key, value := range prev {
+				if _, ok := node[key]; !ok {
+					node[key] = value
+				}
+			}
+		}
+		if p, ok := prev["position"]; ok {
+			node["position"] = p
 		}
 		if node["kind"] != "api" {
 			if _, ok := node["options"]; !ok {
@@ -288,7 +310,42 @@ func tidyDraft(flow json.RawMessage, connectionID string) (json.RawMessage, erro
 	return json.Marshal(map[string]any{"schemaVersion": 1, "start": def.Start, "nodes": def.Nodes})
 }
 
-// layout ubica los pasos por columnas según la distancia al inicio, como los flujos de ejemplo.
+func draftNodes(draft json.RawMessage) map[string]map[string]any {
+	var def struct {
+		Nodes map[string]map[string]any `json:"nodes"`
+	}
+	if len(draft) == 0 || json.Unmarshal(draft, &def) != nil {
+		return nil
+	}
+	return def.Nodes
+}
+
+// promptDraft es el borrador que ve el modelo, sin la posición ni la conexión de cada paso.
+// También dice si tiene pasos de API, que el modelo conserva pero no crea.
+func promptDraft(draft json.RawMessage) (json.RawMessage, bool) {
+	var def map[string]any
+	if json.Unmarshal(draft, &def) != nil {
+		return draft, false
+	}
+	nodes, _ := def["nodes"].(map[string]any)
+	hasAPI := false
+	for _, n := range nodes {
+		if node, ok := n.(map[string]any); ok {
+			delete(node, "position")
+			delete(node, "connectionId")
+			hasAPI = hasAPI || node["kind"] == "api"
+		}
+	}
+	delete(def, "schemaVersion")
+	out, err := json.Marshal(def)
+	if err != nil {
+		return draft, hasAPI
+	}
+	return out, hasAPI
+}
+
+// layout ubica los pasos nuevos por columnas según la distancia al inicio, como los flujos de
+// ejemplo. Los que ya tienen posición quedan donde están, y los nuevos no se les superponen.
 func layout(start string, nodes map[string]map[string]any) {
 	column := map[string]int{}
 	order := []string{}
@@ -323,9 +380,25 @@ func layout(start string, nodes map[string]map[string]any) {
 		column[id] = last + 1
 		order = append(order, id)
 	}
+	type spot struct{ x, y float64 }
+	taken := map[spot]bool{}
+	for _, node := range nodes {
+		if p, ok := node["position"].(map[string]any); ok {
+			x, _ := p["x"].(float64)
+			y, _ := p["y"].(float64)
+			taken[spot{x, y}] = true
+		}
+	}
 	rows := map[int]int{}
 	for _, id := range order {
+		if _, ok := nodes[id]["position"]; ok {
+			continue
+		}
 		c := column[id]
+		for taken[spot{float64(c * 340), float64(rows[c] * 200)}] {
+			rows[c]++
+		}
+		taken[spot{float64(c * 340), float64(rows[c] * 200)}] = true
 		nodes[id]["position"] = map[string]int{"x": c * 340, "y": rows[c] * 200}
 		rows[c]++
 	}
@@ -384,13 +457,17 @@ AI step: {"kind": "ai", "message": "first message", "instructions": "how to answ
 - "onError" is where the customer goes if the model can't answer, usually a message step with a handoff.
 - Leave out "connectionId"; Botear fills it in.
 
-Do not use API steps or any other kind of step. Leave out "position".
+Do not add API steps or any other kind of step. Leave out "position".
 Every "next" and "onError" must be the id of a step in "nodes", and every step must be reachable from the start.
 </flow_format>`)
 	if draft != nil {
+		current, hasAPI := promptDraft(draft)
 		b.WriteString("\n\n<current_flow>\n")
-		b.Write(draft)
-		b.WriteString("\n</current_flow>\nThis is the flow so far. Change it as the owner asks and send the whole flow.")
+		b.Write(current)
+		b.WriteString("\n</current_flow>\nThis is the flow so far. Change it as the owner asks and send the whole flow. Keep the id of every step you keep, and don't change what the owner didn't ask to change.")
+		if hasAPI {
+			b.WriteString(` The flow has API steps ("kind": "api"), which the owner set up. Keep them exactly as they are unless the owner asks to remove them. You can change where their exits ("onSuccess", "onEmpty", "onError") go and point other steps to them.`)
+		}
 	}
 	return b.String()
 }
