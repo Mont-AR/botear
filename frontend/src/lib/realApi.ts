@@ -121,6 +121,7 @@ export const realApi: Api = {
   createFlow: (name) => request('POST', '/flows', { name }),
   saveFlow: (flowId, changes) => request('PUT', `/flows/${id(flowId)}`, changes),
   duplicateFlow: (flowId) => request('POST', `/flows/${id(flowId)}/duplicate`),
+  importFlow: (input) => request('POST', '/flows/import', input),
   deleteFlow: async (flowId) => {
     await request('DELETE', `/flows/${id(flowId)}`);
   },

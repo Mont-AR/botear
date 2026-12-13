@@ -1,6 +1,7 @@
 // Única puerta de las pantallas hacia el backend. Con VITE_API_MODE=real usa los
 // servicios de Botear (realApi.ts); si no, el backend simulado del navegador.
 import type { DetectResult, OpenApiSource } from './apiEndpoints';
+import type { FlowImport } from './flowFile';
 import { REAL_API } from './config';
 import { backend } from './mock/backend';
 import { auth as realAuth, realApi } from './realApi';
@@ -67,6 +68,9 @@ const mockApi = {
     call(() => backend.saveFlow(userId, flowId, changes)),
   /** POST /api/flows/:id/duplicate */
   duplicateFlow: (flowId: string): Promise<Flow> => call(() => backend.duplicateFlow(userId, flowId)),
+  /** POST /api/flows/import. Crea un flujo nuevo con lo que trae un archivo exportado. */
+  importFlow: (input: FlowImport): Promise<{ flow: Flow; clearedConnections: number }> =>
+    call(() => backend.importFlow(userId, input)),
   /** DELETE /api/flows/:id */
   deleteFlow: (flowId: string) => call(() => backend.deleteFlow(userId, flowId)),
   /** POST /api/flows/simulate. Sin estado en el servidor ni conexión con servicios. */

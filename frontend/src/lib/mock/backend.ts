@@ -27,6 +27,7 @@ import { SERVICES, templateAccount } from '../services';
 import { templateVariables, validateTemplateContent, validateTemplateName } from '../templates';
 import { AI_PROVIDERS } from '../types';
 import { stepFlow, validateFlow } from './engine';
+import type { FlowImport } from '../flowFile';
 import { createSeed, DEMO_API_HOST, DEMO_OPENAPI, type MockDb } from './seed';
 
 const STORAGE_KEY = 'botear-demo-v11';
@@ -263,6 +264,37 @@ export const backend = {
     db.flows.push(flow);
     persist();
     return flow;
+  },
+
+  /** El servidor real valida el formato con engine; la demo revisa lo mínimo. */
+  importFlow(userId: string, input: FlowImport): { flow: Flow; clearedConnections: number } {
+    const name = input.name.trim();
+    if (!name) throw new ApiError('invalid', 'The flow needs a name.');
+    const definition = structuredClone(input.definition);
+    if (!definition || typeof definition.start !== 'string' || typeof definition.nodes !== 'object' || definition.nodes === null) {
+      throw new ApiError('invalid', "This file doesn't have a Botear flow.");
+    }
+    let clearedConnections = 0;
+    for (const node of Object.values(definition.nodes)) {
+      if (node.kind !== 'api' && node.kind !== 'ai') continue;
+      const list = node.kind === 'api' ? db.apiConnections : db.aiConnections;
+      if (node.connectionId && !list.some((item) => item.id === node.connectionId)) {
+        node.connectionId = '';
+        clearedConnections++;
+      }
+    }
+    const flow: Flow = {
+      id: newId('f'),
+      isExample: false,
+      name: name.slice(0, 100),
+      description: input.description.trim().slice(0, 500),
+      createdBy: userId,
+      updatedAt: Date.now(),
+      definition,
+    };
+    db.flows.push(flow);
+    persist();
+    return { flow, clearedConnections };
   },
 
   deleteFlow(userId: string, flowId: string): void {

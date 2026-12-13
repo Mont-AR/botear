@@ -335,3 +335,49 @@ func TestPasosDeIA(t *testing.T) {
 		t.Fatalf("uso: %+v", out)
 	}
 }
+
+func TestImportar(t *testing.T) {
+	h := newHarness(t)
+	def := json.RawMessage(`{"start":"a","nodes":{"a":{"message":"Hola","options":[{"label":"x","next":"b"}],"position":{"x":1.5,"y":0}},"b":{"kind":"api","connectionId":"api_ok","position":{"x":0,"y":0}},"c":{"kind":"ai","connectionId":"ai_de_otro","position":{"x":0,"y":0}}}}`)
+	var out struct {
+		Flow               Flow
+		ClearedConnections int
+	}
+	if code := h.do("POST", "/v1/flows/import", owner, map[string]any{"name": " Turnos ", "description": "De otra instalación", "definition": def}, &out); code != 201 {
+		t.Fatalf("importar: %d", code)
+	}
+	if out.Flow.Name != "Turnos" || out.Flow.Description != "De otra instalación" || out.Flow.IsExample || out.ClearedConnections != 1 {
+		t.Fatalf("importado: %+v", out)
+	}
+	var saved struct {
+		Nodes map[string]struct {
+			ConnectionID string `json:"connectionId"`
+			Position     struct{ X float64 }
+		} `json:"nodes"`
+	}
+	_ = json.Unmarshal(out.Flow.Definition, &saved)
+	if saved.Nodes["b"].ConnectionID != "api_ok" || saved.Nodes["c"].ConnectionID != "" || saved.Nodes["a"].Position.X != 1.5 {
+		t.Fatalf("conexiones: %+v", saved)
+	}
+	var list flowList
+	h.do("GET", "/v1/flows", owner, nil, &list)
+	if len(list.Flows) != 1 {
+		t.Fatalf("lista: %d", len(list.Flows))
+	}
+
+	// Un archivo que no es un flujo, sin nombre, o de alguien que no es el dueño.
+	for _, bad := range []any{json.RawMessage(`[1]`), json.RawMessage(`{"start":"a"}`), json.RawMessage(`"x"`)} {
+		if code := h.do("POST", "/v1/flows/import", owner, map[string]any{"name": "X", "definition": bad}, nil); code != 400 {
+			t.Fatalf("no es un flujo %s: %d", bad, code)
+		}
+	}
+	if code := h.do("POST", "/v1/flows/import", owner, map[string]any{"name": " ", "definition": def}, nil); code != 400 {
+		t.Fatalf("sin nombre: %d", code)
+	}
+	if code := h.do("POST", "/v1/flows/import", owner, map[string]any{"name": "X", "description": strings.Repeat("a", 501), "definition": def}, nil); code != 400 {
+		t.Fatalf("descripción larga: %d", code)
+	}
+	if code := h.do("POST", "/v1/flows/import", agent, map[string]any{"name": "X", "definition": def}, nil); code != 403 {
+		t.Fatalf("agente: %d", code)
+	}
+}

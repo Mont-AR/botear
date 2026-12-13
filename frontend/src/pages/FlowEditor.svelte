@@ -6,6 +6,7 @@
   import Modal from '../lib/components/Modal.svelte';
   import MoreMenu from '../lib/components/MoreMenu.svelte';
   import { connectPort, flowPorts, newAiNode, newApiNode } from '../lib/flow';
+  import { downloadText, exportFlow, flowFileName } from '../lib/flowFile';
   import { router } from '../lib/router.svelte';
   import { store } from '../lib/store.svelte';
   import type { AiNode, ApiNode, Flow, FlowDefinition, FlowNode, MessageNode } from '../lib/types';
@@ -139,6 +140,18 @@
     }
   }
 
+  /** Exporta lo que se ve en el editor, con o sin cambios guardados. */
+  function exportCurrent() {
+    if (!flow) return;
+    const flowName = (readonly ? flow.name : name).trim() || flow.name;
+    const text = exportFlow(
+      { name: flowName, description: flow.description, definition },
+      { api: store.data.apiConnections, ai: store.data.aiConnections },
+    );
+    downloadText(flowFileName(flowName), text);
+    store.notify(dirty ? 'Flow exported, with your unsaved changes.' : 'Flow exported.');
+  }
+
   async function duplicate() {
     const copy = await store.run(() => api.duplicateFlow(flowId), 'Editable copy created.');
     if (copy) router.go(`/flows/${copy.id}`);
@@ -199,9 +212,10 @@
         {#if !readonly}
           <button class="btn primary" disabled={!dirty || issues.length > 0 || !name.trim()} onclick={save}>Save</button>
         {/if}
-        {#if canDelete}
-          <MoreMenu><button onclick={() => (confirmingDelete = true)}>Delete flow</button></MoreMenu>
-        {/if}
+        <MoreMenu>
+          <button onclick={exportCurrent}>Export flow</button>
+          {#if canDelete}<button onclick={() => (confirmingDelete = true)}>Delete flow</button>{/if}
+        </MoreMenu>
       </div>
     </header>
 
