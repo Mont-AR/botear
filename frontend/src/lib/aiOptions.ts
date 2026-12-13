@@ -19,8 +19,16 @@ export const ANTHROPIC_EFFORTS: Exclude<AiEffort, ''>[] = ['low', 'medium', 'hig
 export const OPENAI_EFFORTS: Exclude<AiEffort, ''>[] = ['low', 'medium', 'high'];
 
 /** Fable, Mythos y Opus 5.5 no permiten apagar el pensamiento. */
-export const alwaysThinks = (model: string) =>
-  model.startsWith('claude-fable-') || model.startsWith('claude-mythos-') || model.startsWith('claude-opus-5-5');
+/** Saca el prefijo que algunas pasarelas ponen al nombre (us.anthropic.claude-…, anthropic/claude-…). */
+const family = (model: string) => {
+  const at = model.indexOf('claude-');
+  return at >= 0 ? model.slice(at) : model;
+};
+
+export const alwaysThinks = (model: string) => {
+  const name = family(model);
+  return name.startsWith('claude-fable-') || name.startsWith('claude-mythos-') || name.startsWith('claude-opus-5-5');
+};
 
 /** Modelos de OpenAI que razonan y aceptan esfuerzo: o1, o3, o4 y gpt-5, sin las variantes de chat ni los primeros o1. */
 export function reasons(model: string): boolean {

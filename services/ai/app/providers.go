@@ -66,6 +66,8 @@ type CompleteRequest struct {
 	// Whole pide la respuesta entera: si el modelo llega al máximo de tokens, es un error en vez del
 	// texto cortado. Lo usa quien no puede usar media respuesta, como el flujo que arma la IA.
 	Whole bool `json:"whole,omitempty"`
+	// test es la prueba de la conexión, que no usa su máximo de tokens. No viene en el pedido.
+	test bool
 }
 
 // Answer es la respuesta del modelo. Cut dice que llegó al máximo de tokens antes de terminar.

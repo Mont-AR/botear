@@ -390,10 +390,28 @@ func TestOpcionesAvanzadas(t *testing.T) {
 	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(ThinkingMinTokens) {
 		t.Fatalf("modelo nuevo: %v", fake.last)
 	}
+	// El máximo de la conexión es para el bot: quien pide la respuesta entera recibe lo que pide,
+	// y la prueba de la conexión no lo usa.
+	c = create(map[string]any{"name": "Tope", "provider": "anthropic", "model": "claude-opus-4-8", "secret": "sk-ant", "baseUrl": srv.URL, "maxTokens": 16000})
+	big := map[string]any{"messages": []Message{{Role: "user", Content: "hola"}}, "maxTokens": 8000, "whole": true}
+	c2 := create(map[string]any{"name": "Chico", "provider": "anthropic", "model": "claude-opus-4-8", "secret": "sk-ant", "baseUrl": srv.URL, "maxTokens": 1000})
+	if code, body := h.do("POST", "/internal/orgs/o1/ai-connections/"+c2.ID+"/complete", nil, big, nil); code != 200 || fake.last["max_tokens"] != float64(8000) {
+		t.Fatalf("respuesta entera con tope chico: %d %s %v", code, body, fake.last)
+	}
+	if code, body := h.do("POST", "/v1/ai-connections/"+c.ID+"/test", owner, nil, nil); code != 200 || fake.last["max_tokens"] != float64(TestMaxTokens) {
+		t.Fatalf("prueba con tope grande: %d %s %v", code, body, fake.last)
+	}
+
 	// Con el prefijo de una pasarela, la familia se reconoce igual.
 	c = create(map[string]any{"name": "Pasarela", "provider": "anthropic", "model": "us.anthropic.claude-sonnet-4-6", "secret": "sk-ant", "baseUrl": srv.URL})
 	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(1000) {
 		t.Fatalf("pasarela con un modelo que no piensa: %v", fake.last)
+	}
+	if cleanOptions("anthropic", "us.anthropic.claude-opus-5-5", 0, "off", "") == "" {
+		t.Fatal("Opus 5.5 detrás de una pasarela tampoco se puede apagar")
+	}
+	if offThinkingType("anthropic/claude-sonnet-5-5") != "between_tools" {
+		t.Fatal("Sonnet 5.5 detrás de una pasarela se apaga con between_tools")
 	}
 	// deepseek-reasoner piensa siempre; deepseek-chat no.
 	c = create(map[string]any{"name": "R", "provider": "deepseek", "model": "deepseek-reasoner", "secret": "sk-ds", "baseUrl": srv.URL + "/v1"})

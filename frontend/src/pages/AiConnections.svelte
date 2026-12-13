@@ -117,6 +117,11 @@
       models = result.models;
       modelsError = result.models.length === 0 ? "The provider didn't list any models. Write the model name." : '';
       manual = result.models.length === 0;
+      // Las opciones guardadas que el modelo no acepta se quitan, como al elegirlo.
+      const listed = result.models.find((item) => item.id === draft!.model) ?? null;
+      const fitted = fitOptions(listed, draft.thinking, draft.effort);
+      draft.thinking = fitted.thinking;
+      draft.effort = fitted.effort;
     } catch (error) {
       if (mine !== requestId) return;
       models = null;
@@ -309,7 +314,7 @@
         </span>
       {/if}
     </div>
-    <details class="advanced" open={advancedOpen}>
+    <details class="advanced" bind:open={advancedOpen}>
       <summary>Advanced options</summary>
       <div class="advanced-body">
       <label class="field">

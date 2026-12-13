@@ -294,10 +294,15 @@ func (a *App) key(c Connection) (string, error) {
 
 // tokens es el máximo de la respuesta: el de la conexión si lo fijó; si no, el que pide quien llama,
 // con un mínimo cuando el modelo puede pensar, para que no gaste todo pensando. Es un tope: no se
-// cobra lo que no se usa.
-func tokens(c Connection, requested int) int {
+// cobra lo que no se usa. El máximo de la conexión es para las respuestas del bot: quien pide la
+// respuesta entera (el asistente que arma flujos) recibe al menos lo que pide.
+func tokens(c Connection, requested int, whole bool) int {
 	if c.MaxTokens > 0 {
-		return min(c.MaxTokens, MaxConnectionTokens)
+		limit := min(c.MaxTokens, MaxConnectionTokens)
+		if whole {
+			return max(limit, requested)
+		}
+		return limit
 	}
 	if mayThink(c) {
 		return max(requested, ThinkingMinTokens)
@@ -333,7 +338,12 @@ func (a *App) run(ctx context.Context, c Connection, in CompleteRequest) (Answer
 	if err != nil {
 		return Answer{}, err
 	}
-	in.MaxTokens = tokens(c, in.MaxTokens)
+	if in.test {
+		// La prueba no usa el máximo de la conexión: pide poco, con lugar para pensar si el modelo piensa.
+		in.MaxTokens = tokens(Connection{Provider: c.Provider, Model: c.Model, Thinking: c.Thinking, Effort: c.Effort}, in.MaxTokens, false)
+	} else {
+		in.MaxTokens = tokens(c, in.MaxTokens, in.Whole)
+	}
 	start := time.Now()
 	opts := Options{Thinking: c.Thinking, Effort: c.Effort}
 	if c.Provider == "openai" && !reasons(c.Model) {
@@ -365,6 +375,7 @@ func (a *App) test(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		System:    "You check that a connection works. Answer with one short sentence.",
 		Messages:  []Message{{Role: "user", Content: "Reply with: Connection OK."}},
 		MaxTokens: TestMaxTokens,
+		test:      true,
 	})
 	if err != nil {
 		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
