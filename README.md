@@ -86,6 +86,12 @@ En el editor, **+ Add AI step** agrega un paso que conversa con el modelo:
 
 Además de esas instrucciones e información, el modelo ve un resumen del flujo, los datos que guardó el contacto y los últimos mensajes de la charla en ese paso. En **Test** del editor, los pasos de IA usan el modelo de verdad, así que también se cobran.
 
+### Exportar e importar flujos
+
+En el editor de un flujo, el menú **⋯** tiene **Export flow**: descarga un archivo `.botear-flow.json` con lo que ves en el editor, también los cambios sin guardar. En **Flows**, **Import flow** lo carga como un flujo nuevo, sin pisar ninguno. Sirve para pasar un flujo de una instalación a otra.
+
+El archivo guarda el nombre y el tipo de cada conexión a una API o a la IA que usa el flujo, nunca su URL ni su clave. Al importar, cada paso se asocia con una conexión de esta instalación del mismo tipo y con el mismo nombre; si no la hay, el paso queda sin conexión y la elegís en el editor antes de guardar.
+
 ### Crear un flujo conversando con la IA
 
 En **Flows**, tocá **Create with AI** y contale a la IA de tu negocio y de lo que tiene que hacer el bot. La IA arma el flujo, Botear lo revisa y, si encuentra problemas, le pide a la IA que los corrija. A la derecha ves cada paso. Podés pedir cambios en la misma charla y, cuando te convenza, tocá **Create flow**: se guarda y se abre en el editor. Nada se guarda antes.
@@ -98,7 +104,7 @@ Conviene darle los datos reales (horarios, precios, zonas de envío): la IA tien
 make e2e
 ```
 
-Levanta una instalación aparte (proyecto `botear-e2e`, con su propia base) y cambia Telegram y las APIs externas por servidores simulados (`tools/fake-telegram`, `tools/fake-apis`). Recorre: instalar, crear el usuario, crear y guardar un flujo, crear un bot, conectarlo a Telegram y que responda a un contacto, conectar una API externa para que el bot responda con sus datos, y conectar la IA con modelos simulados con la forma de Claude y de OpenAI. Después reinicia los servicios y la base, y comprueba que el flujo, el bot y las conexiones siguen guardados y que el bot sigue respondiendo. Al final borra todo. No toca los datos de `make up`; con `KEEP=1 make e2e` deja los contenedores levantados para mirarlos. Necesita Docker Compose 2.24 o más nuevo.
+Levanta una instalación aparte (proyecto `botear-e2e`, con su propia base) y cambia Telegram y las APIs externas por servidores simulados (`tools/fake-telegram`, `tools/fake-apis`). Recorre: instalar, crear el usuario, crear y guardar un flujo, crear un bot, conectarlo a Telegram y que responda a un contacto, conectar una API externa para que el bot responda con sus datos, conectar la IA con modelos simulados con la forma de Claude y de OpenAI, e importar un flujo exportado. Después reinicia los servicios y la base, y comprueba que el flujo, el bot y las conexiones siguen guardados y que el bot sigue respondiendo. Al final borra todo. No toca los datos de `make up`; con `KEEP=1 make e2e` deja los contenedores levantados para mirarlos. Necesita Docker Compose 2.24 o más nuevo.
 
 ## Tareas
 

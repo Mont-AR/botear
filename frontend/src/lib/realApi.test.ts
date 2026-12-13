@@ -58,6 +58,14 @@ describe('realApi', () => {
     expect(JSON.parse(calls[2].init.body as string).endpoints[0]).toMatchObject({ method: 'GET', path: '/pokemon', source: 'detected' });
   });
 
+  it('importa un flujo con POST /flows/import', async () => {
+    const definition = { start: 'a', nodes: {} };
+    const calls = mockFetch({ 'POST /api/flows/import': { status: 201, body: { flow: { id: 'f9', name: 'X' }, clearedConnections: 0 } } });
+    const result = await realApi.importFlow({ name: 'X', description: '', definition });
+    expect(result.flow.id).toBe('f9');
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ name: 'X', description: '', definition });
+  });
+
   it('guarda los endpoints como lista completa, sin ids nuevos', async () => {
     const existing = { id: 'ep_1', method: 'GET', path: '/a', description: '', source: 'manual', response: null };
     const calls = mockFetch({

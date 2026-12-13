@@ -19,6 +19,7 @@ Flujos de cada organización y flujos de ejemplo. Es dueño del schema `flows`.
 | `GET /v1/flows/{id}` | Un flujo propio o de ejemplo. |
 | `PUT /v1/flows/{id}` | Guarda `{name, definition}`. |
 | `POST /v1/flows/{id}/duplicate` | Copia un flujo propio o de ejemplo. |
+| `POST /v1/flows/import` | Solo el dueño. Crea un flujo nuevo con `{name, description, definition}` de un archivo exportado → `{flow, clearedConnections}`. Rechaza lo que no tiene el formato de un flujo (400). Los pasos que apuntan a una conexión que no es de la organización quedan sin conexión. |
 | `DELETE /v1/flows/{id}` | Borra si ningún bot lo usa (409 si alguno lo usa). |
 | `POST /v1/flows/validate` | `{definition}` → `{issues}`. |
 | `POST /v1/flows/simulate` | Chat de prueba: `{definition, state, input, apiMode}`. No guarda nada. |

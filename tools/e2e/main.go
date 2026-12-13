@@ -256,6 +256,43 @@ func crear() {
 	aiID := conectarIA()
 	pasoIA(botID, flowID, aiID)
 	crearConIA(aiID)
+	importarFlujo(flowID)
+}
+
+// importarFlujo exporta un flujo como lo hace la interfaz y lo importa como flujo nuevo. Un paso
+// que apunta a una conexión de otra instalación queda sin conexión.
+func importarFlujo(flowID string) {
+	criterio("Importar y exportar flujos: el flujo exportado vuelve como flujo nuevo", func() error {
+		var f flow
+		if err := expect(api("GET", "/flows/"+flowID, nil), 200, "GET /api/flows/:id"); err != nil {
+			return err
+		}
+		api("GET", "/flows/"+flowID, nil).json(&f)
+		nodes, _ := f.Definition["nodes"].(map[string]any)
+		if nodes == nil {
+			return fmt.Errorf("el flujo no tiene pasos")
+		}
+		nodes["externo"] = map[string]any{"kind": "api", "connectionId": "api_de_otra_instalacion", "method": "GET", "path": "/x", "position": map[string]any{"x": 0, "y": 0}}
+		r := api("POST", "/flows/import", map[string]any{"name": flowName + " (importado)", "description": "Exportado", "definition": f.Definition})
+		if err := expect(r, 201, "POST /api/flows/import"); err != nil {
+			return err
+		}
+		var out struct {
+			Flow               flow
+			ClearedConnections int
+		}
+		r.json(&out)
+		imported, _ := out.Flow.Definition["nodes"].(map[string]any)
+		start, _ := imported["start"].(map[string]any)
+		externo, _ := imported["externo"].(map[string]any)
+		if out.Flow.ID == flowID || start["message"] != saludo || out.ClearedConnections != 1 || externo["connectionId"] != "" {
+			return fmt.Errorf("el flujo importado no es el esperado: %+v", out)
+		}
+		if r := api("POST", "/flows/import", map[string]any{"name": "Roto", "definition": map[string]any{"start": "a"}}); r.Code != 400 {
+			return fmt.Errorf("importar algo que no es un flujo: se esperaba 400 y respondió %d", r.Code)
+		}
+		return nil
+	})
 }
 
 // llamadas cuenta los pedidos que recibieron las APIs simuladas en una ruta.

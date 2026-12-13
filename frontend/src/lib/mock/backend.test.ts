@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ApiError, backend } from './backend';
 import { DEMO_OPENAPI } from './seed';
+import type { FlowDefinition } from '../types';
 
 const OWNER = 'u-ana';
 
@@ -293,6 +294,29 @@ describe('conexiones a APIs', () => {
       backend.saveApiConnection(OWNER, saved.id, { ...input, name: 'Otro', secret: '' });
       expect(backend.snapshot(OWNER).apiConnections.find((item) => item.id === saved.id)?.endpoints).toHaveLength(1);
     });
+  });
+});
+
+describe('importar flujos', () => {
+  it('crea un flujo nuevo y deja sin conexión los pasos que no son de acá', () => {
+    const definition = {
+      start: 'a',
+      nodes: {
+        a: { message: 'Hola', options: [{ label: 'x', next: 'b' }], position: { x: 0, y: 0 } },
+        b: { kind: 'api', connectionId: 'api-catalog', method: 'GET', path: '/properties', position: { x: 1, y: 0 } },
+        c: { kind: 'api', connectionId: 'api-de-otro', method: 'GET', path: '/x', position: { x: 2, y: 0 } },
+      },
+    } as unknown as FlowDefinition;
+    const before = backend.snapshot(OWNER).flows.length;
+    const { flow, clearedConnections } = backend.importFlow(OWNER, { name: ' Ventas ', description: 'D', definition });
+    expect(flow).toMatchObject({ name: 'Ventas', description: 'D', isExample: false });
+    expect(clearedConnections).toBe(1);
+    const nodes = flow.definition.nodes as Record<string, { connectionId?: string }>;
+    expect(nodes.b.connectionId).toBe('api-catalog');
+    expect(nodes.c.connectionId).toBe('');
+    expect(backend.snapshot(OWNER).flows).toHaveLength(before + 1);
+    expect(code(() => backend.importFlow(OWNER, { name: 'X', description: '', definition: {} as FlowDefinition }))).toBe('invalid');
+    expect(code(() => backend.importFlow(OWNER, { name: ' ', description: '', definition }))).toBe('invalid');
   });
 });
 

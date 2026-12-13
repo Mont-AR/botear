@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api';
+  import { matchConnections, parseFlowFile } from '../lib/flowFile';
   import FlowAssistant from '../lib/components/FlowAssistant.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import { router } from '../lib/router.svelte';
@@ -25,6 +26,25 @@
   };
   const botUsing = (flow: Flow) => store.data.bots.find((bot) => bot.flowId === flow.id);
 
+  let fileInput: HTMLInputElement;
+
+  async function importFile(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    const result = await store.run(async () => {
+      const parsed = parseFlowFile(await file.text());
+      const { flow, missing } = matchConnections(parsed, { api: store.data.apiConnections, ai: store.data.aiConnections });
+      const imported = await api.importFlow(flow);
+      return { flow: imported.flow, missing: missing + imported.clearedConnections };
+    });
+    if (!result) return;
+    const steps = result.missing === 1 ? '1 step needs' : `${result.missing} steps need`;
+    store.notify(result.missing > 0 ? `Flow imported. ${steps} a connection: choose it in the editor.` : 'Flow imported.');
+    router.go(`/flows/${result.flow.id}`);
+  }
+
   async function create() {
     const flow = await store.run(() => api.createFlow(name));
     if (flow) {
@@ -42,6 +62,8 @@
       <p>A flow defines how the bot answers: a start message, its options, and the reply to each one.</p>
     </div>
     <div class="head-actions">
+      <button class="btn" onclick={() => fileInput.click()}>Import flow</button>
+      <input bind:this={fileInput} type="file" accept=".json,application/json" hidden onchange={importFile} />
       <button class="btn" onclick={() => (withAi = true)}>Create with AI</button>
       <button class="btn primary" onclick={() => (creating = true)}>Create flow</button>
     </div>

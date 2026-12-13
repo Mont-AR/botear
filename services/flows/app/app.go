@@ -65,6 +65,7 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/flows/validate", svc.Authed(a.validate))
 	mux.HandleFunc("POST /v1/flows/simulate", svc.Authed(a.simulate))
 	mux.HandleFunc("POST /v1/flows/assistant", svc.Authed(a.assistant))
+	mux.HandleFunc("POST /v1/flows/import", svc.Authed(a.importFlow))
 	mux.HandleFunc("GET /v1/flows/{id}", svc.Authed(a.get))
 	mux.HandleFunc("PUT /v1/flows/{id}", svc.Authed(a.save))
 	mux.HandleFunc("POST /v1/flows/{id}/duplicate", svc.Authed(a.duplicate))
