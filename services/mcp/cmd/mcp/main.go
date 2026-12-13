@@ -3,6 +3,7 @@ package main
 
 import (
 	"os"
+	"runtime/debug"
 	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
@@ -22,5 +23,11 @@ func main() {
 		InternalToken: token,
 		Limits:        app.DefaultLimits(),
 	}
-	svc.ServeWith("mcp", ":"+svc.Env("PORT", "8089"), svc.RequireInternalToken(token, a.Routes()), a.Limits.Timeout+10*time.Second)
+	// Con el contenedor en 768 MB, el recolector trabaja más antes de llegar al límite.
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(640 << 20)
+	}
+	handler := svc.RequireInternalToken(token, a.Routes())
+	// Una corrida puede esperar su lugar y después usar todo su tiempo.
+	svc.ServeWith("mcp", ":"+svc.Env("PORT", "8089"), handler, a.Limits.QueueWait+a.Limits.Timeout+10*time.Second)
 }

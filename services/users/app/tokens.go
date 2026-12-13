@@ -85,10 +85,20 @@ func (a *App) createToken(w http.ResponseWriter, r *http.Request, id svc.Identit
 		t := time.Now().Add(time.Duration(in.ExpiresInDays) * 24 * time.Hour).UTC().Truncate(time.Second)
 		expires = &t
 	}
-	// El límite se controla en la misma consulta, para que dos pedidos a la vez no lo pasen.
-	t, err := scanToken(a.DB.QueryRow(r.Context(), `INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, expires_at)
-		SELECT $1, $2, $3, $4, $5, $6 WHERE (SELECT count(*) FROM api_tokens WHERE user_id = $2) < $7
-		RETURNING `+tokenColumns, svc.NewID("tok"), id.UserID, name, value[:len(TokenPrefix)+4], hashToken(value), expires, MaxTokensPerUser))
+	// La fila de la persona queda bloqueada hasta el final, así dos pedidos a la vez no pasan el
+	// límite: el segundo cuenta después de que el primero guardó su token.
+	var t Token
+	err := pgx.BeginFunc(r.Context(), a.DB, func(tx pgx.Tx) error {
+		var owner string
+		if err := tx.QueryRow(r.Context(), `SELECT id FROM users WHERE id = $1 FOR UPDATE`, id.UserID).Scan(&owner); err != nil {
+			return err
+		}
+		var err error
+		t, err = scanToken(tx.QueryRow(r.Context(), `INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, expires_at)
+			SELECT $1, $2, $3, $4, $5, $6 WHERE (SELECT count(*) FROM api_tokens WHERE user_id = $2) < $7
+			RETURNING `+tokenColumns, svc.NewID("tok"), owner, name, value[:len(TokenPrefix)+4], hashToken(value), expires, MaxTokensPerUser))
+		return err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		svc.Error(w, http.StatusConflict, svc.CodeConflict, fmt.Sprintf("You can have up to %d tokens. Delete one you don't use.", MaxTokensPerUser))
 		return

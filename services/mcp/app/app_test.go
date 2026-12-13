@@ -304,6 +304,27 @@ func TestGuardarProbarYBots(t *testing.T) {
 	if !strings.Contains(out, `"body": "hola"`) || strings.Contains(out, `"c2"`) {
 		t.Fatalf("conversaciones: %s", out)
 	}
+	out, _ = execute(t, h, `return botear.conversations.list({ messages: 0 })[0].messages.length`)
+	if out != "0" {
+		t.Fatalf("sin mensajes: %s", out)
+	}
+}
+
+func TestExpresionQueNoTermina(t *testing.T) {
+	_, h := newApp(t, Limits{Timeout: 500 * time.Millisecond})
+	start := time.Now()
+	out, failed := execute(t, h, "return /^(a+)+(?=x)\\1b$/.test('a'.repeat(28) + 'c')")
+	if !failed || time.Since(start) > MaxRegexpTime+time.Second {
+		t.Fatalf("expresión: %q en %v", out, time.Since(start))
+	}
+}
+
+func TestSalidaCortadaSinRomperLetras(t *testing.T) {
+	o := &output{limit: 5}
+	o.write("abcdñ")
+	if got := o.b.String(); got != "abcd" || !o.cut {
+		t.Fatalf("%q", got)
+	}
 }
 
 func TestErrores(t *testing.T) {
@@ -335,6 +356,13 @@ func TestErrores(t *testing.T) {
 		if failed != c.failed {
 			t.Errorf("%.40q: error %v", c.code, failed)
 		}
+	}
+	// Borrar lo que usa el servidor no lo rompe.
+	if out, failed := execute(t, h, `delete globalThis.__json; globalThis.__json = 5; return 1`); failed || out != "1" {
+		t.Fatalf("__json: %q", out)
+	}
+	if out, failed := execute(t, h, `return 'ab'.repeat(6e6)`); !failed || !strings.Contains(out, "too long") {
+		t.Fatalf("repeat: %q", out)
 	}
 	out, failed := execute(t, h, `const x = 1`)
 	if failed || !strings.Contains(out, "Nothing was returned") {

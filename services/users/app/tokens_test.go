@@ -59,11 +59,31 @@ func TestTokensPersonales(t *testing.T) {
 		t.Fatalf("después de borrar: %d", code)
 	}
 
-	// Hay un límite por persona.
-	for i := 0; i < MaxTokensPerUser; i++ {
+	// Hay un límite por persona, también con pedidos a la vez.
+	for i := 0; i < MaxTokensPerUser-1; i++ {
 		if code, _ := do(t, h, "POST", "/v1/me/tokens", `{"name":"t"}`, id); code != 201 {
 			t.Fatalf("token %d: %d", i, code)
 		}
+	}
+	codes := make(chan int, 5)
+	for range 5 {
+		go func() {
+			code, _ := do(t, h, "POST", "/v1/me/tokens", `{"name":"t"}`, id)
+			codes <- code
+		}()
+	}
+	created := 0
+	for range 5 {
+		switch code := <-codes; code {
+		case 201:
+			created++
+		case 409:
+		default:
+			t.Errorf("a la vez: %d", code)
+		}
+	}
+	if created != 1 {
+		t.Fatalf("a la vez se crearon %d tokens", created)
 	}
 	if code, _ := do(t, h, "POST", "/v1/me/tokens", `{"name":"t"}`, id); code != 409 {
 		t.Fatalf("límite: %d", code)

@@ -26,7 +26,8 @@ type Limits struct {
 	MaxCodeBytes int
 	// MaxOutputBytes es lo que se devuelve como máximo; el resto se corta.
 	MaxOutputBytes int
-	// MaxHeapBytes corta las corridas si la memoria del servicio pasa este valor.
+	// MaxHeapBytes corta las corridas si la memoria del servicio pasa este valor. Es de todo el
+	// servicio, así que una corrida grande puede cortar a otra que corre a la vez.
 	MaxHeapBytes uint64
 	// Concurrent es cuántas corridas puede haber a la vez.
 	Concurrent int
@@ -41,7 +42,7 @@ func DefaultLimits() Limits {
 		MaxCalls:       100,
 		MaxCodeBytes:   100 << 10,
 		MaxOutputBytes: 100 << 10,
-		MaxHeapBytes:   512 << 20,
+		MaxHeapBytes:   384 << 20,
 		Concurrent:     4,
 		QueueWait:      10 * time.Second,
 	}

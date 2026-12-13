@@ -12,10 +12,20 @@ import (
 	"runtime/metrics"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Mont-AR/botear/pkg/svc"
+	"github.com/dlclark/regexp2"
 	"github.com/dop251/goja"
 )
+
+// MaxRegexpTime corta una expresión regular que no termina (las que goja no puede pasar a
+// regexp de Go, como las de referencias hacia atrás). Sin esto, no la frena ni el límite de tiempo.
+const MaxRegexpTime = 2 * time.Second
+
+func init() {
+	regexp2.DefaultMatchTimeout = MaxRegexpTime
+}
 
 //go:embed prelude.js
 var prelude string
@@ -77,7 +87,12 @@ func (o *output) write(s string) {
 		return
 	}
 	if o.b.Len()+len(s) > o.limit {
-		o.b.WriteString(s[:max(o.limit-o.b.Len(), 0)])
+		n := max(o.limit-o.b.Len(), 0)
+		// No se corta en medio de un carácter.
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		o.b.WriteString(s[:n])
 		o.cut = true
 		return
 	}
@@ -186,6 +201,11 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 	if _, err := vm.RunString(prelude); err != nil {
 		return "Botear's API could not start.", true
 	}
+	// Se guarda antes de correr el código, que podría borrarlo o cambiarlo.
+	stringify, ok := goja.AssertFunction(vm.Get("__json"))
+	if !ok || vm.GlobalObject().Delete("__json") != nil {
+		return "Botear's API could not start.", true
+	}
 
 	// Va en la misma línea que el código, así los números de línea de los errores coinciden.
 	value, err := vm.RunScript("code.js", "(async function () {"+code+"\n})()")
@@ -209,7 +229,6 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 		}
 		return out.String(), false
 	}
-	stringify, _ := goja.AssertFunction(vm.Get("__json"))
 	text, err := stringify(goja.Undefined(), result)
 	if err != nil {
 		return out.String() + describe(err, limits), true
@@ -225,7 +244,7 @@ func describe(err error, limits Limits) string {
 	var interrupted *goja.InterruptedError
 	if errors.As(err, &interrupted) {
 		if interrupted.Value() == "memory" {
-			return "Error: the code used too much memory. Work with less data at a time."
+			return "Error: Botear ran low on memory and stopped the code. Work with less data at a time."
 		}
 		return fmt.Sprintf("Error: the code ran for more than %d seconds and was stopped.", int(limits.Timeout.Seconds()))
 	}

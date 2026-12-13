@@ -41,6 +41,21 @@
     }
   }
   const write = (...args) => log(args.map(show).join(' '));
+
+  // Un texto gigante se arma en una sola operación que no frena el límite de tiempo ni de memoria.
+  const MAX_TEXT = 10 * 1024 * 1024;
+  for (const name of ['repeat', 'padStart', 'padEnd']) {
+    const original = String.prototype[name];
+    Object.defineProperty(String.prototype, name, {
+      value: function (...args) {
+        const size = name === 'repeat' ? String(this).length * Number(args[0]) : Number(args[0]);
+        if (size > MAX_TEXT) throw new RangeError('That text would be too long.');
+        return original.apply(this, args);
+      },
+      writable: true,
+      configurable: true,
+    });
+  }
   global.console = { log: write, info: write, warn: write, error: write, debug: write };
 
   // ---- Flujos ----
@@ -274,7 +289,7 @@
       const limit = typeof opts.messages === 'number' ? Math.max(0, Math.floor(opts.messages)) : 20;
       return data.conversations
         .filter((c) => !opts.botId || c.botId === opts.botId)
-        .map((c) => Object.assign({}, c, { messages: (byConversation[c.id] || []).slice(-limit) }));
+        .map((c) => Object.assign({}, c, { messages: limit === 0 ? [] : (byConversation[c.id] || []).slice(-limit) }));
     },
   };
 

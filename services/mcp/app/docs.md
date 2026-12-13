@@ -10,7 +10,8 @@ declare const botear: {
     /** Your flows and the read-only examples, without their definition. */
     list(): FlowSummary[];
     get(id: string): Flow;
-    /** Without a definition the flow starts with Botear's starter steps. */
+    /** Without a definition the flow starts with Botear's starter steps and no description:
+     *  the description is saved only together with a definition. */
     create(flow: string | { name: string; description?: string; definition?: FlowDefinition }): Flow;
     /** Changes only what you pass. Examples are read-only: duplicate them first. */
     save(id: string, changes: { name?: string; definition?: FlowDefinition }): Flow;
