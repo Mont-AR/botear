@@ -87,7 +87,7 @@ func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body
 			} `json:"error"`
 		}
 		_ = json.Unmarshal(raw, &e)
-		if e.Error.Code == "" && len(raw) > MaxAnswerBytes {
+		if e.Error.Code == "" && len(raw) > MaxAnswerBytes && res.StatusCode < 500 {
 			return &CallError{Status: res.StatusCode, Code: CodeInvalid, Message: "The answer was too large to read."}
 		}
 		return &CallError{Status: res.StatusCode, Code: e.Error.Code, Message: e.Error.Message}
