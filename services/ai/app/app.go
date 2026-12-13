@@ -305,12 +305,12 @@ func tokens(c Connection, requested int) int {
 	return requested
 }
 
-// mayThink dice si la conexión puede pensar antes de responder. Muchos modelos de Claude piensan
-// por defecto, así que con Claude es siempre, salvo que se apague.
+// mayThink dice si la conexión piensa antes de responder: porque lo pide, o porque el modelo
+// piensa por defecto. Los que no piensan conservan el largo que pide quien llama.
 func mayThink(c Connection) bool {
 	switch c.Provider {
 	case "anthropic":
-		return c.Thinking != "off"
+		return c.Thinking == "adaptive" || c.Thinking == "enabled" || (c.Thinking == "" && thinksByDefault(c.Model))
 	case "openai":
 		return c.Effort != "" || reasons(c.Model)
 	}

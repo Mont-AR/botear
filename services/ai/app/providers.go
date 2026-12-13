@@ -300,12 +300,16 @@ func stripThinking(s string) string {
 	}
 }
 
-// nonEmpty devuelve el texto, o un error claro si quedó vacío. cut indica que el modelo llegó al
-// máximo de tokens: con pensamiento, puede gastarlos todos antes de responder.
+// nonEmpty devuelve el texto, o un error claro si quedó vacío o cortado. cut indica que el modelo
+// llegó al máximo de tokens: con pensamiento, puede gastarlos todos antes de responder, y una
+// respuesta cortada no sirve (un flujo a medio escribir, una frase sin terminar para el contacto).
 func nonEmpty(s string, cut bool) (string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" && cut {
 		return "", &ProviderError{Message: "The model used all its tokens before answering. Raise the max tokens in the connection's advanced options, or lower the thinking."}
+	}
+	if cut {
+		return "", &ProviderError{Message: "The model reached the max tokens before finishing its answer. Raise the max tokens in the connection's advanced options."}
 	}
 	if s == "" {
 		return "", &ProviderError{Message: "The model gave an empty answer."}

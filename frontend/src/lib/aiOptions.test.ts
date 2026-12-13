@@ -37,6 +37,8 @@ describe('opciones avanzadas de la IA', () => {
     expect(checkOptions('anthropic', 'claude-opus-5-5', 0, 'off', '')).toContain('always thinks');
     expect(checkOptions('anthropic', 'claude-opus-5', 0, 'off', 'max')).toContain('Low, Medium or High');
     expect(checkOptions('openai', 'gpt-5.5', 0, '', 'xhigh')).toBe('Choose an effort level.');
+    expect(checkOptions('openai', 'gpt-4o', 0, '', 'low')).toContain("doesn't reason");
+    expect(checkOptions('openai', 'gpt-5-chat-latest', 0, '', 'low')).toContain("doesn't reason");
     expect(checkOptions('deepseek', 'deepseek-chat', 0, '', 'low')).toContain("doesn't let you set the effort");
   });
 });

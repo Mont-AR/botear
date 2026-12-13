@@ -46,6 +46,17 @@ func alwaysThinks(model string) bool {
 	return strings.HasPrefix(model, "claude-fable-") || strings.HasPrefix(model, "claude-mythos-") || strings.HasPrefix(model, "claude-opus-5-5")
 }
 
+// thinksByDefault dice si el modelo de Claude piensa cuando no se le dice nada: los que siempre
+// piensan, Opus 5, Sonnet 5 y 5.5 y Haiku 5.5. Opus 4.x, Sonnet 4.x y Haiku 4.5 no.
+func thinksByDefault(model string) bool {
+	for _, prefix := range []string{"claude-opus-5", "claude-sonnet-5", "claude-haiku-5"} {
+		if strings.HasPrefix(model, prefix) {
+			return true
+		}
+	}
+	return alwaysThinks(model)
+}
+
 // offThinkingType es cómo se apaga el pensamiento: Sonnet 5.5 no acepta "disabled" y usa
 // "between_tools", que sin herramientas responde sin pensar.
 func offThinkingType(model string) string {
@@ -96,6 +107,9 @@ func cleanOptions(provider, model string, maxTokens int, thinking, effort string
 			return "Choose an effort level."
 		}
 	case "openai":
+		if !reasons(model) {
+			return "This model doesn't reason, so it has no effort to set."
+		}
 		if !slices.Contains(OpenAIEfforts, effort) {
 			return "Choose an effort level."
 		}

@@ -22,6 +22,12 @@ export const OPENAI_EFFORTS: Exclude<AiEffort, ''>[] = ['low', 'medium', 'high']
 export const alwaysThinks = (model: string) =>
   model.startsWith('claude-fable-') || model.startsWith('claude-mythos-') || model.startsWith('claude-opus-5-5');
 
+/** Modelos de OpenAI que razonan y aceptan esfuerzo: o1, o3, o4 y gpt-5, sin las variantes de chat ni los primeros o1. */
+export function reasons(model: string): boolean {
+  if (model.includes('-chat') || model.startsWith('o1-mini') || model.startsWith('o1-preview')) return false;
+  return ['o1', 'o3', 'o4', 'gpt-5'].some((prefix) => model.startsWith(prefix));
+}
+
 /** Opciones de pensamiento para el modelo. Un valor guardado que la lista no trae se conserva. */
 export function thinkingOptions(model: AiModel | null, value: AiThinking): { value: AiThinking; label: string }[] {
   const modes = [...(model?.thinking ?? [])];
@@ -60,14 +66,18 @@ export function checkOptions(provider: AiProviderId, model: string, maxTokens: n
   if (thinking === 'off' && (effort === 'xhigh' || effort === 'max')) return "A model that doesn't think can only use effort Low, Medium or High.";
   if (!effort) return '';
   if (provider === 'anthropic') return ANTHROPIC_EFFORTS.includes(effort) ? '' : 'Choose an effort level.';
-  if (provider === 'openai') return OPENAI_EFFORTS.includes(effort) ? '' : 'Choose an effort level.';
+  if (provider === 'openai') {
+    if (!reasons(model)) return "This model doesn't reason, so it has no effort to set.";
+    return OPENAI_EFFORTS.includes(effort) ? '' : 'Choose an effort level.';
+  }
   return "This provider doesn't let you set the effort.";
 }
 
 /** Qué decir cuando el modelo no trae opciones de pensamiento ni de esfuerzo. */
-export function noOptionsHint(provider: AiProviderId, listed: boolean): string {
+export function noOptionsHint(provider: AiProviderId, listed: boolean, inList: boolean): string {
   if (provider === 'deepseek') return "DeepSeek doesn't let you set the thinking: deepseek-reasoner thinks and deepseek-chat doesn't.";
   if (provider === 'lmstudio') return "Thinking depends on the model loaded in LM Studio. Botear leaves out what it writes between <think> tags.";
   if (!listed) return 'Load the models to see the thinking options for yours.';
+  if (!inList) return "This model isn't in the provider's list, so its thinking options aren't known.";
   return "This model doesn't have thinking options.";
 }
