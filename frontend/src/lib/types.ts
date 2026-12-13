@@ -338,3 +338,15 @@ export interface Snapshot {
   aiConnections: AiConnection[];
   templates: MessageTemplate[];
 }
+
+/** Token personal para entrar por MCP desde un harness. El valor solo se ve al crearlo. */
+export interface ApiToken {
+  id: string;
+  name: string;
+  /** El comienzo del valor, para reconocerlo. */
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  /** null: no vence. */
+  expiresAt: string | null;
+}

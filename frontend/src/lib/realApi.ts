@@ -118,6 +118,12 @@ export const realApi: Api = {
     await request('PUT', '/settings', changes);
   },
 
+  listTokens: () => request('GET', '/me/tokens'),
+  createToken: (input) => request('POST', '/me/tokens', input),
+  deleteToken: async (tokenId) => {
+    await request('DELETE', `/me/tokens/${id(tokenId)}`);
+  },
+
   createFlow: (name) => request('POST', '/flows', { name }),
   saveFlow: (flowId, changes) => request('PUT', `/flows/${id(flowId)}`, changes),
   duplicateFlow: (flowId) => request('POST', `/flows/${id(flowId)}/duplicate`),

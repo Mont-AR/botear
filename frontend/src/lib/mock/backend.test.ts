@@ -382,3 +382,18 @@ describe('templates', () => {
     expect(code(() => backend.updateTemplate(OWNER, 't-order-ready', { category: 'marketing', header, body, footer, samples, buttons }))).toBe('invalid');
   });
 });
+
+describe('tokens del servidor MCP', () => {
+  it('muestra el valor solo al crearlo y deja borrarlo', () => {
+    const { token, value } = backend.createToken({ name: ' Claude Code ', expiresInDays: 30 });
+    expect(value).toMatch(/^btr_[A-Za-z0-9_-]{43}$/);
+    expect(token.name).toBe('Claude Code');
+    expect(token.prefix).toBe(value.slice(0, 8));
+    expect(JSON.stringify(backend.listTokens())).not.toContain(value);
+    expect(() => backend.createToken({ name: ' ', expiresInDays: 0 })).toThrow('name');
+    expect(() => backend.createToken({ name: 'x', expiresInDays: 400 })).toThrow('365');
+    backend.deleteToken(token.id);
+    expect(backend.listTokens().tokens.some((item) => item.id === token.id)).toBe(false);
+    expect(() => backend.deleteToken(token.id)).toThrow();
+  });
+});

@@ -62,6 +62,10 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("PUT /v1/settings", svc.Authed(a.updateSettings))
 	mux.HandleFunc("POST /internal/sessions/resolve", a.resolve)
 	mux.HandleFunc("POST /internal/sessions/revoke", a.revoke)
+	mux.HandleFunc("GET /v1/me/tokens", svc.Authed(a.listTokens))
+	mux.HandleFunc("POST /v1/me/tokens", svc.Authed(a.createToken))
+	mux.HandleFunc("DELETE /v1/me/tokens/{id}", svc.Authed(a.deleteToken))
+	mux.HandleFunc("POST /internal/tokens/resolve", a.resolveToken)
 	return mux
 }
 

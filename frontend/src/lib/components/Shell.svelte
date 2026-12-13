@@ -3,6 +3,7 @@
   import Cable from '@lucide/svelte/icons/cable';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import KeyRound from '@lucide/svelte/icons/key-round';
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import Menu from '@lucide/svelte/icons/menu';
   import Settings from '@lucide/svelte/icons/settings';
@@ -55,6 +56,7 @@
     { id: 'general', label: 'Business', icon: Settings },
     { id: 'apis', label: 'API connections', icon: Cable },
     { id: 'ai', label: 'AI connections', icon: Sparkles },
+    { id: 'mcp', label: 'MCP access', icon: KeyRound },
   ];
 
   const crumbs = $derived.by(() => {

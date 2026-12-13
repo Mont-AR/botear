@@ -53,7 +53,7 @@ services:
       BOTEAR_PUBLIC_URL: ${BOTEAR_PUBLIC_URL:-}
     ports:
       - "127.0.0.1:${BOTEAR_PORT:-8080}:8080"
-    depends_on: [users, flows, bots, conversations, integrations, ai]
+    depends_on: [users, flows, bots, conversations, integrations, ai, mcp]
 
   users:
     <<: *go-service
@@ -129,6 +129,20 @@ services:
       BOTEAR_ALLOW_LOCAL_NETWORK: ${BOTEAR_ALLOW_LOCAL_NETWORK:-}
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on: { db-setup: { condition: service_completed_successfully } }
+
+  # Servidor MCP en modo código: usar Botear desde Claude, ChatGPT, Gemini y otros con un token.
+  # Corre el JavaScript del harness en un sandbox sin red ni archivos.
+  mcp:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: mcp } }
+    environment:
+      <<: *service-env
+      FLOWS_URL: http://flows:8084
+      BOTS_URL: http://bots:8085
+      INTEGRATIONS_URL: http://integrations:8087
+      AI_URL: http://ai:8088
+      CONVERSATIONS_URL: http://conversations:8086
+    mem_limit: 768m
 
   engine:
     <<: *go-service

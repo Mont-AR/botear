@@ -29,7 +29,7 @@ const ClientHeader = "X-Botear-Client"
 
 // Upstreams son las URL internas de cada servicio.
 type Upstreams struct {
-	Users, Flows, Bots, Conversations, Integrations, AI string
+	Users, Flows, Bots, Conversations, Integrations, AI, MCP string
 }
 
 // App es el gateway.
@@ -49,7 +49,7 @@ type App struct {
 func (a *App) Routes() http.Handler {
 	a.users = svc.NewClient(a.Upstreams.Users, a.InternalToken)
 	a.proxies = map[string]*httputil.ReverseProxy{}
-	for name, raw := range map[string]string{"users": a.Upstreams.Users, "flows": a.Upstreams.Flows, "bots": a.Upstreams.Bots, "conversations": a.Upstreams.Conversations, "integrations": a.Upstreams.Integrations, "ai": a.Upstreams.AI} {
+	for name, raw := range map[string]string{"users": a.Upstreams.Users, "flows": a.Upstreams.Flows, "bots": a.Upstreams.Bots, "conversations": a.Upstreams.Conversations, "integrations": a.Upstreams.Integrations, "ai": a.Upstreams.AI, "mcp": a.Upstreams.MCP} {
 		u, err := url.Parse(raw)
 		if err != nil || raw == "" {
 			slog.Error("gateway: URL de servicio inválida", "servicio", name)
@@ -68,6 +68,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/logout", a.logout)
 	mux.HandleFunc("/api/", a.api)
 	mux.HandleFunc("POST /webhooks/{botId}", a.webhook)
+	mux.HandleFunc("/mcp", a.mcp)
 	mux.HandleFunc("/", a.static)
 	return securityHeaders(mux)
 }
@@ -247,6 +248,45 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	a.clearCookie(w)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// mcp es el servidor MCP para usar Botear desde un harness (Claude, ChatGPT, Gemini y otros).
+// Se entra con un token personal como Bearer, nunca con la cookie: así un sitio no puede usar
+// la sesión del navegador. Un pedido de un navegador de otro sitio (Origin distinto) se rechaza.
+func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		svc.Error(w, http.StatusMethodNotAllowed, svc.CodeInvalid, "Use POST.")
+		return
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && !sameOrigin(origin, r.Host) {
+		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Requests from other sites are not allowed.")
+		return
+	}
+	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	token = strings.TrimSpace(token)
+	if !strings.EqualFold(scheme, "Bearer") || token == "" {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="Botear"`)
+		svc.Error(w, http.StatusUnauthorized, svc.CodeUnauthorized, "Send a Botear token as Authorization: Bearer <token>. Create one in Botear's settings.")
+		return
+	}
+	var id svc.Identity
+	if err := a.users.Do(r.Context(), http.MethodPost, "/internal/tokens/resolve", nil, map[string]string{"token": token}, &id); err != nil {
+		var call *svc.CallError
+		if errors.As(err, &call) && call.Status == http.StatusUnauthorized {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="Botear", error="invalid_token"`)
+		}
+		svc.Pass(w, err)
+		return
+	}
+	r.Header.Del("Authorization")
+	a.forward(w, r, "mcp", "/mcp", &id)
+}
+
+// sameOrigin dice si un Origin es el de este mismo Botear.
+func sameOrigin(origin, host string) bool {
+	u, err := url.Parse(origin)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && strings.EqualFold(u.Host, host)
 }
 
 // webhook pasa el pedido crudo a conversations, que lo valida con el conector.
