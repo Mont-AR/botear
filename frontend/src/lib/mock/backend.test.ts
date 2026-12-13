@@ -177,6 +177,22 @@ describe('conexiones a la IA', () => {
     expect(code(() => backend.deleteAiConnection(OWNER, saved.id))).toBeNull();
   });
 
+  it('guarda las opciones avanzadas y valida lo que admite cada proveedor', () => {
+    const saved = backend.saveAiConnection(OWNER, null, { ...input, model: 'claude-opus-5', maxTokens: 3000, thinking: 'off', effort: 'high' });
+    expect(saved).toMatchObject({ maxTokens: 3000, thinking: 'off', effort: 'high' });
+    expect(backend.saveAiConnection(OWNER, null, input)).toMatchObject({ maxTokens: 0, thinking: '', effort: '' });
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, thinking: 'off' }))).toBe('invalid');
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, maxTokens: 50 }))).toBe('invalid');
+    const deepseek = { ...input, provider: 'deepseek' as const, model: 'deepseek-chat' };
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...deepseek, effort: 'low' }))).toBe('invalid');
+  });
+
+  it('la demo lista modelos de Claude y DeepSeek, y para el resto pide escribirlo', () => {
+    const claude = backend.listAiModels(OWNER, { id: null, provider: 'anthropic', baseUrl: '', secret: '' });
+    expect(claude.models.map((item) => item.id)).toContain('claude-opus-5-5');
+    expect(code(() => backend.listAiModels(OWNER, { id: null, provider: 'openai', baseUrl: '', secret: 'k' }))).toBe('invalid');
+  });
+
   it('la demo no llama al proveedor', () => {
     const saved = backend.saveAiConnection(OWNER, null, input);
     expect(code(() => backend.testAiConnection(OWNER, saved.id))).toBe('invalid');

@@ -89,11 +89,35 @@ func (f *fakeProviders) server(t *testing.T) *httptest.Server {
 		_ = json.NewDecoder(r.Body).Decode(&f.last)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/models" && r.Header.Get("anthropic-version") != "":
+			f.auth = r.Header.Get("x-api-key")
+			if f.auth != "sk-ant" {
+				w.WriteHeader(401)
+				return
+			}
+			// Dos páginas, como la Models API cuando hay más modelos que el límite.
+			if r.URL.Query().Get("after_id") == "" {
+				_, _ = w.Write([]byte(`{"data":[{"id":"claude-opus-5-5","display_name":"Claude Opus 5.5","max_tokens":128000,"capabilities":{"thinking":{"supported":true,"types":{"enabled":{"supported":false},"adaptive":{"supported":true}}},"effort":{"supported":true,"low":{"supported":true},"medium":{"supported":true},"high":{"supported":true},"xhigh":{"supported":true},"max":{"supported":true}}}}],"has_more":true,"last_id":"claude-opus-5-5"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"id":"claude-haiku-4-5","display_name":"Claude Haiku 4.5","max_tokens":64000,"capabilities":{"thinking":{"supported":true,"types":{"enabled":{"supported":true},"adaptive":{"supported":false}}},"effort":{"supported":false,"low":{"supported":false}}}}],"has_more":false,"last_id":"claude-haiku-4-5"}`))
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/models"):
+			f.auth = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gpt-5.5"},{"id":"text-embedding-3-small"},{"id":"gpt-4o"},{"id":"dall-e-3"}]}`))
 		case strings.HasSuffix(r.URL.Path, "/v1/messages"):
 			f.auth = r.Header.Get("x-api-key")
 			if f.auth != "sk-ant" || r.Header.Get("anthropic-version") == "" {
 				w.WriteHeader(401)
 				_, _ = w.Write([]byte(`{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`))
+				return
+			}
+			if f.last["model"] == "malo" {
+				w.WriteHeader(400)
+				_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"thinking.type: disabled is not supported\nfor this model (key sk-ant)"}}`))
+				return
+			}
+			if f.last["model"] == "corto" {
+				_, _ = w.Write([]byte(`{"content":[{"type":"thinking","thinking":""}],"stop_reason":"max_tokens"}`))
 				return
 			}
 			if f.last["model"] == "rechaza" {
@@ -210,7 +234,7 @@ func TestProbarYResponder(t *testing.T) {
 		t.Fatalf("completar Claude: %d %s", code, body)
 	}
 	msgs := fake.last["messages"].([]any)
-	if fake.last["system"] != "Sos un bot." || msgs[0].(map[string]any)["role"] != "user" || fake.last["max_tokens"] != float64(DefaultMaxTokens) {
+	if fake.last["system"] != "Sos un bot." || msgs[0].(map[string]any)["role"] != "user" || fake.last["max_tokens"] != float64(ThinkingMinTokens) {
 		t.Fatalf("pedido a Anthropic: %v", fake.last)
 	}
 	if code, _ := h.do("POST", "/internal/orgs/o2/ai-connections/"+claude.ID+"/complete", nil, req, nil); code != 404 {
@@ -267,5 +291,162 @@ func TestNormalize(t *testing.T) {
 	}
 	if stripThinking("<think>x</think>Hola<think>y") != "Hola" {
 		t.Fatal("stripThinking")
+	}
+}
+
+func TestOpcionesAvanzadas(t *testing.T) {
+	h := newHarness(t)
+	fake := &fakeProviders{}
+	srv := fake.server(t)
+
+	casos := []map[string]any{
+		{"name": "x", "provider": "openai", "model": "gpt-5.5", "secret": "k", "thinking": "off"},
+		{"name": "x", "provider": "anthropic", "model": "claude-opus-5-5", "secret": "k", "thinking": "off"},
+		{"name": "x", "provider": "anthropic", "model": "claude-opus-5", "secret": "k", "thinking": "off", "effort": "max"},
+		{"name": "x", "provider": "anthropic", "model": "claude-opus-5", "secret": "k", "thinking": "siempre"},
+		{"name": "x", "provider": "anthropic", "model": "claude-opus-5", "secret": "k", "maxTokens": 100},
+		{"name": "x", "provider": "anthropic", "model": "claude-opus-5", "secret": "k", "maxTokens": 32000},
+		{"name": "x", "provider": "anthropic", "model": "claude-haiku-4-5", "secret": "k", "thinking": "enabled", "maxTokens": 1000},
+		{"name": "x", "provider": "openai", "model": "gpt-5.5", "secret": "k", "effort": "xhigh"},
+		{"name": "x", "provider": "deepseek", "model": "deepseek-chat", "secret": "k", "effort": "low"},
+	}
+	for _, in := range casos {
+		if code, body := h.do("POST", "/v1/ai-connections", owner, in, nil); code != 400 {
+			t.Errorf("%v: esperaba 400 y llegó %d %s", in, code, body)
+		}
+	}
+
+	req := map[string]any{"messages": []Message{{Role: "user", Content: "hola"}}, "maxTokens": 1000}
+	complete := func(c Connection) (int, string) {
+		t.Helper()
+		return h.do("POST", "/internal/orgs/o1/ai-connections/"+c.ID+"/complete", nil, req, nil)
+	}
+	create := func(in map[string]any) Connection {
+		t.Helper()
+		var c Connection
+		if code, body := h.do("POST", "/v1/ai-connections", owner, in, &c); code != 201 {
+			t.Fatalf("crear %v: %d %s", in, code, body)
+		}
+		return c
+	}
+
+	// Claude con pensamiento adaptativo, esfuerzo y máximo propio: el máximo de la conexión manda.
+	c := create(map[string]any{"name": "C", "provider": "anthropic", "model": "claude-opus-5", "secret": "sk-ant", "baseUrl": srv.URL, "thinking": "adaptive", "effort": "high", "maxTokens": 3000})
+	if c.MaxTokens != 3000 || c.Thinking != "adaptive" || c.Effort != "high" {
+		t.Fatalf("opciones guardadas: %+v", c)
+	}
+	if code, body := complete(c); code != 200 {
+		t.Fatalf("completar: %d %s", code, body)
+	}
+	if fake.last["max_tokens"] != float64(3000) || fake.last["thinking"].(map[string]any)["type"] != "adaptive" ||
+		fake.last["output_config"].(map[string]any)["effort"] != "high" {
+		t.Fatalf("pedido con opciones: %v", fake.last)
+	}
+
+	// Pensar con presupuesto fijo y sin máximo propio: al menos ThinkingMinTokens, la mitad para pensar.
+	in := map[string]any{"name": "H", "provider": "anthropic", "model": "claude-haiku-4-5", "secret": "sk-ant", "baseUrl": srv.URL, "thinking": "enabled"}
+	c = create(in)
+	if code, body := complete(c); code != 200 {
+		t.Fatalf("completar: %d %s", code, body)
+	}
+	thinking := fake.last["thinking"].(map[string]any)
+	if fake.last["max_tokens"] != float64(ThinkingMinTokens) || thinking["budget_tokens"] != float64(ThinkingMinTokens/2) {
+		t.Fatalf("presupuesto de pensamiento: %v", fake.last)
+	}
+	if _, sent := fake.last["output_config"]; sent {
+		t.Fatal("mandó esfuerzo sin que la conexión lo pida")
+	}
+
+	// Sin pensar: Sonnet 5.5 usa between_tools, el resto disabled.
+	for model, want := range map[string]string{"claude-sonnet-5-5": "between_tools", "claude-opus-5": "disabled"} {
+		c = create(map[string]any{"name": model, "provider": "anthropic", "model": model, "secret": "sk-ant", "baseUrl": srv.URL, "thinking": "off"})
+		if code, body := complete(c); code != 200 || fake.last["thinking"].(map[string]any)["type"] != want {
+			t.Fatalf("%s sin pensar: %d %s %v", model, code, body, fake.last)
+		}
+	}
+
+	// Claude sin pensar respeta lo que pide quien llama; con su pensamiento por defecto, al menos ThinkingMinTokens.
+	c = create(map[string]any{"name": "Sin", "provider": "anthropic", "model": "claude-opus-5", "secret": "sk-ant", "baseUrl": srv.URL, "thinking": "off"})
+	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(1000) {
+		t.Fatalf("sin pensar: %v", fake.last)
+	}
+	c = create(map[string]any{"name": "Def", "provider": "anthropic", "model": "claude-opus-5-5", "secret": "sk-ant", "baseUrl": srv.URL})
+	if code, _ := complete(c); code != 200 || fake.last["max_tokens"] != float64(ThinkingMinTokens) {
+		t.Fatalf("pensamiento por defecto: %v", fake.last)
+	}
+
+	// OpenAI: el esfuerzo va como reasoning_effort.
+	c = create(map[string]any{"name": "G", "provider": "openai", "model": "gpt-5.5", "secret": "sk-oa", "baseUrl": srv.URL + "/v1", "effort": "low"})
+	if code, body := complete(c); code != 200 || fake.last["reasoning_effort"] != "low" || fake.last["max_completion_tokens"] != float64(ThinkingMinTokens) {
+		t.Fatalf("OpenAI con esfuerzo: %d %s %v", code, body, fake.last)
+	}
+
+	// Si el proveedor rechaza una opción, se ve su motivo en una línea y sin la clave.
+	c = create(map[string]any{"name": "M", "provider": "anthropic", "model": "malo", "secret": "sk-ant", "baseUrl": srv.URL})
+	code, body := complete(c)
+	if code != 502 || !strings.Contains(body, "rejected the request: thinking.type: disabled is not supported for this model") || strings.Contains(body, "sk-ant") {
+		t.Fatalf("motivo del rechazo: %d %s", code, body)
+	}
+
+	// Si piensa hasta gastar todos los tokens, el mensaje dice qué hacer.
+	c = create(map[string]any{"name": "K", "provider": "anthropic", "model": "corto", "secret": "sk-ant", "baseUrl": srv.URL})
+	if code, body := complete(c); code != 502 || !strings.Contains(body, "used all its tokens") {
+		t.Fatalf("sin tokens: %d %s", code, body)
+	}
+}
+
+func TestListarModelos(t *testing.T) {
+	h := newHarness(t)
+	fake := &fakeProviders{}
+	srv := fake.server(t)
+
+	var claude struct{ Models []Model }
+	in := map[string]string{"provider": "anthropic", "baseUrl": srv.URL, "secret": "sk-ant"}
+	if code, body := h.do("POST", "/v1/ai-connections/models", owner, in, &claude); code != 200 || len(claude.Models) != 2 {
+		t.Fatalf("modelos de Claude: %d %s", code, body)
+	}
+	opus, haiku := claude.Models[0], claude.Models[1]
+	if opus.Name != "Claude Opus 5.5" || opus.MaxTokens != 128000 || strings.Join(opus.Thinking, ",") != "adaptive" || len(opus.Efforts) != 5 {
+		t.Fatalf("Opus 5.5 (siempre piensa): %+v", opus)
+	}
+	if strings.Join(haiku.Thinking, ",") != "enabled,off" || len(haiku.Efforts) != 0 {
+		t.Fatalf("Haiku 4.5: %+v", haiku)
+	}
+	if code, _ := h.do("POST", "/v1/ai-connections/models", agent, in, nil); code != 403 {
+		t.Fatal("un agente listó modelos")
+	}
+	if code, body := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"provider": "anthropic", "baseUrl": srv.URL, "secret": "otra"}, nil); code != 502 || !strings.Contains(body, "rejected the API key") {
+		t.Fatalf("clave mala: %d %s", code, body)
+	}
+
+	// Al editar, sin escribir la clave se usa la guardada, pero solo con la misma URL.
+	c := h.create(map[string]string{"name": "C", "provider": "anthropic", "model": "claude-opus-5-5", "secret": "sk-ant", "baseUrl": srv.URL})
+	if code, body := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"id": c.ID, "provider": "anthropic", "baseUrl": srv.URL}, nil); code != 200 {
+		t.Fatalf("con la clave guardada: %d %s", code, body)
+	}
+	if code, _ := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"id": c.ID, "provider": "anthropic", "baseUrl": "https://otro.example.com"}, nil); code != 400 {
+		t.Fatal("mandó la clave guardada a otra URL")
+	}
+	if code, _ := h.do("POST", "/v1/ai-connections/models", other, map[string]string{"id": c.ID, "provider": "anthropic", "baseUrl": srv.URL}, nil); code != 404 {
+		t.Fatal("otra organización usó la clave de la conexión")
+	}
+
+	// Tipo OpenAI: solo modelos de chat, ordenados; el esfuerzo en los que razonan.
+	var gpt struct{ Models []Model }
+	if code, body := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"provider": "openai", "baseUrl": srv.URL + "/v1", "secret": "sk-oa"}, &gpt); code != 200 || len(gpt.Models) != 2 {
+		t.Fatalf("modelos de OpenAI: %d %s", code, body)
+	}
+	if !reasons("gpt-5.5") || reasons("gpt-5-chat-latest") || reasons("o1-mini") || !reasons("o3") {
+		t.Fatal("modelos de OpenAI que razonan")
+	}
+	if gpt.Models[0].ID != "gpt-4o" || len(gpt.Models[0].Efforts) != 0 || gpt.Models[1].ID != "gpt-5.5" || len(gpt.Models[1].Efforts) != 3 || fake.auth != "Bearer sk-oa" {
+		t.Fatalf("modelos de OpenAI: %+v", gpt.Models)
+	}
+	// LM Studio no pide clave.
+	if code, body := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"provider": "lmstudio", "baseUrl": srv.URL + "/v1"}, nil); code != 200 || fake.auth != "" {
+		t.Fatalf("LM Studio: %d %s", code, body)
+	}
+	if code, _ := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"provider": "openai", "baseUrl": "http://169.254.169.254/v1", "secret": "k"}, nil); code != 400 {
+		t.Fatal("listó modelos en una dirección bloqueada")
 	}
 }

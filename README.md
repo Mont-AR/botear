@@ -67,8 +67,17 @@ En modo local (`BOTEAR_MODE=local`) se puede llamar a la red local y a tu comput
 Botear puede usar Claude, ChatGPT, DeepSeek o un modelo que corra en tu computadora con LM Studio.
 
 1. En **AI connections**, tocá **Add connection** y elegí el proveedor.
-2. Poné el modelo tal como lo muestra el proveedor (por ejemplo `claude-opus-5-5` o `deepseek-chat`) y la clave de la API. La URL queda vacía, salvo para LM Studio.
-3. Tocá **Test**: el modelo responde una frase corta si la clave y el modelo están bien.
+2. Poné la clave de la API. La URL queda vacía, salvo para LM Studio.
+3. Elegí el modelo de la lista: Botear le pide al proveedor los modelos que ofrece con esa URL y esa clave. Si el proveedor no los lista, escribí el modelo tal como lo muestra (por ejemplo `claude-opus-5-5` o `deepseek-chat`).
+4. Tocá **Test**: el modelo responde una frase corta si la clave y el modelo están bien.
+
+En **Advanced options** podés fijar el máximo de tokens por respuesta (hasta 16.000, pensamiento incluido; vacío, Botear elige según el uso) y, en los modelos que piensan, si piensa y con cuánto esfuerzo. Solo aparece lo que admite el modelo elegido:
+
+- **Claude:** la lista de modelos dice qué admite cada uno. Algunos (Fable, Mythos, Opus 5.5) siempre piensan, y para que piensen menos se baja el esfuerzo. Sin pensar, el esfuerzo llega hasta High.
+- **ChatGPT:** en los modelos que razonan (o1, o3, o4 y gpt-5) se elige el esfuerzo: Low, Medium o High.
+- **DeepSeek y LM Studio:** no dejan fijar el pensamiento; depende del modelo (por ejemplo, `deepseek-reasoner` piensa y `deepseek-chat` no).
+
+Si el proveedor rechaza una opción, la prueba muestra su motivo.
 
 Para LM Studio: cargá un modelo, prendé el servidor local (pestaña Developer, puerto 1234) y usá la URL `http://host.docker.internal:1234/v1` y el identificador del modelo que muestra LM Studio. No hace falta clave.
 
