@@ -17,6 +17,19 @@ class Store {
   /** Las pantallas se muestran recién con `ready`, así que siempre tiene datos. */
   data = $state.raw<Snapshot>(null!);
   toasts = $state<Toast[]>([]);
+  private leaving: (() => void)[] = [];
+
+  /** Lo que hay que borrar de la pestaña cuando la persona sale (el asistente). */
+  onLeave(fn: () => void): void {
+    this.leaving.push(fn);
+  }
+
+  /** Vuelve a la pantalla de inicio de sesión y borra lo que quedó de la sesión anterior. */
+  leave(): void {
+    this.ready = false;
+    this.screen = 'login';
+    for (const fn of this.leaving) fn();
+  }
 
   async init(): Promise<void> {
     if (REAL_API) return this.initReal();
@@ -50,8 +63,7 @@ class Store {
     try {
       await auth.logout();
     } finally {
-      this.ready = false;
-      this.screen = 'login';
+      this.leave();
     }
   }
 
@@ -81,10 +93,7 @@ class Store {
       if (success) this.notify(success);
       return result;
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'unauthorized') {
-        this.ready = false;
-        this.screen = 'login';
-      }
+      if (error instanceof ApiError && error.code === 'unauthorized') this.leave();
       this.notify(error instanceof ApiError ? error.message : 'Something went wrong. Please try again.', 'error');
       return undefined;
     }

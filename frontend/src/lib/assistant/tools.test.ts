@@ -4,6 +4,7 @@ import { placeNodes } from '../flow';
 import { backend } from '../mock/backend';
 import type { FlowDefinition, Snapshot } from '../types';
 import { runTool, schemaFields, TOOLS, type ToolContext } from './tools';
+import { wholeRounds } from './wire';
 
 let snapshot: Snapshot;
 let asked: string[];
@@ -103,6 +104,12 @@ describe('herramientas del asistente', () => {
     expect(snapshot.apiConnections.find((item) => item.id === connectionId)).toMatchObject({ authHeader: 'X-Api-Key', secretSet: true });
   });
 
+  it('solo busca endpoints en el servidor de la conexión', async () => {
+    const outcome = await runTool('find_api_endpoints', { connectionId: 'api-catalog', url: 'https://otro.example.com/openapi.json' }, ctx);
+    expect(outcome.isError).toBe(true);
+    expect(outcome.content).toContain("connection's server");
+  });
+
   it('una herramienta que no existe o datos raros vuelven como error, sin lanzar', async () => {
     expect((await runTool('delete_flow', { flowId: 'f-bakery' }, ctx)).isError).toBe(true);
     expect((await runTool('create_bot', { name: 'X', flowId: 'f-bakery', service: 'fax' }, ctx)).isError).toBe(true);
@@ -152,5 +159,22 @@ describe('placeNodes', () => {
     expect(placed.nodes.b.position).toEqual({ x: 340, y: 0 });
     expect(placed.nodes.c.position).toEqual({ x: 340, y: 200 });
     expect(placed.nodes.suelto.position).toEqual({ x: 680, y: 0 });
+  });
+});
+
+describe('wholeRounds', () => {
+  const user = { role: 'user' as const, content: 'hola' };
+  const ask = { role: 'assistant' as const, content: '', toolCalls: [{ id: 'a', name: 'get_overview', input: {} }, { id: 'b', name: 'get_flow', input: {} }] };
+  const result = (id: string) => ({ role: 'tool' as const, toolCallId: id, content: '{}' });
+
+  it('no guarda un turno con herramientas que no tiene todos sus resultados', () => {
+    expect(wholeRounds([user, ask, result('a')])).toEqual([user]);
+    expect(wholeRounds([user, ask])).toEqual([user]);
+  });
+
+  it('deja la charla como está cuando cada herramienta tiene su resultado', () => {
+    const done = [user, ask, result('a'), result('b'), { role: 'assistant' as const, content: 'Listo.', toolCalls: [] }];
+    expect(wholeRounds(done)).toEqual(done);
+    expect(wholeRounds([user])).toEqual([user]);
   });
 });

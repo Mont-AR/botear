@@ -43,9 +43,7 @@
   });
 
   function send(text = input) {
-    if (!text.trim() || assistant.running) return;
-    input = '';
-    void assistant.send(text);
+    if (assistant.send(text) && text === input) input = '';
   }
 
   function onkeydown(event: KeyboardEvent) {

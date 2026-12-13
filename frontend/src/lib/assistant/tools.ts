@@ -104,7 +104,7 @@ export const TOOLS: ToolSpec[] = [
     name: 'find_api_endpoints',
     description:
       'Looks for the OpenAPI document of an API connection (at the given URL, or at the base URL and the usual places) and saves the GET and POST endpoints it describes. It replaces endpoints detected before and keeps the ones added by hand.',
-    parameters: obj({ connectionId: str('The API connection id.'), url: str('URL of the OpenAPI document, if you know it.') }, ['connectionId']),
+    parameters: obj({ connectionId: str('The API connection id.'), url: str("URL of the OpenAPI document, if you know it. It must be on the connection's server.") }, ['connectionId']),
   },
   {
     name: 'add_api_endpoint',
@@ -131,7 +131,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: 'update_bot',
-    description: "Renames a bot or changes its flow. If the bot is active, the person is asked to allow the change first.",
+    description: "Renames a bot or changes its flow. Changing the flow of an active bot asks the person to allow it first; a rename doesn't.",
     parameters: obj({ botId: str('The bot id.'), name: str('New name.'), flowId: str('New flow id.') }, ['botId']),
   },
 ];
@@ -172,6 +172,16 @@ function readDefinition(input: Input, previous?: FlowDefinition | null): FlowDef
 }
 
 /** El flujo como lo lee el modelo: sin las posiciones del editor. */
+function sameServer(url: string, baseUrl: string): boolean {
+  try {
+    const a = new URL(url);
+    const b = new URL(baseUrl);
+    return a.protocol === b.protocol && a.host.toLowerCase() === b.host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 function withoutPositions(definition: FlowDefinition) {
   const nodes: Record<string, unknown> = {};
   for (const [id, { position: _position, ...node }] of Object.entries(definition.nodes)) nodes[id] = node;
@@ -381,7 +391,12 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
       await ctx.refresh();
       const connection = ctx.data().apiConnections.find((item) => item.id === connectionId);
       if (!connection) throw new ToolInputError(`There is no API connection with id "${connectionId}".`);
-      const found = await api.detectApiEndpoints(connectionId, { url: text(input, 'url', false) || connection.baseUrl });
+      const url = text(input, 'url', false) || connection.baseUrl;
+      // Solo en el servidor de la conexión: lo que lee el modelo no puede mandarlo a buscar a otro lado.
+      if (!sameServer(url, connection.baseUrl)) {
+        throw new ToolInputError(`The URL must be on the connection's server (${new URL(connection.baseUrl).host}).`);
+      }
+      const found = await api.detectApiEndpoints(connectionId, { url });
       await ctx.refresh();
       const updated = ctx.data().apiConnections.find((item) => item.id === connectionId);
       return result(

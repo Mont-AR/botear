@@ -70,7 +70,7 @@ type ChatAnswer struct {
 
 var (
 	toolNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
-	toolIDPattern   = regexp.MustCompile(`^[a-zA-Z0-9_.:-]+$`)
+	toolIDPattern   = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 )
 
 // checkChat valida el pedido. Devuelve un mensaje para la interfaz, o "".

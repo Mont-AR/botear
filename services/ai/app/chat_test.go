@@ -33,7 +33,7 @@ var chatTools = []map[string]any{{
 
 func TestChatConClaude(t *testing.T) {
 	h := newHarness(t)
-	f := &chatProvider{answer: `{"content":[{"type":"thinking","thinking":"","signature":"firma"},{"type":"text","text":"Miro tus flujos."},{"type":"tool_use","id":"toolu_1","name":"list_flows","input":{}}],"stop_reason":"tool_use"}`}
+	f := &chatProvider{answer: `{"content":[{"type":"thinking","thinking":"","signature":"firma"},{"type":"text","text":"Miro tus flujos."},{"type":"tool_use","id":"toolu_1","name":"list_flows","input":{}},{"type":"tool_use","id":"toolu_2","name":"list_flows","input":{"page":2}}],"stop_reason":"tool_use"}`}
 	srv := f.server(t)
 	c := h.create(map[string]string{"name": "Claude", "provider": "anthropic", "model": "claude-opus-5-5", "baseUrl": srv.URL, "secret": "sk-ant", "effort": "high"})
 
@@ -46,7 +46,7 @@ func TestChatConClaude(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("chat: %d %s", code, body)
 	}
-	if out.Text != "Miro tus flujos." || len(out.ToolCalls) != 1 || out.ToolCalls[0].ID != "toolu_1" || out.ToolCalls[0].Name != "list_flows" {
+	if out.Text != "Miro tus flujos." || len(out.ToolCalls) != 2 || out.ToolCalls[0].ID != "toolu_1" || out.ToolCalls[1].ID != "toolu_2" || out.ToolCalls[0].Name != "list_flows" {
 		t.Fatalf("respuesta: %+v", out)
 	}
 	tools, _ := f.last["tools"].([]any)

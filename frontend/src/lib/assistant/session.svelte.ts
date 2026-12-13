@@ -6,6 +6,7 @@ import { store } from '../store.svelte';
 import type { AssistantMessage, AssistantToolCall } from '../types';
 import { ASSISTANT_SYSTEM } from './prompt';
 import { runTool, TOOLS, type AssistantCard, type ToolContext } from './tools';
+import { wholeRounds } from './wire';
 
 /** Lo que se ve en la barra. La conversación que lee el modelo va aparte, en `wire`. */
 export type AssistantEntry =
@@ -19,7 +20,12 @@ type NewEntry = AssistantEntry extends infer E ? (E extends unknown ? Omit<E, 'i
 /** Vueltas con herramientas por cada mensaje, para que el asistente no siga sin fin. */
 export const MAX_ROUNDS = 25;
 /** El servicio acepta hasta 1 MB y 400 mensajes por turno: se corta antes. */
-export const MAX_WIRE_CHARS = 850_000;
+/** El servicio acepta pedidos de hasta 1 MB; queda lugar para la instrucción, las herramientas y un resultado más. */
+export const MAX_REQUEST_BYTES = 1 << 20;
+const MARGIN_BYTES = 120_000;
+const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+const FIXED_BYTES = bytes({ system: ASSISTANT_SYSTEM, tools: TOOLS });
+
 export const MAX_WIRE_MESSAGES = 380;
 
 const STORAGE_KEY = 'botear.assistant';
@@ -57,8 +63,14 @@ class AssistantSession {
   entries = $state<AssistantEntry[]>([]);
   /** El OK que espera el asistente, si hay uno. */
   approval = $state<{ summary: string } | null>(null);
-  /** La conversación tal como la lee el modelo. Solo se agrega al final. */
+  /** La conversación tal como la lee el modelo. Solo se agrega al final, con `add`. */
   private wire: AssistantMessage[] = [];
+  /** Tamaño y largo de `wire`, reactivos para que la barra sepa cuándo la charla es muy larga. */
+  private wireBytes = $state(0);
+  private wireCount = $state(0);
+  /** Cambia cuando la charla se descarta (al salir), para que un ciclo viejo no siga escribiendo. */
+  private generation = 0;
+  private resetPending = false;
   private nextId = 1;
   private stopRequested = false;
   private resolveApproval: ((allowed: boolean) => void) | null = null;
@@ -70,7 +82,7 @@ class AssistantSession {
   }
 
   get tooLong(): boolean {
-    return this.wire.length >= MAX_WIRE_MESSAGES || JSON.stringify(this.wire).length >= MAX_WIRE_CHARS;
+    return this.wireCount >= MAX_WIRE_MESSAGES || FIXED_BYTES + this.wireBytes >= MAX_REQUEST_BYTES - MARGIN_BYTES;
   }
 
   get started(): boolean {
@@ -86,7 +98,7 @@ class AssistantSession {
         if (saved && Array.isArray(saved.entries) && Array.isArray(saved.wire)) {
           this.connectionId = saved.connectionId;
           this.entries = saved.entries;
-          this.wire = saved.wire;
+          this.setWire(wholeRounds(saved.wire));
           this.open = saved.open;
           this.nextId = Math.max(0, ...saved.entries.map((entry) => entry.id)) + 1;
         }
@@ -96,8 +108,12 @@ class AssistantSession {
     }
     const connections = store.data.aiConnections;
     if (!connections.some((item) => item.id === this.connectionId)) {
-      // La conexión de esta charla ya no existe: empieza otra con la primera.
-      if (this.started && !this.running) this.reset();
+      // La conexión de esta charla ya no existe: empieza otra con la primera, cuando termine el paso en curso.
+      if (this.running) {
+        this.resetPending = true;
+        return;
+      }
+      if (this.started) this.reset();
       this.connectionId = connections[0]?.id ?? '';
     }
     // La primera vez que hay una conexión de IA, la barra se abre sola y propone por dónde empezar.
@@ -122,8 +138,25 @@ class AssistantSession {
   reset(): void {
     if (this.running) return;
     this.entries = [];
-    this.wire = [];
+    this.setWire([]);
     this.save();
+  }
+
+  /** Al salir de la cuenta: corta lo que esté corriendo y borra la charla de la pestaña. */
+  discard(): void {
+    this.generation++;
+    this.stopRequested = true;
+    this.answer(false);
+    this.running = false;
+    this.entries = [];
+    this.setWire([]);
+    this.connectionId = '';
+    this.open = false;
+    try {
+      sessionStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Nada guardado que borrar.
+    }
   }
 
   stop(): void {
@@ -139,12 +172,19 @@ class AssistantSession {
     resolve?.(allowed);
   }
 
-  async send(text: string): Promise<void> {
+  /** Puede recibir un mensaje: hay conexión, no está trabajando y la charla no es muy larga. */
+  get canSend(): boolean {
+    return !this.running && !!this.connectionId && !this.tooLong;
+  }
+
+  /** Manda un mensaje de la persona. `false` si no se pudo mandar. */
+  send(text: string): boolean {
     text = text.trim();
-    if (!text || this.running || !this.connectionId || this.tooLong) return;
+    if (!text || !this.canSend) return false;
     this.push({ kind: 'user', text });
-    this.wire.push({ role: 'user', content: `<context>The person is looking at: ${screenContext(router.segments)}</context>\n\n${text}` });
-    await this.loop();
+    this.add({ role: 'user', content: `<context>The person is looking at: ${screenContext(router.segments)}</context>\n\n${text}` });
+    void this.loop();
+    return true;
   }
 
   /** Vuelve a pedir el turno que falló. La conversación no cambió. */
@@ -171,8 +211,20 @@ class AssistantSession {
     if (saved === undefined) return false;
     entry.done = true;
     this.save();
-    if (!this.running) void this.send(`I entered the key for “${connection.name}”.`);
+    if (!this.running) this.send(`I entered the key for “${connection.name}”.`);
     return true;
+  }
+
+  private setWire(wire: AssistantMessage[]): void {
+    this.wire = wire;
+    this.wireCount = wire.length;
+    this.wireBytes = bytes(wire);
+  }
+
+  private add(message: AssistantMessage): void {
+    this.wire.push(message);
+    this.wireCount = this.wire.length;
+    this.wireBytes += bytes(message) + 1;
   }
 
   private push(entry: NewEntry): void {
@@ -181,7 +233,7 @@ class AssistantSession {
 
   private save(): void {
     try {
-      const saved: Saved = { connectionId: this.connectionId, entries: $state.snapshot(this.entries) as AssistantEntry[], wire: this.wire, open: this.open };
+      const saved: Saved = { connectionId: this.connectionId, entries: $state.snapshot(this.entries) as AssistantEntry[], wire: wholeRounds(this.wire), open: this.open };
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
     } catch {
       // Sin lugar en la pestaña: la charla sigue, solo no se recupera al recargar.
@@ -205,6 +257,8 @@ class AssistantSession {
     this.running = true;
     this.stopRequested = false;
     const connectionId = this.connectionId;
+    const generation = this.generation;
+    const gone = () => generation !== this.generation;
     try {
       for (let round = 0; ; round++) {
         if (round >= MAX_ROUNDS) {
@@ -219,28 +273,31 @@ class AssistantSession {
         try {
           turn = await api.assistantTurn(connectionId, { system: ASSISTANT_SYSTEM, messages: this.wire, tools: TOOLS });
         } catch (error) {
+          if (gone()) return;
           if (error instanceof ApiError && error.code === 'unauthorized') {
-            store.ready = false;
-            store.screen = 'login';
+            store.leave();
+            return;
           }
           this.push({ kind: 'error', text: error instanceof ApiError ? error.message : 'The assistant could not answer. Try again.' });
           break;
         }
+        if (gone()) return;
         const calls: AssistantToolCall[] = turn.toolCalls ?? [];
-        this.wire.push({ role: 'assistant', content: turn.text, toolCalls: calls, raw: turn.raw });
+        this.add({ role: 'assistant', content: turn.text, toolCalls: calls, raw: turn.raw });
         if (turn.text) this.push({ kind: 'assistant', text: turn.cut ? `${turn.text}…` : turn.text });
         if (calls.length === 0) break;
         for (const call of calls) {
           if (this.stopRequested) {
-            this.wire.push({ role: 'tool', toolCallId: call.id, content: 'The person stopped you before this step ran. Nothing was done.', isError: true });
+            this.add({ role: 'tool', toolCallId: call.id, content: 'The person stopped you before this step ran. Nothing was done.', isError: true });
             continue;
           }
           if (call.invalid) {
-            this.wire.push({ role: 'tool', toolCallId: call.id, content: 'The arguments were not a valid JSON object. Send them again.', isError: true });
+            this.add({ role: 'tool', toolCallId: call.id, content: 'The arguments were not a valid JSON object. Send them again.', isError: true });
             continue;
           }
           const outcome = await runTool(call.name, call.input ?? {}, this.context());
-          this.wire.push({ role: 'tool', toolCallId: call.id, content: outcome.content, isError: outcome.isError });
+          if (gone()) return;
+          this.add({ role: 'tool', toolCallId: call.id, content: outcome.content, isError: outcome.isError });
           this.push({ kind: 'step', text: outcome.note, failed: !!outcome.isError });
           if (outcome.card) this.push({ kind: 'card', card: outcome.card, done: false });
         }
@@ -251,12 +308,19 @@ class AssistantSession {
         }
       }
     } finally {
-      this.running = false;
-      this.stopRequested = false;
-      this.answer(false);
-      this.save();
+      if (!gone()) {
+        this.running = false;
+        this.stopRequested = false;
+        this.answer(false);
+        this.save();
+        if (this.resetPending) {
+          this.resetPending = false;
+          this.sync();
+        }
+      }
     }
   }
 }
 
 export const assistant = new AssistantSession();
+store.onLeave(() => assistant.discard());
