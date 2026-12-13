@@ -142,7 +142,7 @@ services:
       INTEGRATIONS_URL: http://integrations:8087
       AI_URL: http://ai:8088
       CONVERSATIONS_URL: http://conversations:8086
-    mem_limit: 768m
+    mem_limit: 2g
 
   engine:
     <<: *go-service

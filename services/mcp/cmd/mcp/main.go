@@ -3,7 +3,6 @@ package main
 
 import (
 	"os"
-	"runtime/debug"
 	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
@@ -11,6 +10,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == app.SandboxArg {
+		os.Exit(app.RunSandbox(os.Stdin, os.Stdout))
+	}
 	token := os.Getenv("BOTEAR_INTERNAL_TOKEN")
 	a := &app.App{
 		Upstreams: app.Upstreams{
@@ -22,10 +24,6 @@ func main() {
 		},
 		InternalToken: token,
 		Limits:        app.DefaultLimits(),
-	}
-	// Con el contenedor en 768 MB, el recolector trabaja más antes de llegar al límite.
-	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(640 << 20)
 	}
 	handler := svc.RequireInternalToken(token, a.Routes())
 	// Una corrida puede esperar su lugar y después usar todo su tiempo.

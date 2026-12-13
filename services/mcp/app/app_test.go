@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,14 @@ import (
 
 	"github.com/Mont-AR/botear/pkg/svc"
 )
+
+// En las pruebas, el proceso del sandbox es el mismo binario de pruebas con esta variable.
+func TestMain(m *testing.M) {
+	if os.Getenv("BOTEAR_MCP_SANDBOX") == "1" {
+		os.Exit(RunSandbox(os.Stdin, os.Stdout))
+	}
+	os.Exit(m.Run())
+}
 
 // fake hace de flows, bots, integrations, ai y conversations a la vez.
 type fake struct {
@@ -136,6 +145,8 @@ func newApp(t *testing.T, limits Limits) (*fake, http.Handler) {
 		Upstreams:     Upstreams{Flows: srv.URL, Bots: srv.URL, Integrations: srv.URL, AI: srv.URL, Conversations: srv.URL},
 		InternalToken: "internal",
 		Limits:        limits,
+		Sandbox:       []string{os.Args[0]},
+		SandboxEnv:    []string{"BOTEAR_MCP_SANDBOX=1"},
 	}
 	return f, a.Routes()
 }
@@ -314,8 +325,29 @@ func TestExpresionQueNoTermina(t *testing.T) {
 	_, h := newApp(t, Limits{Timeout: 500 * time.Millisecond})
 	start := time.Now()
 	out, failed := execute(t, h, "return /^(a+)+(?=x)\\1b$/.test('a'.repeat(28) + 'c')")
-	if !failed || time.Since(start) > MaxRegexpTime+time.Second {
+	if !failed || !strings.Contains(out, "was stopped") || time.Since(start) > 500*time.Millisecond+killGrace+time.Second {
 		t.Fatalf("expresión: %q en %v", out, time.Since(start))
+	}
+	if out, failed := execute(t, h, `return 1`); failed || out != "1" {
+		t.Fatalf("después: %q", out)
+	}
+}
+
+func TestMemoria(t *testing.T) {
+	_, h := newApp(t, Limits{Timeout: 20 * time.Second, MaxHeapBytes: 64 << 20})
+	// Un bloque enorme de una vez y uno que crece de a poco: los dos cortan solo esa corrida.
+	for _, code := range []string{
+		`return 'ab'.repeat(6e8).length`,
+		`const a = []; for (;;) a.push({ x: 'y'.repeat(100) + a.length })`,
+	} {
+		out, failed := execute(t, h, code)
+		if !failed || !strings.Contains(out, "too much memory") {
+			t.Fatalf("%.30q: %q", code, out)
+		}
+	}
+	// Con algo de memoria, normal.
+	if out, failed := execute(t, h, `return new Array(1e6).fill('abc').join('').length`); failed || out != "3000000" {
+		t.Fatalf("normal: %q", out)
 	}
 }
 
@@ -347,6 +379,7 @@ func TestErrores(t *testing.T) {
 		{strings.Repeat("x", 2001), "longer than", true},
 		{`   `, "Send the JavaScript", true},
 		{`botear.flows = null; return botear.flows === null`, "false", false},
+		{`return botear.flows.create({ name: 'A', description: 'B' })`, "only be saved together with a definition", true},
 	}
 	for _, c := range cases {
 		out, failed := execute(t, h, c.code)
@@ -360,9 +393,6 @@ func TestErrores(t *testing.T) {
 	// Borrar lo que usa el servidor no lo rompe.
 	if out, failed := execute(t, h, `delete globalThis.__json; globalThis.__json = 5; return 1`); failed || out != "1" {
 		t.Fatalf("__json: %q", out)
-	}
-	if out, failed := execute(t, h, `return 'ab'.repeat(6e6)`); !failed || !strings.Contains(out, "too long") {
-		t.Fatalf("repeat: %q", out)
 	}
 	out, failed := execute(t, h, `const x = 1`)
 	if failed || !strings.Contains(out, "Nothing was returned") {

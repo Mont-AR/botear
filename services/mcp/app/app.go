@@ -1,7 +1,8 @@
 // Package app es el servidor MCP de Botear en modo código: le da a un harness (Claude, ChatGPT,
 // Gemini y otros) una API en JavaScript para crear, importar, exportar y manejar flujos y bots.
-// El código corre en un sandbox sin red ni archivos; cada llamada pasa a los servicios con la
-// identidad del token de quien llama, así que los permisos los siguen validando ellos.
+// Cada corrida es un proceso aparte, sin red, archivos ni el token interno; cada llamada la hace
+// este servicio con la identidad del token de quien llama, así que los permisos los siguen
+// validando los servicios.
 package app
 
 import (
@@ -26,8 +27,8 @@ type Limits struct {
 	MaxCodeBytes int
 	// MaxOutputBytes es lo que se devuelve como máximo; el resto se corta.
 	MaxOutputBytes int
-	// MaxHeapBytes corta las corridas si la memoria del servicio pasa este valor. Es de todo el
-	// servicio, así que una corrida grande puede cortar a otra que corre a la vez.
+	// MaxHeapBytes es la memoria que puede usar cada corrida. Cada una corre en su propio
+	// proceso, así que una corrida grande no corta a las otras.
 	MaxHeapBytes uint64
 	// Concurrent es cuántas corridas puede haber a la vez.
 	Concurrent int
@@ -42,7 +43,7 @@ func DefaultLimits() Limits {
 		MaxCalls:       100,
 		MaxCodeBytes:   100 << 10,
 		MaxOutputBytes: 100 << 10,
-		MaxHeapBytes:   384 << 20,
+		MaxHeapBytes:   192 << 20,
 		Concurrent:     4,
 		QueueWait:      10 * time.Second,
 	}
@@ -56,6 +57,10 @@ type App struct {
 	Upstreams     Upstreams
 	InternalToken string
 	Limits        Limits
+	// Sandbox es el comando que corre el código; por defecto, este mismo programa con el
+	// argumento sandbox. SandboxEnv son las únicas variables de entorno que recibe.
+	Sandbox    []string
+	SandboxEnv []string
 
 	clients map[string]*svc.Client
 	slots   chan struct{}
@@ -86,6 +91,9 @@ func (a *App) Routes() http.Handler {
 	}
 	if l.QueueWait <= 0 {
 		l.QueueWait = d.QueueWait
+	}
+	if len(a.Sandbox) == 0 {
+		a.Sandbox = sandboxCommand()
 	}
 	a.slots = make(chan struct{}, a.Limits.Concurrent)
 	a.clients = map[string]*svc.Client{}

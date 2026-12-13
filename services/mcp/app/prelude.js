@@ -42,20 +42,6 @@
   }
   const write = (...args) => log(args.map(show).join(' '));
 
-  // Un texto gigante se arma en una sola operación que no frena el límite de tiempo ni de memoria.
-  const MAX_TEXT = 10 * 1024 * 1024;
-  for (const name of ['repeat', 'padStart', 'padEnd']) {
-    const original = String.prototype[name];
-    Object.defineProperty(String.prototype, name, {
-      value: function (...args) {
-        const size = name === 'repeat' ? String(this).length * Number(args[0]) : Number(args[0]);
-        if (size > MAX_TEXT) throw new RangeError('That text would be too long.');
-        return original.apply(this, args);
-      },
-      writable: true,
-      configurable: true,
-    });
-  }
   global.console = { log: write, info: write, warn: write, error: write, debug: write };
 
   // ---- Flujos ----
@@ -128,8 +114,11 @@
     create(input) {
       const flow = typeof input === 'string' ? { name: input } : input;
       if (!isRecord(flow) || typeof flow.name !== 'string') throw new BotearError('Pass the new flow as { name, description?, definition? }.', 400, 'invalid');
-      // Sin definición se crea con el flujo de partida; la descripción solo se guarda con una definición.
-      if (flow.definition === undefined) return request('flows.create', null, { name: flow.name });
+      // Sin definición se crea con el flujo de partida, que no guarda descripción.
+      if (flow.definition === undefined) {
+        if (flow.description) throw new BotearError('A description can only be saved together with a definition. Pass { name, description, definition }, or leave out the description.', 400, 'invalid');
+        return request('flows.create', null, { name: flow.name });
+      }
       return request('flows.import', null, { name: flow.name, description: flow.description || '', definition: flow.definition }).flow;
     },
     save(id, changes) {
@@ -286,7 +275,7 @@
           createdAt: m.createdAt,
         });
       }
-      const limit = typeof opts.messages === 'number' ? Math.max(0, Math.floor(opts.messages)) : 20;
+      const limit = Number.isFinite(opts.messages) ? Math.max(0, Math.floor(opts.messages)) : 20;
       return data.conversations
         .filter((c) => !opts.botId || c.botId === opts.botId)
         .map((c) => Object.assign({}, c, { messages: limit === 0 ? [] : (byConversation[c.id] || []).slice(-limit) }));

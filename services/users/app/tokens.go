@@ -88,9 +88,14 @@ func (a *App) createToken(w http.ResponseWriter, r *http.Request, id svc.Identit
 	// La fila de la persona queda bloqueada hasta el final, así dos pedidos a la vez no pasan el
 	// límite: el segundo cuenta después de que el primero guardó su token.
 	var t Token
+	errNoUser := errors.New("user not found")
 	err := pgx.BeginFunc(r.Context(), a.DB, func(tx pgx.Tx) error {
+		// Bloquea al usuario para que dos pedidos a la vez no pasen juntos del límite.
 		var owner string
-		if err := tx.QueryRow(r.Context(), `SELECT id FROM users WHERE id = $1 FOR UPDATE`, id.UserID).Scan(&owner); err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE`, id.UserID).Scan(&owner); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errNoUser
+			}
 			return err
 		}
 		var err error
@@ -99,6 +104,10 @@ func (a *App) createToken(w http.ResponseWriter, r *http.Request, id svc.Identit
 			RETURNING `+tokenColumns, svc.NewID("tok"), owner, name, value[:len(TokenPrefix)+4], hashToken(value), expires, MaxTokensPerUser))
 		return err
 	})
+	if errors.Is(err, errNoUser) {
+		svc.Error(w, http.StatusUnauthorized, svc.CodeUnauthorized, "Your session is no longer valid. Sign in again.")
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		svc.Error(w, http.StatusConflict, svc.CodeConflict, fmt.Sprintf("You can have up to %d tokens. Delete one you don't use.", MaxTokensPerUser))
 		return

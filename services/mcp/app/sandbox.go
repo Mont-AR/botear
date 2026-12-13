@@ -1,34 +1,24 @@
 package app
 
 import (
+	"bufio"
+	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
 	"regexp"
-	"runtime/metrics"
+	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Mont-AR/botear/pkg/svc"
-	"github.com/dlclark/regexp2"
-	"github.com/dop251/goja"
 )
-
-// MaxRegexpTime corta una expresión regular que no termina (las que goja no puede pasar a
-// regexp de Go, como las de referencias hacia atrás). Sin esto, no la frena ni el límite de tiempo.
-const MaxRegexpTime = 2 * time.Second
-
-func init() {
-	regexp2.DefaultMatchTimeout = MaxRegexpTime
-}
-
-//go:embed prelude.js
-var prelude string
 
 // route es una llamada que el código puede hacer. La ruta la arma el servidor, nunca el código.
 type route struct {
@@ -61,6 +51,37 @@ var routes = map[string]route{
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
+// MaxMessageBytes es lo más largo que puede mandar el proceso del sandbox en un mensaje.
+const MaxMessageBytes = 8 << 20
+
+// killGrace es lo que se espera después del límite de tiempo, para que el sandbox se corte
+// solo y devuelva lo que escribió, antes de matarlo.
+const killGrace = 2 * time.Second
+
+// Mensajes entre el servicio y el proceso del sandbox, uno por línea, en JSON.
+type (
+	job struct {
+		Code   string `json:"code"`
+		Limits Limits `json:"limits"`
+	}
+	call struct {
+		Name string `json:"name"`
+		ID   string `json:"id"`
+		Body string `json:"body"`
+	}
+	done struct {
+		Text   string `json:"text"`
+		Failed bool   `json:"failed"`
+	}
+	fromSandbox struct {
+		Call *call `json:"call,omitempty"`
+		Done *done `json:"done,omitempty"`
+	}
+	toSandbox struct {
+		Result string `json:"result"`
+	}
+)
+
 // callResult es lo que recibe el preludio de cada llamada.
 type callResult struct {
 	OK      bool            `json:"ok"`
@@ -75,47 +96,36 @@ func encode(v callResult) string {
 	return string(b)
 }
 
-// output junta lo que escribe el código, sin pasar del máximo.
-type output struct {
-	b     strings.Builder
-	limit int
-	cut   bool
+// sandboxCommand es el proceso que corre el código: este mismo programa con el argumento sandbox.
+func sandboxCommand() []string {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = os.Args[0]
+	}
+	return []string{exe, SandboxArg}
 }
 
-func (o *output) write(s string) {
-	if o.cut {
-		return
-	}
-	if o.b.Len()+len(s) > o.limit {
-		n := max(o.limit-o.b.Len(), 0)
-		// No se corta en medio de un carácter.
-		for n > 0 && !utf8.RuneStart(s[n]) {
-			n--
+// readLine lee un mensaje sin pasar de max bytes.
+func readLine(r *bufio.Reader, max int) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		line = append(line, chunk...)
+		if len(line) > max {
+			return nil, errors.New("message too large")
 		}
-		o.b.WriteString(s[:n])
-		o.cut = true
-		return
+		if err == nil {
+			return line, nil
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return nil, err
+		}
 	}
-	o.b.WriteString(s)
 }
 
-func (o *output) String() string {
-	if o.cut {
-		return o.b.String() + fmt.Sprintf("\n… (output cut at %d KB: return less data)", o.limit>>10)
-	}
-	return o.b.String()
-}
-
-func heapBytes() uint64 {
-	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
-	metrics.Read(sample)
-	if sample[0].Value.Kind() != metrics.KindUint64 {
-		return 0
-	}
-	return sample[0].Value.Uint64()
-}
-
-// run corre el código en un sandbox nuevo. Devuelve lo que escribió y si terminó con error.
+// run corre el código en un proceso aparte, sin red, archivos ni el token interno. Si se pasa
+// del tiempo o de la memoria se mata el proceso, y no afecta a las otras corridas.
+// Devuelve lo que escribió el código y si terminó con error.
 func (a *App) run(parent context.Context, id svc.Identity, code string) (string, bool) {
 	limits := a.Limits
 	wait := time.NewTimer(limits.QueueWait)
@@ -129,155 +139,103 @@ func (a *App) run(parent context.Context, id svc.Identity, code string) (string,
 		wait.Stop()
 		return "The request was cancelled.", true
 	}
-	ctx, cancel := context.WithTimeout(parent, limits.Timeout)
-	defer cancel()
+	// Las llamadas a Botear usan el tiempo de la corrida; el proceso tiene un poco más para cortarse solo.
+	runCtx, cancelRun := context.WithTimeout(parent, limits.Timeout)
+	defer cancelRun()
+	procCtx, cancelProc := context.WithTimeout(parent, limits.Timeout+killGrace)
+	defer cancelProc()
 
-	vm := goja.New()
-	vm.SetMaxCallStackSize(1024)
-	out := &output{limit: limits.MaxOutputBytes}
-	calls := 0
-
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		tick := time.NewTicker(20 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-ctx.Done():
-				vm.Interrupt("timeout")
-				return
-			case <-tick.C:
-				if limits.MaxHeapBytes > 0 && heapBytes() > limits.MaxHeapBytes {
-					vm.Interrupt("memory")
-					return
-				}
-			}
-		}
+	cmd := exec.CommandContext(procCtx, a.Sandbox[0], a.Sandbox[1:]...)
+	// Ni el token interno ni otra variable: el código no tiene nada que sacar del entorno.
+	cmd.Env = append([]string{"GOMEMLIMIT=" + strconv.FormatUint(limits.MaxHeapBytes, 10)}, a.SandboxEnv...)
+	cmd.Stderr = io.Discard
+	cmd.WaitDelay = time.Second
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return "Botear could not run the code. Try again in a moment.", true
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return "Botear could not run the code. Try again in a moment.", true
+	}
+	if err := cmd.Start(); err != nil {
+		return "Botear could not run the code. Try again in a moment.", true
+	}
+	defer func() {
+		_ = stdin.Close()
+		_ = cmd.Wait()
 	}()
 
-	_ = vm.Set("__log", func(s string) {
-		out.write(s + "\n")
-	})
-	_ = vm.Set("__call", func(name, rid, body string) string {
-		rt, ok := routes[name]
-		if !ok {
-			return encode(callResult{Status: 400, Code: svc.CodeInvalid, Message: "Unknown call."})
+	enc := json.NewEncoder(stdin)
+	if err := enc.Encode(job{Code: code, Limits: limits}); err != nil {
+		return "Botear could not run the code. Try again in a moment.", true
+	}
+	reader := bufio.NewReaderSize(stdout, 64<<10)
+	calls := 0
+	for {
+		line, err := readLine(reader, MaxMessageBytes)
+		if err != nil {
+			break
+		}
+		var msg fromSandbox
+		if json.Unmarshal(line, &msg) != nil {
+			break
+		}
+		if msg.Done != nil {
+			return msg.Done.Text, msg.Done.Failed
+		}
+		if msg.Call == nil {
+			break
 		}
 		calls++
-		if calls > limits.MaxCalls {
-			return encode(callResult{Status: 429, Code: "limit", Message: fmt.Sprintf("This run made more than %d calls to Botear. Split the work into smaller runs.", limits.MaxCalls)})
+		if err := enc.Encode(toSandbox{Result: a.call(runCtx, id, *msg.Call, calls)}); err != nil {
+			break
 		}
-		path := rt.path
-		if rt.withID {
-			if !validID.MatchString(rid) {
-				return encode(callResult{Status: 404, Code: svc.CodeNotFound, Message: "Not found: the id is not valid."})
-			}
-			path = strings.Replace(path, "{id}", url.PathEscape(rid), 1)
-		}
-		var payload any
-		if body != "" {
-			payload = json.RawMessage(body)
-		}
-		var data json.RawMessage
-		err := a.clients[rt.service].Do(ctx, rt.method, path, &id, payload, &data)
-		var call *svc.CallError
-		switch {
-		case err == nil:
-			if len(data) == 0 {
-				data = json.RawMessage("null")
-			}
-			return encode(callResult{OK: true, Data: data})
-		case ctx.Err() != nil:
-			return encode(callResult{Status: 504, Code: "timeout", Message: "The run took too long."})
-		case errors.As(err, &call):
-			return encode(callResult{Status: call.Status, Code: call.Code, Message: call.Message})
-		default:
-			return encode(callResult{Status: 502, Code: svc.CodeUnavailable, Message: "A Botear service didn't answer. Try again in a moment."})
-		}
-	})
-	if _, err := vm.RunString(prelude); err != nil {
-		return "Botear's API could not start.", true
 	}
-	// Se guarda antes de correr el código, que podría borrarlo o cambiarlo.
-	stringify, ok := goja.AssertFunction(vm.Get("__json"))
-	if !ok || vm.GlobalObject().Delete("__json") != nil {
-		return "Botear's API could not start.", true
+	_ = cmd.Process.Kill()
+	if procCtx.Err() != nil {
+		return fmt.Sprintf("Error: the code ran for more than %d seconds and was stopped.", int(limits.Timeout.Seconds())), true
 	}
+	return "Error: the code used too much memory and was stopped. Work with less data at a time.", true
+}
 
-	// Va en la misma línea que el código, así los números de línea de los errores coinciden.
-	value, err := vm.RunScript("code.js", "(async function () {"+code+"\n})()")
-	if err != nil {
-		return out.String() + describe(err, limits), true
-	}
-	promise, ok := value.Export().(*goja.Promise)
+// call hace una llamada del código, solo si está en la lista.
+func (a *App) call(ctx context.Context, id svc.Identity, c call, n int) string {
+	rt, ok := routes[c.Name]
 	if !ok {
-		return out.String() + "Error: the code did not run.", true
+		return encode(callResult{Status: 400, Code: svc.CodeInvalid, Message: "Unknown call."})
 	}
-	switch promise.State() {
-	case goja.PromiseStateRejected:
-		return out.String() + "Error: " + errorText(vm, promise.Result()), true
-	case goja.PromiseStatePending:
-		return out.String() + "Error: the code didn't finish. Use await on every promise.", true
+	if n > a.Limits.MaxCalls {
+		return encode(callResult{Status: 429, Code: "limit", Message: fmt.Sprintf("This run made more than %d calls to Botear. Split the work into smaller runs.", a.Limits.MaxCalls)})
 	}
-	result := promise.Result()
-	if goja.IsUndefined(result) {
-		if out.b.Len() == 0 {
-			return "Done. Nothing was returned: use `return` to see a value.", false
+	path := rt.path
+	if rt.withID {
+		if !validID.MatchString(c.ID) {
+			return encode(callResult{Status: 404, Code: svc.CodeNotFound, Message: "Not found: the id is not valid."})
 		}
-		return out.String(), false
+		path = strings.Replace(path, "{id}", url.PathEscape(c.ID), 1)
 	}
-	text, err := stringify(goja.Undefined(), result)
-	if err != nil {
-		return out.String() + describe(err, limits), true
-	}
-	if out.b.Len() > 0 {
-		out.write("\nResult:\n")
-	}
-	out.write(text.String())
-	return out.String(), false
-}
-
-func describe(err error, limits Limits) string {
-	var interrupted *goja.InterruptedError
-	if errors.As(err, &interrupted) {
-		if interrupted.Value() == "memory" {
-			return "Error: Botear ran low on memory and stopped the code. Work with less data at a time."
+	var payload any
+	if c.Body != "" {
+		if !json.Valid([]byte(c.Body)) {
+			return encode(callResult{Status: 400, Code: svc.CodeInvalid, Message: "The data to send is not valid JSON."})
 		}
-		return fmt.Sprintf("Error: the code ran for more than %d seconds and was stopped.", int(limits.Timeout.Seconds()))
+		payload = json.RawMessage(c.Body)
 	}
-	var exception *goja.Exception
-	if errors.As(err, &exception) {
-		// goja repite el nombre en los errores de sintaxis.
-		return strings.Replace(exception.Error(), "SyntaxError: SyntaxError: ", "SyntaxError: ", 1)
-	}
-	return "Error: " + err.Error()
-}
-
-func errorText(vm *goja.Runtime, v goja.Value) string {
-	if obj, ok := v.(*goja.Object); ok {
-		if msg := obj.Get("message"); msg != nil && !goja.IsUndefined(msg) {
-			name := "Error"
-			if n := obj.Get("name"); n != nil && !goja.IsUndefined(n) {
-				name = n.String()
-			}
-			text := name + ": " + msg.String()
-			if status := obj.Get("status"); status != nil && !goja.IsUndefined(status) {
-				text += fmt.Sprintf(" (status %s)", status.String())
-			}
-			// La primera línea del código del usuario donde pasó, si la hay.
-			if stack := obj.Get("stack"); stack != nil && !goja.IsUndefined(stack) {
-				for _, line := range strings.Split(stack.String(), "\n") {
-					if at := strings.TrimSpace(line); strings.HasPrefix(at, "at code.js:") {
-						text += "\n" + at
-						break
-					}
-				}
-			}
-			return text
+	var data json.RawMessage
+	err := a.clients[rt.service].Do(ctx, rt.method, path, &id, payload, &data)
+	var callErr *svc.CallError
+	switch {
+	case err == nil:
+		if len(bytes.TrimSpace(data)) == 0 {
+			data = json.RawMessage("null")
 		}
+		return encode(callResult{OK: true, Data: data})
+	case ctx.Err() != nil:
+		return encode(callResult{Status: 504, Code: "timeout", Message: "The run took too long."})
+	case errors.As(err, &callErr):
+		return encode(callResult{Status: callErr.Status, Code: callErr.Code, Message: callErr.Message})
+	default:
+		return encode(callResult{Status: 502, Code: svc.CodeUnavailable, Message: "A Botear service didn't answer. Try again in a moment."})
 	}
-	return v.String()
 }
