@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
+  import { ApiError } from '../lib/errors';
   import Combobox from '../lib/components/Combobox.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import { REAL_API } from '../lib/config';
@@ -14,6 +15,8 @@
   let creating = $state<{ name: string; days: string } | null>(null);
   let created = $state<{ token: ApiToken; value: string } | null>(null);
   let removing = $state<ApiToken | null>(null);
+  // Evita crear dos tokens con un doble clic: del primero nunca se vería el valor.
+  let busy = $state(false);
   let clientId = $state('claude-code');
 
   const clients = $derived(mcpClients(url, created?.value));
@@ -37,12 +40,31 @@
   }
 
   async function create() {
-    if (!creating) return;
-    const result = await store.run(() => api.createToken({ name: creating!.name, expiresInDays: Number(creating!.days) }));
-    if (!result) return;
+    if (!creating || busy) return;
+    busy = true;
+    const input = { name: creating.name, expiresInDays: Number(creating.days) };
+    let result: { token: ApiToken; value: string };
+    try {
+      result = await api.createToken(input);
+    } catch (error) {
+      // store.run muestra el error y, si la sesión venció, lleva a entrar de nuevo.
+      await store.run(() => Promise.reject(error));
+      busy = false;
+      return;
+    }
+    busy = false;
+    // El valor no se puede volver a mostrar: se muestra ya, aunque hayan cancelado mientras
+    // tanto, y la lista se recarga sin pasar por algo que pueda sacar de esta pantalla.
     creating = null;
     created = result;
-    await load();
+    try {
+      tokens = (await api.listTokens()).tokens;
+    } catch (error) {
+      // Con la sesión vencida no se manda a entrar ahora: primero tienen que copiar el valor.
+      if (!(error instanceof ApiError && error.code === 'unauthorized')) {
+        store.notify("The token was created, but the list couldn't be refreshed. Reload the page to see it.", 'error');
+      }
+    }
   }
 
   async function remove() {
@@ -67,9 +89,9 @@
   <div class="page-head">
     <div>
       <h1>MCP access</h1>
-      <p>Use Botear from Claude, ChatGPT, Gemini and other AI tools. They connect with a token and can create, edit, test, import and export your flows and manage your bots.</p>
+      <p>Use Botear from Claude, ChatGPT, Gemini and other AI tools. They connect with a token that acts as you, with your permissions, to create, edit, test, import and export flows and manage bots.</p>
     </div>
-    <button class="btn primary" onclick={() => (creating = { name: '', days: '90' })}>Create token</button>
+    <button class="btn primary" disabled={busy} onclick={() => (creating = { name: '', days: '90' })}>Create token</button>
   </div>
 
   {#if !REAL_API}
@@ -147,8 +169,8 @@
       <Combobox bind:value={creating.days} options={TOKEN_DAYS} />
     </label>
     {#snippet actions()}
-      <button type="button" class="btn" onclick={() => (creating = null)}>Cancel</button>
-      <button type="submit" class="btn primary" disabled={!creating!.name.trim()} onclick={create}>Create</button>
+      <button type="button" class="btn" disabled={busy} onclick={() => (creating = null)}>Cancel</button>
+      <button type="submit" class="btn primary" disabled={busy || !creating!.name.trim()} onclick={create}>{busy ? 'Creating…' : 'Create'}</button>
     {/snippet}
   </Modal>
 {/if}
