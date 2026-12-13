@@ -142,3 +142,53 @@ func TestAsistenteFallaDelProveedor(t *testing.T) {
 		t.Fatalf("fallo: %d %+v", code, out)
 	}
 }
+
+func TestAsistenteEditaConservandoLoDelDueno(t *testing.T) {
+	h := newHarness(t)
+	var system string
+	h.app.Complete = func(_ context.Context, _, _ string, req AIRequest) (string, error) {
+		system = req.System
+		// El modelo cambia el saludo, reconecta el paso de API y agrega un paso nuevo.
+		return `{"reply":"Listo","name":"Otro nombre","flow":{"start":"inicio","nodes":{
+			"inicio":{"message":"Buenas","options":[{"label":"Buscar","next":"buscar"},{"label":"Consultas","next":"ia"}]},
+			"buscar":{"kind":"api","method":"GET","path":"/items","saveAs":"r","onSuccess":"fin","onError":"fin"},
+			"ia":{"kind":"ai","connectionId":"inventada","message":"Preguntá","options":[],"onError":"fin"},
+			"fin":{"message":"Gracias","options":[]}}}}`, nil
+	}
+	draft := json.RawMessage(`{"schemaVersion":1,"start":"inicio","nodes":{
+		"inicio":{"message":"Hola","options":[{"label":"Buscar","next":"buscar"},{"label":"Consultas","next":"ia"}],"position":{"x":10,"y":20}},
+		"buscar":{"kind":"api","connectionId":"api_1","method":"GET","path":"/items","body":"","saveAs":"r","listPath":"","itemTemplate":"","maxItems":3,"sampleResponse":"{\"ok\":true}","onSuccess":"inicio","onEmpty":null,"onError":"inicio","position":{"x":340,"y":0}},
+		"ia":{"kind":"ai","connectionId":"ai_viejo","message":"Hola","instructions":"","knowledge":"","options":[],"onError":"inicio","position":{"x":340,"y":200}}}}`)
+	var out assistantReply
+	if code := h.do("POST", "/v1/flows/assistant", owner, map[string]any{"connectionId": "ai_ok", "messages": user("Cambiá el saludo y agregá un cierre"), "definition": draft}, &out); code != 200 {
+		t.Fatalf("editar: %d", code)
+	}
+	if strings.Contains(system, "api_1") || strings.Contains(system, `"position":{`) || !strings.Contains(system, "API steps") {
+		t.Fatalf("el modelo ve conexiones o posiciones, o no sabe de los pasos de API: %s", system)
+	}
+	var def struct {
+		Nodes map[string]map[string]any `json:"nodes"`
+	}
+	if err := json.Unmarshal(out.Definition, &def); err != nil {
+		t.Fatal(err)
+	}
+	pos := func(id string) [2]float64 {
+		p, _ := def.Nodes[id]["position"].(map[string]any)
+		x, _ := p["x"].(float64)
+		y, _ := p["y"].(float64)
+		return [2]float64{x, y}
+	}
+	if def.Nodes["inicio"]["message"] != "Buenas" || pos("inicio") != [2]float64{10, 20} || pos("buscar") != [2]float64{340, 0} || pos("ia") != [2]float64{340, 200} {
+		t.Fatalf("cambios o posiciones: %s", out.Definition)
+	}
+	api := def.Nodes["buscar"]
+	if api["connectionId"] != "api_1" || api["sampleResponse"] != `{"ok":true}` || api["maxItems"] != float64(3) || api["onSuccess"] != "fin" {
+		t.Fatalf("paso de API: %v", api)
+	}
+	if def.Nodes["ia"]["connectionId"] != "ai_viejo" {
+		t.Fatalf("paso de IA: %v", def.Nodes["ia"])
+	}
+	if p := pos("fin"); p == pos("buscar") || p == pos("ia") || p[0] != 680 {
+		t.Fatalf("paso nuevo superpuesto: %v", p)
+	}
+}

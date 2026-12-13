@@ -3,6 +3,7 @@
   import { api, MAX_INSTRUCTIONS_LENGTH, MAX_KNOWLEDGE_LENGTH, MAX_MESSAGE_LENGTH, validateFlow } from '../lib/api';
   import ChatTester from '../lib/components/ChatTester.svelte';
   import Combobox from '../lib/components/Combobox.svelte';
+  import FlowAssistant from '../lib/components/FlowAssistant.svelte';
   import FlowCanvas from '../lib/components/FlowCanvas.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import MoreMenu from '../lib/components/MoreMenu.svelte';
@@ -27,6 +28,7 @@
   let activeId = $state<string | null>(null);
   let tab = $state<'node' | 'chat'>('chat');
   let confirmingDelete = $state(false);
+  let editingWithAi = $state(false);
 
   const isExample = $derived(!!flow?.isExample);
   const readonly = $derived(isExample);
@@ -218,6 +220,7 @@
       <div class="actions">
         <button class="btn" onclick={duplicate}>{isExample ? 'Copy to my flows' : 'Duplicate'}</button>
         {#if !readonly}
+          <button class="btn" onclick={() => (editingWithAi = true)}>Edit with AI</button>
           <button class="btn primary" disabled={!dirty || issues.length > 0 || !name.trim()} onclick={save}>Save</button>
         {/if}
         <MoreMenu>
@@ -627,6 +630,18 @@
       </aside>
     </div>
   </div>
+{/if}
+
+{#if editingWithAi}
+  <FlowAssistant
+    editing={{ definition }}
+    onclose={() => (editingWithAi = false)}
+    onapply={(next) => {
+      definition = next;
+      if (selectedId && !next.nodes[selectedId]) selectedId = null;
+      if (activeId && !next.nodes[activeId]) activeId = null;
+    }}
+  />
 {/if}
 
 {#if confirmingDelete && flow}

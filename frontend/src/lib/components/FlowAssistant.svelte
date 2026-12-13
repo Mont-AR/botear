@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
-  import { api, ApiError } from '../api';
+  import { tick, untrack } from 'svelte';
+  import { api, ApiError, validateFlow } from '../api';
   import { REAL_API } from '../config';
   import { normalizeDefinition, previewSteps } from '../flow';
   import { router } from '../router.svelte';
@@ -9,7 +9,19 @@
   import Modal from './Modal.svelte';
   import Combobox from './Combobox.svelte';
 
-  let { onclose }: { onclose: () => void } = $props();
+  // Sin `editing` crea un flujo nuevo. Con `editing` cambia el flujo abierto en el editor: los
+  // cambios vuelven con `onapply` y se guardan con el resto, desde el editor.
+  let {
+    onclose,
+    editing = null,
+    onapply,
+  }: {
+    onclose: () => void;
+    editing?: { definition: FlowDefinition } | null;
+    onapply?: (definition: FlowDefinition) => void;
+  } = $props();
+  // El punto de partida es el flujo como estaba al abrir la charla.
+  const original = untrack(() => (editing ? structuredClone($state.snapshot(editing.definition)) : null));
 
   // El servicio acepta hasta 20 mensajes: 10 pedidos y sus respuestas.
   const MAX_MESSAGES = 19;
@@ -17,8 +29,8 @@
   const connections = $derived(store.data.aiConnections);
   let connectionId = $state(store.data.aiConnections[0]?.id ?? '');
   let messages = $state<FlowAssistantMessage[]>([]);
-  let draft = $state<FlowDefinition | null>(null);
-  let issues = $state<FlowIssue[]>([]);
+  let draft = $state<FlowDefinition | null>(original);
+  let issues = $state<FlowIssue[]>(original ? validateFlow(original) : []);
   let name = $state('');
   let nameEdited = $state(false);
   let input = $state('');
@@ -30,6 +42,7 @@
   const steps = $derived(draft ? previewSteps(draft) : []);
   const full = $derived(messages.length >= MAX_MESSAGES);
   const canCreate = $derived(!!draft && issues.length === 0 && !!name.trim() && !waiting && !saving);
+  const canApply = $derived(!!draft && messages.length > 1 && !waiting);
 
   async function scroll() {
     await tick();
@@ -89,16 +102,22 @@
     }
   }
 
+  function apply() {
+    if (!draft || !canApply) return;
+    onapply?.($state.snapshot(draft));
+    onclose();
+  }
+
   function restart() {
     messages = [];
-    draft = null;
-    issues = [];
+    draft = original;
+    issues = original ? validateFlow(original) : [];
     failure = '';
     if (!nameEdited) name = '';
   }
 </script>
 
-<Modal title="Create a flow with AI" {onclose} wide>
+<Modal title={editing ? 'Edit the flow with AI' : 'Create a flow with AI'} {onclose} wide>
   {#if connections.length === 0}
     <p class="notice">
       Connect an AI first: Claude, ChatGPT, DeepSeek, or a model in LM Studio.
@@ -127,8 +146,13 @@
         <div class="thread" bind:this={thread}>
           {#if messages.length === 0}
             <p class="hint intro">
-              Tell the AI about your business and what the bot should do. For example: "A pizza place. Show the menu,
-              answer questions about hours and delivery, and pass orders to a person."
+              {#if editing}
+                Tell the AI what to change in this flow. For example: "Add an option to ask for the opening hours" or
+                "Make the greeting friendlier."
+              {:else}
+                Tell the AI about your business and what the bot should do. For example: "A pizza place. Show the menu,
+                answer questions about hours and delivery, and pass orders to a person."
+              {/if}
             </p>
           {/if}
           {#each messages as message, index (index)}
@@ -138,7 +162,11 @@
         </div>
         {#if failure}<p class="notice danger">{failure}</p>{/if}
         {#if full}
-          <p class="hint">This conversation is full. Create the flow and keep editing it, or start over.</p>
+          <p class="hint">
+            {editing
+              ? 'This conversation is full. Apply the changes, or start over.'
+              : 'This conversation is full. Create the flow and keep editing it, or start over.'}
+          </p>
         {:else}
           <textarea
             rows="3"
@@ -162,6 +190,12 @@
         {#if !draft}
           <p class="hint">The flow appears here. Nothing is saved until you create it.</p>
         {:else}
+          {#if editing}
+            <p class="hint">
+              {messages.length > 1 ? 'With the changes.' : 'The flow as it is now.'} Applying puts the changes in the editor;
+              nothing is saved until you click Save.
+            </p>
+          {/if}
           {#if issues.length > 0}
             <div class="notice warn">
               <p>The flow has {issues.length} {issues.length === 1 ? 'issue' : 'issues'}. Ask the AI to fix it:</p>
@@ -191,17 +225,21 @@
               </li>
             {/each}
           </ol>
-          <label class="field">
-            Name
-            <input bind:value={name} oninput={() => (nameEdited = true)} maxlength="100" />
-          </label>
+          {#if !editing}
+            <label class="field">
+              Name
+              <input bind:value={name} oninput={() => (nameEdited = true)} maxlength="100" />
+            </label>
+          {/if}
         {/if}
       </div>
     </div>
   {/if}
   {#snippet actions()}
     <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    {#if connections.length > 0}
+    {#if connections.length > 0 && editing}
+      <button type="button" class="btn primary" disabled={!canApply} onclick={apply}>Apply changes</button>
+    {:else if connections.length > 0}
       <button type="button" class="btn primary" disabled={!canCreate} onclick={create}>Create flow</button>
     {/if}
   {/snippet}
