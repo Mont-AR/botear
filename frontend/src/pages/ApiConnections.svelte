@@ -121,8 +121,10 @@
               <h2>{connection.name}</h2>
               <p class="url">{connection.baseUrl}</p>
             </div>
-            {#if connection.secretSet}
+            {#if connection.secretSet && connection.authHeader}
               <span class="badge ok"><span class="dot"></span>{connection.authHeader}</span>
+            {:else if connection.authHeader}
+              <span class="badge warn">Key missing: {connection.authHeader}</span>
             {:else}
               <span class="badge">No authentication</span>
             {/if}

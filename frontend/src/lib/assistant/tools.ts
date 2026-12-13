@@ -59,7 +59,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: 'get_flow',
-    description: 'One flow with its whole definition, without the editor positions.',
+    description: 'One flow with its whole definition, without the editor positions, and its version. Pass that version to update_flow.',
     parameters: obj({ flowId: str('The flow id.') }, ['flowId']),
   },
   {
@@ -71,8 +71,11 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'update_flow',
     description:
-      "Saves changes to one of the person's flows: send the whole definition, and keep the id of every step you keep. Examples are read-only: create a new flow instead. If an active bot uses the flow, the person is asked to allow the change first.",
-    parameters: obj({ flowId: str('The flow id.'), name: str('New name, if it changes.'), definition: definitionSchema }, ['flowId', 'definition']),
+      "Saves changes to one of the person's flows: send the whole definition, and keep the id of every step you keep. Send the version that get_flow (or your last create_flow or update_flow) returned: if the person changed the flow since then, nothing is saved and you read it again. Examples are read-only: create a new flow instead. If an active bot uses the flow, the person is asked to allow the change first.",
+    parameters: obj(
+      { flowId: str('The flow id.'), version: { type: 'number', description: 'The version you read.' }, name: str('New name, if it changes.'), definition: definitionSchema },
+      ['flowId', 'version', 'definition'],
+    ),
   },
   {
     name: 'test_flow',
@@ -161,17 +164,30 @@ function readDefinition(input: Input, previous?: FlowDefinition | null): FlowDef
   for (const [id, node] of Object.entries(nodes)) {
     if (!node || typeof node !== 'object' || Array.isArray(node)) throw new ToolInputError(`Step "${id}" must be an object.`);
   }
-  const cleaned: Record<string, FlowNode> = {};
-  for (const [id, node] of Object.entries(nodes as Record<string, FlowNode & { position?: unknown }>)) {
-    const { position, ...rest } = node;
-    const valid =
-      position && typeof position === 'object' && Number.isFinite((position as { x: unknown }).x) && Number.isFinite((position as { y: unknown }).y);
-    cleaned[id] = (valid ? { ...rest, position } : rest) as FlowNode;
+  const goodOption = (option: unknown) => {
+    if (!option || typeof option !== 'object' || Array.isArray(option)) return false;
+    const { label, next } = option as { label?: unknown; next?: unknown };
+    return (label == null || typeof label === 'string') && (next == null || typeof next === 'string');
+  };
+  for (const [id, node] of Object.entries(nodes as Record<string, { options?: unknown }>)) {
+    const { options } = node;
+    if (options == null) continue;
+    if (!Array.isArray(options) || !options.every(goodOption)) {
+      throw new ToolInputError(`Step "${id}": "options" must be a list of {"label": text, "next": step id or null}.`);
+    }
   }
-  return normalizeDefinition(placeNodes({ start, nodes: cleaned }, previous));
+  // Primero se completan los campos que faltan (un paso sin options, por ejemplo); las
+  // posiciones que no sirven se sacan para que placeNodes las ubique.
+  const normalized = normalizeDefinition({ start, nodes: nodes as Record<string, FlowNode> });
+  const cleaned: Record<string, FlowNode> = {};
+  for (const [id, node] of Object.entries(normalized.nodes)) {
+    const original = (nodes as Record<string, { position?: unknown }>)[id].position as { x?: unknown; y?: unknown } | undefined;
+    const valid = !!original && typeof original === 'object' && Number.isFinite(original.x) && Number.isFinite(original.y);
+    cleaned[id] = valid ? node : ({ ...node, position: undefined } as unknown as FlowNode);
+  }
+  return placeNodes({ start, nodes: cleaned }, previous);
 }
 
-/** El flujo como lo lee el modelo: sin las posiciones del editor. */
 function sameServer(url: string, baseUrl: string): boolean {
   try {
     const a = new URL(url);
@@ -182,6 +198,7 @@ function sameServer(url: string, baseUrl: string): boolean {
   }
 }
 
+/** El flujo como lo lee el modelo: sin las posiciones del editor. */
 function withoutPositions(definition: FlowDefinition) {
   const nodes: Record<string, unknown> = {};
   for (const [id, { position: _position, ...node }] of Object.entries(definition.nodes)) nodes[id] = node;
@@ -211,6 +228,7 @@ function overview(data: Snapshot) {
   return {
     flows: data.flows.map((flow) => ({
       id: flow.id,
+      version: flow.updatedAt,
       name: flow.name,
       description: flow.description,
       steps: Object.keys(flow.definition.nodes).length,
@@ -287,7 +305,7 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
       const flow = findFlow(ctx.data(), text(input, 'flowId'));
       const usedByBots = ctx.data().bots.filter((bot) => bot.flowId === flow.id).map((bot) => ({ id: bot.id, name: bot.name, status: bot.status }));
       return result(
-        { id: flow.id, name: flow.name, description: flow.description, isExample: flow.isExample, usedByBots, definition: withoutPositions(flow.definition) },
+        { id: flow.id, version: flow.updatedAt, name: flow.name, description: flow.description, isExample: flow.isExample, usedByBots, definition: withoutPositions(flow.definition) },
         `Read the flow “${flow.name}”`,
       );
     }
@@ -298,15 +316,16 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
       const issues = problems(definition);
       if (issues) return { content: issues, isError: true, note: 'Checked a flow draft' };
       const created = await api.createFlow(flowName);
+      let saved;
       try {
-        await api.saveFlow(created.id, { name: flowName, definition });
+        saved = await api.saveFlow(created.id, { name: flowName, definition });
       } catch (error) {
         // El flujo vacío que se creó recién no sirve: se borra.
         await api.deleteFlow(created.id).catch(() => undefined);
         throw error;
       }
       await ctx.refresh();
-      return result({ saved: true, flowId: created.id }, `Created the flow “${flowName}”`, {
+      return result({ saved: true, flowId: created.id, version: saved.updatedAt }, `Created the flow “${flowName}”`, {
         kind: 'link',
         label: `Open “${flowName}”`,
         href: `#/flows/${encodeURIComponent(created.id)}`,
@@ -318,6 +337,9 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
       const data = ctx.data();
       const flow = findFlow(data, text(input, 'flowId'));
       if (flow.isExample) throw new ToolInputError('Examples are read-only. Create a new flow with create_flow instead.');
+      if (input.version !== flow.updatedAt) {
+        return { content: `The flow changed since you read it, or the version is missing. Nothing was saved. Call get_flow and make your change on the current version.`, isError: true, note: 'Read the flow again' };
+      }
       const flowName = text(input, 'name', false) || flow.name;
       const definition = readDefinition(input, flow.definition);
       const issues = problems(definition);
@@ -327,10 +349,16 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
         const names = active.map((bot) => `“${bot.name}”`).join(', ');
         const allowed = await ctx.approve(`Save changes to the flow “${flow.name}”? ${names} ${active.length === 1 ? 'uses it and is' : 'use it and are'} active, so contacts get the new version right away.`);
         if (!allowed) return { content: "The person didn't allow this change. Nothing was saved.", isError: true, note: 'Change not allowed' };
+        // Mientras esperaba el OK, la persona pudo cambiar el flujo: no se pisan sus cambios.
+        await ctx.refresh();
+        const now = ctx.data().flows.find((item) => item.id === flow.id);
+        if (!now || now.updatedAt !== flow.updatedAt) {
+          return { content: 'The flow changed while you waited for the OK. Nothing was saved. Call get_flow and make your change on the new version.', isError: true, note: 'The flow changed meanwhile' };
+        }
       }
-      await api.saveFlow(flow.id, { name: flowName, definition });
+      const saved = await api.saveFlow(flow.id, { name: flowName, definition });
       await ctx.refresh();
-      return result({ saved: true, flowId: flow.id }, `Saved the flow “${flowName}”`, {
+      return result({ saved: true, flowId: flow.id, version: saved.updatedAt }, `Saved the flow “${flowName}”`, {
         kind: 'link',
         label: `Open “${flowName}”`,
         href: `#/flows/${encodeURIComponent(flow.id)}`,
@@ -368,8 +396,8 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
       if (authHeader && !/^[A-Za-z0-9-]{1,64}$/.test(authHeader)) {
         throw new ToolInputError('"authHeader" can only have letters, numbers, and hyphens.');
       }
-      // La cabecera se guarda junto con la clave, cuando la persona la escribe en la tarjeta.
-      const created = await api.saveApiConnection(null, { name: connectionName, baseUrl, authHeader: '', secret: '' });
+      // La conexión queda con su cabecera y sin clave: la persona la escribe en la tarjeta.
+      const created = await api.saveApiConnection(null, { name: connectionName, baseUrl, authHeader, secret: '' });
       await ctx.refresh();
       const card: AssistantCard | undefined = authHeader
         ? { kind: 'key', connectionId: created.id, name: connectionName, header: authHeader }
@@ -456,6 +484,12 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
         const flowName = [...data.flows, ...data.examples].find((flow) => flow.id === flowId)?.name ?? flowId;
         const allowed = await ctx.approve(`Change the flow of “${bot.name}” to “${flowName}”? The bot is active, so contacts get the new flow right away.`);
         if (!allowed) return { content: "The person didn't allow this change. Nothing was saved.", isError: true, note: 'Change not allowed' };
+        // Mientras esperaba el OK, la persona pudo cambiar el bot: no se pisan sus cambios.
+        await ctx.refresh();
+        const now = ctx.data().bots.find((item) => item.id === bot.id);
+        if (!now || now.name !== bot.name || now.flowId !== bot.flowId || now.status !== bot.status) {
+          return { content: 'The bot changed while you waited for the OK. Nothing was saved. Call get_overview and try again if it still makes sense.', isError: true, note: 'The bot changed meanwhile' };
+        }
       }
       await api.updateBot(bot.id, { name: botName, flowId });
       await ctx.refresh();
