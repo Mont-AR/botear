@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from '../lib/api';
   import Modal from '../lib/components/Modal.svelte';
+  import Combobox from '../lib/components/Combobox.svelte';
   import { router } from '../lib/router.svelte';
   import { botAddress, CONNECTION_LABELS, SERVICE_IDS, SERVICES } from '../lib/services';
   import { store } from '../lib/store.svelte';
@@ -91,20 +92,12 @@
     </label>
     <label class="field">
       Service
-      <select bind:value={service}>
-        {#each SERVICE_IDS as id (id)}
-          <option value={id}>{SERVICES[id].label}</option>
-        {/each}
-      </select>
+      <Combobox bind:value={service} options={SERVICE_IDS.map((id) => ({ value: id, label: SERVICES[id].label }))} />
       <span class="hint">You can't change a bot's service after you create it.</span>
     </label>
     <label class="field">
       Flow
-      <select bind:value={flowId}>
-        {#each flows as flow (flow.id)}
-          <option value={flow.id}>{flow.name}</option>
-        {/each}
-      </select>
+      <Combobox bind:value={flowId} options={flows.map((flow) => ({ value: flow.id, label: flow.name }))} />
     </label>
     {#snippet actions()}
       <button type="button" class="btn" onclick={() => (creating = false)}>Cancel</button>

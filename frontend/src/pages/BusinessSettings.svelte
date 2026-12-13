@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api } from '../lib/api';
+  import Combobox from '../lib/components/Combobox.svelte';
   import { store } from '../lib/store.svelte';
 
   const settings = $derived(store.data.settings);
@@ -37,11 +38,7 @@
       <label class="row">
         <span class="row-text">Time zone<span class="hint">Used to show message times.</span></span>
         <span class="row-control">
-          <select bind:value={timeZone}>
-            {#each timeZones as zone (zone)}
-              <option value={zone}>{zone.replaceAll('_', ' ')}</option>
-            {/each}
-          </select>
+          <Combobox bind:value={timeZone} options={timeZones.map((zone) => ({ value: zone, label: zone.replaceAll('_', ' ') }))} />
         </span>
       </label>
       <div class="row">

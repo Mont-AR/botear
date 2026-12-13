@@ -2,6 +2,7 @@
   import { SvelteFlowProvider } from '@xyflow/svelte';
   import { api, MAX_INSTRUCTIONS_LENGTH, MAX_KNOWLEDGE_LENGTH, MAX_MESSAGE_LENGTH, validateFlow } from '../lib/api';
   import ChatTester from '../lib/components/ChatTester.svelte';
+  import Combobox from '../lib/components/Combobox.svelte';
   import FlowCanvas from '../lib/components/FlowCanvas.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import MoreMenu from '../lib/components/MoreMenu.svelte';
@@ -51,6 +52,12 @@
   };
 
   type AfterMessage = 'options' | 'text' | 'handoff' | 'end';
+  const AFTER_OPTIONS: { value: AfterMessage; label: string }[] = [
+    { value: 'options', label: 'The contact picks an option' },
+    { value: 'text', label: 'The contact writes an answer' },
+    { value: 'handoff', label: 'Hand off to an agent' },
+    { value: 'end', label: 'End the conversation' },
+  ];
   const afterOf = (node: MessageNode): AfterMessage =>
     node.handoff ? 'handoff' : node.freeText ? 'text' : node.options.length > 0 ? 'options' : 'end';
 
@@ -169,26 +176,26 @@
 </script>
 
 {#snippet nextSelect(id: string, portId: string, value: string | null, label: string)}
-  <select
-    {value}
+  <Combobox
+    value={value ?? ''}
+    options={nodeIds.map((target) => ({ value: target, label: summary(target) }))}
+    actions={[
+      ...(value ? [{ value: '', label: 'No next step' }] : []),
+      { value: '__new', label: '+ Create new message' },
+      { value: '__api', label: '+ Create new API call' },
+      { value: '__ai', label: '+ Create new AI step' },
+    ]}
+    maxVisible={5}
+    placeholder="Choose the next step…"
     disabled={readonly}
-    aria-label={label}
-    onchange={(event) => {
-      const target = event.currentTarget.value;
+    ariaLabel={label}
+    onchange={(target) => {
       if (target === '__new') addNode('message', { nodeId: id, portId });
       else if (target === '__api') addNode('api', { nodeId: id, portId });
       else if (target === '__ai') addNode('ai', { nodeId: id, portId });
       else connect(id, portId, target || null);
     }}
-  >
-    <option value="">Choose the next step…</option>
-    {#each nodeIds as target (target)}
-      <option value={target}>{summary(target)}</option>
-    {/each}
-    <option value="__new">+ Create new message</option>
-    <option value="__api">+ Create new API call</option>
-    <option value="__ai">+ Create new AI step</option>
-  </select>
+  />
 {/snippet}
 
 {#if !flow}
@@ -265,16 +272,13 @@
             <div class="inspector">
               <label class="field">
                 API connection
-                <select
+                <Combobox
                   value={selected.connectionId}
+                  options={connections.map((connection) => ({ value: connection.id, label: connection.name }))}
+                  placeholder="Choose a connection…"
                   disabled={readonly}
-                  onchange={(event) => updateApi(id, { connectionId: event.currentTarget.value })}
-                >
-                  <option value="">Choose a connection…</option>
-                  {#each connections as connection (connection.id)}
-                    <option value={connection.id}>{connection.name}</option>
-                  {/each}
-                </select>
+                  onchange={(connectionId) => updateApi(id, { connectionId })}
+                />
                 {#if connections.length === 0}
                   <span class="hint">Add connections in Settings &gt; API connections.</span>
                 {:else}
@@ -286,14 +290,12 @@
               <div class="request">
                 <label class="field">
                   Method
-                  <select
+                  <Combobox
                     value={selected.method}
+                    options={[{ value: 'GET', label: 'GET' }, { value: 'POST', label: 'POST' }]}
                     disabled={readonly}
-                    onchange={(event) => updateApi(id, { method: event.currentTarget.value as ApiNode['method'] })}
-                  >
-                    <option>GET</option>
-                    <option>POST</option>
-                  </select>
+                    onchange={(method) => updateApi(id, { method: method as ApiNode['method'] })}
+                  />
                 </label>
               </div>
               <label class="field">
@@ -407,12 +409,13 @@
             <div class="inspector">
               <label class="field">
                 AI connection
-                <select value={selected.connectionId} disabled={readonly} onchange={(event) => updateAi(id, { connectionId: event.currentTarget.value })}>
-                  <option value="">Choose a connection…</option>
-                  {#each aiConnections as connection (connection.id)}
-                    <option value={connection.id}>{connection.name}</option>
-                  {/each}
-                </select>
+                <Combobox
+                  value={selected.connectionId}
+                  options={aiConnections.map((connection) => ({ value: connection.id, label: connection.name }))}
+                  placeholder="Choose a connection…"
+                  disabled={readonly}
+                  onchange={(connectionId) => updateAi(id, { connectionId })}
+                />
                 {#if aiConnections.length === 0}
                   <span class="hint">Add connections in Settings &gt; AI connections.</span>
                 {:else}
@@ -517,12 +520,12 @@
               {#if id !== definition.start}
                 <label class="field">
                   After this message
-                  <select value={after} disabled={readonly} onchange={(event) => setAfter(id, event.currentTarget.value as AfterMessage)}>
-                    <option value="options">The contact picks an option</option>
-                    <option value="text">The contact writes an answer</option>
-                    <option value="handoff">Hand off to an agent</option>
-                    <option value="end">End the conversation</option>
-                  </select>
+                  <Combobox
+                    value={after}
+                    options={AFTER_OPTIONS}
+                    disabled={readonly}
+                    onchange={(next) => setAfter(id, next as AfterMessage)}
+                  />
                   {#if after === 'handoff'}
                     <span class="hint">The bot stops answering and the conversation shows as waiting for an agent.</span>
                   {/if}

@@ -3,6 +3,7 @@
   import { api } from '../api';
   import { REAL_API } from '../config';
   import type { ApiTestMode, FlowDefinition, SimulationState } from '../types';
+  import Combobox from './Combobox.svelte';
 
   let {
     definition,
@@ -103,11 +104,15 @@
   {#if usesApi && !blocked}
     <label class="mode">
       API result
-      <select bind:value={apiMode} aria-label="API result in this test">
-        <option value="sample">Sample response</option>
-        <option value="empty">No results</option>
-        <option value="error">Failure</option>
-      </select>
+      <Combobox
+        bind:value={apiMode}
+        ariaLabel="API result in this test"
+        options={[
+          { value: 'sample', label: 'Sample response' },
+          { value: 'empty', label: 'No results' },
+          { value: 'error', label: 'Failure' },
+        ]}
+      />
       <span class="hint">Tests never call the API.{#if usesAi} Failure also makes AI steps fail.{/if}</span>
     </label>
   {/if}

@@ -7,6 +7,7 @@
   import { store } from '../store.svelte';
   import type { FlowAssistantMessage, FlowDefinition, FlowIssue } from '../types';
   import Modal from './Modal.svelte';
+  import Combobox from './Combobox.svelte';
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -110,11 +111,11 @@
           {#if connections.length > 1}
             <label class="field inline">
               AI
-              <select bind:value={connectionId} disabled={waiting}>
-                {#each connections as connection (connection.id)}
-                  <option value={connection.id}>{connection.name}</option>
-                {/each}
-              </select>
+              <Combobox
+                bind:value={connectionId}
+                disabled={waiting}
+                options={connections.map((connection) => ({ value: connection.id, label: connection.name }))}
+              />
             </label>
           {:else}
             <span class="hint">With {connections[0].name}</span>

@@ -2,6 +2,7 @@
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import { api } from '../lib/api';
   import Modal from '../lib/components/Modal.svelte';
+  import Combobox from '../lib/components/Combobox.svelte';
   import { SERVICES, templateAccount } from '../lib/services';
   import { store } from '../lib/store.svelte';
   import {
@@ -219,20 +220,16 @@
           </label>
           <label class="field">
             Language
-            <select bind:value={draft.language}>
-              {#each TEMPLATE_LANGUAGES as language (language.id)}
-                <option value={language.id}>{language.label}</option>
-              {/each}
-            </select>
+            <Combobox bind:value={draft.language} options={TEMPLATE_LANGUAGES.map((language) => ({ value: language.id, label: language.label }))} />
           </label>
         {/if}
         <label class="field">
           Category
-          <select bind:value={draft.category} disabled={draft.wasApproved}>
-            {#each TEMPLATE_CATEGORIES as category (category)}
-              <option value={category}>{capitalize(category)}</option>
-            {/each}
-          </select>
+          <Combobox
+            bind:value={draft.category}
+            disabled={draft.wasApproved}
+            options={TEMPLATE_CATEGORIES.map((category) => ({ value: category, label: capitalize(category) }))}
+          />
           <span class="hint">
             {draft.wasApproved ? "An approved template's category can't change." : draft.category === 'utility' ? 'About something the contact already started, like an order.' : 'Promotions and offers. It affects what Meta charges.'}
           </span>
@@ -261,10 +258,14 @@
           <h3>Buttons</h3>
           {#each draft.buttons as button, index (index)}
             <div class="button-row">
-              <select bind:value={button.type} aria-label={`Button ${index + 1} type`}>
-                <option value="quick_reply">Quick reply</option>
-                <option value="url">Link</option>
-              </select>
+              <Combobox
+                bind:value={button.type}
+                ariaLabel={`Button ${index + 1} type`}
+                options={[
+                  { value: 'quick_reply', label: 'Quick reply' },
+                  { value: 'url', label: 'Link' },
+                ]}
+              />
               <input bind:value={button.text} maxlength={TEMPLATE_LIMITS.buttonText} placeholder="Text" aria-label={`Button ${index + 1} text`} />
               <button type="button" class="btn small ghost" aria-label={`Remove button ${index + 1}`} onclick={() => draft?.buttons.splice(index, 1)}>✕</button>
               {#if button.type === 'url'}
