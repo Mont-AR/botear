@@ -405,7 +405,13 @@ func TestOpcionesAvanzadas(t *testing.T) {
 	if cleanOptions("anthropic", "us.anthropic.claude-opus-5-5", 0, "off", "") == "" {
 		t.Fatal("Opus 5.5 detrás de una pasarela tampoco se puede apagar")
 	}
-	if offThinkingType("anthropic/claude-sonnet-5-5") != "between_tools" {
+	if cleanOptions("anthropic", "anthropic/claude-opus-5.5", 0, "off", "") == "" || cleanOptions("openai", "openai/o3", 0, "", "high") != "" {
+		t.Fatal("nombres de pasarela con punto o con el proveedor adelante")
+	}
+	if thinksByDefault("anthropic.claude-v2:1") {
+		t.Fatal("Claude 2 en Bedrock no piensa")
+	}
+	if offThinkingType("anthropic/claude-sonnet-5.5") != "between_tools" {
 		t.Fatal("Sonnet 5.5 detrás de una pasarela se apaga con between_tools")
 	}
 	// deepseek-reasoner piensa siempre; deepseek-chat no.

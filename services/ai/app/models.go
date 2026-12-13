@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -40,11 +41,15 @@ const (
 	maxModelPages     = 5
 )
 
+// versionDot es el punto entre dos números de versión, como en claude-opus-5.5.
+var versionDot = regexp.MustCompile(`(\d)\.(\d)`)
+
 // family saca el prefijo que algunas pasarelas ponen al nombre (us.anthropic.claude-…,
-// anthropic/claude-…), para reconocer el modelo de Claude.
+// anthropic/claude-…) y escribe la versión con guiones (claude-opus-5.5 es claude-opus-5-5), para
+// reconocer el modelo de Claude.
 func family(model string) string {
 	if i := strings.Index(model, "claude-"); i >= 0 {
-		return model[i:]
+		return versionDot.ReplaceAllString(model[i:], "$1-$2")
 	}
 	return model
 }
@@ -63,7 +68,7 @@ func alwaysThinks(model string) bool {
 // fija el máximo de tokens en la conexión.
 func thinksByDefault(model string) bool {
 	model = family(model)
-	for _, prefix := range []string{"claude-opus-4", "claude-sonnet-4", "claude-haiku-4", "claude-3", "claude-2", "claude-instant"} {
+	for _, prefix := range []string{"claude-opus-4", "claude-sonnet-4", "claude-haiku-4", "claude-3", "claude-2", "claude-instant", "claude-v"} {
 		if strings.HasPrefix(model, prefix) {
 			return false
 		}
@@ -84,6 +89,8 @@ func offThinkingType(model string) string {
 // OpenAI no lo informa, así que se reconoce por el nombre. Las variantes de chat de gpt-5 y los
 // primeros o1 (mini y preview) no aceptan el esfuerzo.
 func reasons(model string) bool {
+	// Una pasarela puede anteponer el proveedor: openai/o3.
+	model = model[strings.LastIndex(model, "/")+1:]
 	if strings.Contains(model, "-chat") || strings.HasPrefix(model, "o1-mini") || strings.HasPrefix(model, "o1-preview") {
 		return false
 	}
