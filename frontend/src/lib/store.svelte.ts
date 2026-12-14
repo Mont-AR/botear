@@ -1,6 +1,6 @@
 import { api, ApiError, auth } from './api';
 import { REAL_API } from './config';
-import type { Snapshot } from './types';
+import type { Flow, Snapshot } from './types';
 
 export interface Toast {
   id: number;
@@ -69,6 +69,26 @@ class Store {
 
   async refresh(): Promise<void> {
     this.data = await api.snapshot();
+  }
+
+  /**
+   * Refresca sin mostrar errores, para después de una acción que ya salió bien o mal por su
+   * cuenta. Devuelve si pudo; si la sesión venció, vuelve al inicio de sesión.
+   */
+  async refreshQuietly(): Promise<boolean> {
+    try {
+      await this.refresh();
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'unauthorized') this.leave();
+      return false;
+    }
+  }
+
+  /** Pone un flujo recién guardado en los datos, sin esperar al refresco. */
+  putFlow(flow: Flow): void {
+    if (!this.data) return;
+    this.data = { ...this.data, flows: this.data.flows.map((item) => (item.id === flow.id ? flow : item)) };
   }
 
   async resetDemo(): Promise<void> {

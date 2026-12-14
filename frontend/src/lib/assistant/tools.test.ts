@@ -152,9 +152,14 @@ describe('herramientas del asistente', () => {
         await ctx.refresh();
       },
     };
+    // f-cakes no tiene bots activos: sin pedido de OK, el único refresco después de leer es el de después de guardar.
     const outcome = await runTool('update_flow', { flowId: 'f-cakes', version: version('f-cakes'), definition: draft }, flaky);
     expect(outcome.isError).toBeFalsy();
     expect(JSON.parse(outcome.content).saved).toBe(true);
+    // Crear no lee antes: el único refresco es el de después de guardar.
+    const created = await runTool('create_flow', { name: 'Sin red', definition: draft }, { ...ctx, refresh: async () => Promise.reject(new Error('sin red')) });
+    expect(created.isError).toBeFalsy();
+    expect(JSON.parse(created.content).saved).toBe(true);
   });
 
   it('acepta options null y rechaza options que no son una lista de etiquetas de texto', async () => {

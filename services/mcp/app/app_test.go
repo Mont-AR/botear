@@ -106,7 +106,11 @@ func newFake(t *testing.T) (*fake, *httptest.Server) {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		flow := f.flows[r.PathValue("id")]
+		flow, ok := f.flows[r.PathValue("id")]
+		if !ok {
+			svc.Error(w, 404, svc.CodeNotFound, "Flow not found.")
+			return
+		}
 		// Como el servicio de flujos: con una versión vieja no guarda.
 		current := flow["updatedAt"].(int)
 		if req.Version != nil && *req.Version != int64(current) {
