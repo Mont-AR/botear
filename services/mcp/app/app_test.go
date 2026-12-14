@@ -299,6 +299,18 @@ func TestCrearExportarImportar(t *testing.T) {
 	}
 }
 
+func TestGuardarVersionInvalida(t *testing.T) {
+	_, h := newApp(t, Limits{})
+	out, _ := execute(t, h, `
+		const flow = botear.flows.create('Nuevo');
+		try { botear.flows.save(flow.id, { name: 'Otro', version: '12' }); return 'guardó'; }
+		catch (e) { return e.message; }
+	`)
+	if !strings.Contains(out, "version is the updatedAt") {
+		t.Fatalf("salida: %s", out)
+	}
+}
+
 func TestGuardarProbarYBots(t *testing.T) {
 	_, h := newApp(t, Limits{})
 	out, failed := execute(t, h, `

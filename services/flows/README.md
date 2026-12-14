@@ -17,7 +17,7 @@ Flujos de cada organización y flujos de ejemplo. Es dueño del schema `flows`.
 | `GET /v1/flows` | `{flows, examples}` de la organización. |
 | `POST /v1/flows` | Crea un flujo con `{name}` y un flujo inicial de dos pasos. |
 | `GET /v1/flows/{id}` | Un flujo propio o de ejemplo. |
-| `PUT /v1/flows/{id}` | Guarda `{name, definition}`. |
+| `PUT /v1/flows/{id}` | Guarda `{name, definition, version?}`. Con `version` (el `updatedAt` que se leyó), si el flujo cambió desde entonces responde 409 y no guarda. Cada guardado sube `updatedAt`. |
 | `POST /v1/flows/{id}/duplicate` | Copia un flujo propio o de ejemplo. |
 | `POST /v1/flows/import` | Solo el dueño. Crea un flujo nuevo con `{name, description, definition}` de un archivo exportado → `{flow, clearedConnections}`. Rechaza lo que no tiene el formato de un flujo (400). Los pasos que apuntan a una conexión que no es de la organización quedan sin conexión. |
 | `DELETE /v1/flows/{id}` | Borra si ningún bot lo usa (409 si alguno lo usa). |

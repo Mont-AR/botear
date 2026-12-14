@@ -1,6 +1,6 @@
 <script lang="ts">
   import { SvelteFlowProvider } from '@xyflow/svelte';
-  import { api, MAX_INSTRUCTIONS_LENGTH, MAX_KNOWLEDGE_LENGTH, MAX_MESSAGE_LENGTH, validateFlow } from '../lib/api';
+  import { api, ApiError, MAX_INSTRUCTIONS_LENGTH, MAX_KNOWLEDGE_LENGTH, MAX_MESSAGE_LENGTH, validateFlow } from '../lib/api';
   import ChatTester from '../lib/components/ChatTester.svelte';
   import Combobox from '../lib/components/Combobox.svelte';
   import FlowAssistant from '../lib/components/FlowAssistant.svelte';
@@ -180,11 +180,27 @@
     if (id) tab = 'node';
   }
 
-  async function save() {
-    const saved = await store.run(() => api.saveFlow(flowId, { name, definition }), 'Flow saved.');
-    if (saved) {
+  /**
+   * Guarda con la versión que se abrió, así no pisa un guardado hecho en otra parte (el
+   * asistente, otra pestaña, MCP). Con `over`, guarda encima de la versión guardada ahora.
+   */
+  async function save(over = false) {
+    if (!flow) return;
+    const version = over && stored ? stored.updatedAt : flow.updatedAt;
+    const saved = await store.run(async () => {
+      try {
+        return await api.saveFlow(flowId, { name, definition, version });
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'conflict') return null;
+        throw error;
+      }
+    });
+    if (saved === null) {
+      store.notify("This flow was saved somewhere else meanwhile, so your changes weren't saved yet. Choose which version to keep.", 'error');
+    } else if (saved) {
       flow = saved;
       savedSnapshot = JSON.stringify([saved.name, saved.definition]);
+      store.notify('Flow saved.');
     }
   }
 
@@ -261,7 +277,7 @@
         <button class="btn" onclick={duplicate}>{isExample ? 'Copy to my flows' : 'Duplicate'}</button>
         {#if !readonly}
           <button class="btn" onclick={() => (editingWithAi = true)}>Edit with AI</button>
-          <button class="btn primary" disabled={!dirty || issues.length > 0 || !name.trim()} onclick={save}>Save</button>
+          <button class="btn primary" disabled={!dirty || issues.length > 0 || !name.trim()} onclick={() => save()}>Save</button>
         {/if}
         <MoreMenu>
           <button onclick={exportCurrent}>Export flow</button>
@@ -272,8 +288,9 @@
 
     {#if changedOutside && dirty}
       <div class="outside" role="status">
-        <span>This flow was changed outside the editor, for example by the assistant. Saving now replaces that version with yours.</span>
-        <button class="btn small" onclick={loadStored}>Load the new version</button>
+        <span>This flow was saved somewhere else after you opened it, for example by the assistant or in another tab. Your changes aren't saved yet.</span>
+        <button class="btn small" onclick={loadStored}>Load the saved version</button>
+        {#if !readonly}<button class="btn small" onclick={() => save(true)}>Save mine over it</button>{/if}
       </div>
     {/if}
 

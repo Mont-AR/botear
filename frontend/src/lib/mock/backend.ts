@@ -40,7 +40,7 @@ import { createSeed, DEMO_API_HOST, DEMO_OPENAPI, type MockDb } from './seed';
 
 const STORAGE_KEY = 'botear-demo-v11';
 
-import { ApiError } from '../errors';
+import { ApiError, FLOW_CHANGED } from '../errors';
 
 export { ApiError };
 
@@ -262,9 +262,12 @@ export const backend = {
     return flow;
   },
 
-  saveFlow(userId: string, flowId: string, changes: { name: string; definition: FlowDefinition }): Flow {
+  saveFlow(userId: string, flowId: string, changes: { name: string; definition: FlowDefinition; version?: number }): Flow {
     const flow = getFlow(flowId);
     if (flow.isExample) throw new ApiError('forbidden', 'Example flows are read-only.');
+    if (changes.version !== undefined && changes.version !== flow.updatedAt) {
+      throw new ApiError('conflict', FLOW_CHANGED);
+    }
     if (!changes.name.trim()) throw new ApiError('invalid', 'The flow needs a name.');
     assertValid(changes.definition);
     for (const node of Object.values(changes.definition.nodes)) {
@@ -272,7 +275,8 @@ export const backend = {
     }
     flow.name = changes.name.trim();
     flow.definition = changes.definition;
-    flow.updatedAt = Date.now();
+    // Igual que el servicio: la versión sube siempre, aunque dos guardados caigan en el mismo milisegundo.
+    flow.updatedAt = Math.max(Date.now(), flow.updatedAt + 1);
     persist();
     return flow;
   },

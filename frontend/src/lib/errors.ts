@@ -7,3 +7,7 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+/** Lo que dice el servicio de flujos cuando se guarda sobre una versión vieja. */
+export const FLOW_CHANGED =
+  'This flow changed since you opened it, so nothing was saved. Open it again to see the latest version.';

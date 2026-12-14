@@ -14,7 +14,9 @@ declare const botear: {
      *  only together with a definition: passing one without a definition throws. */
     create(flow: string | { name: string; description?: string; definition?: FlowDefinition }): Flow;
     /** Changes only what you pass. Examples are read-only: duplicate them first. */
-    save(id: string, changes: { name?: string; definition?: FlowDefinition }): Flow;
+    /** Pass version (the updatedAt of the flow you read) so a change made since then isn't
+     *  overwritten: if the flow changed, nothing is saved and it throws a conflict error. */
+    save(id: string, changes: { name?: string; definition?: FlowDefinition; version?: number }): Flow;
     delete(id: string): true;
     duplicate(id: string): Flow;
     /** Problems that stop the flow from running, each with its step id. [] means it is ready. */
@@ -126,7 +128,7 @@ Change one step and put a bot on the flow:
 ```js
 const flow = botear.flows.get('FLOW_ID');
 flow.definition.nodes.menu.message = 'Hello again!';
-botear.flows.save(flow.id, { definition: flow.definition });
+botear.flows.save(flow.id, { definition: flow.definition, version: flow.updatedAt });
 const bot = botear.bots.create({ name: 'Shop bot', flowId: flow.id, service: 'telegram' });
 return bot;
 ```

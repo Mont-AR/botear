@@ -319,7 +319,7 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
       const created = await api.createFlow(flowName);
       let saved;
       try {
-        saved = await api.saveFlow(created.id, { name: flowName, definition });
+        saved = await api.saveFlow(created.id, { name: flowName, definition, version: created.updatedAt });
       } catch (error) {
         // El flujo vacío que se creó recién no sirve: se borra.
         await api.deleteFlow(created.id).catch(() => undefined);
@@ -357,7 +357,16 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
           return { content: 'The flow changed while you waited for the OK. Nothing was saved. Call get_flow and make your change on the new version.', isError: true, note: 'The flow changed meanwhile' };
         }
       }
-      const saved = await api.saveFlow(flow.id, { name: flowName, definition });
+      let saved;
+      try {
+        // Con la versión que se leyó: si alguien guardó mientras tanto, no se pisa.
+        saved = await api.saveFlow(flow.id, { name: flowName, definition, version: flow.updatedAt });
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'conflict') {
+          return { content: 'The flow changed while you worked on it. Nothing was saved. Call get_flow and make your change on the new version.', isError: true, note: 'The flow changed meanwhile' };
+        }
+        throw error;
+      }
       await ctx.refresh();
       return result({ saved: true, flowId: flow.id, version: saved.updatedAt }, `Saved the flow “${flowName}”`, {
         kind: 'link',

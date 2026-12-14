@@ -89,7 +89,7 @@
     const flow = await store.run(async () => {
       const created = await api.createFlow(flowName);
       try {
-        return await api.saveFlow(created.id, { name: flowName, definition });
+        return await api.saveFlow(created.id, { name: flowName, definition, version: created.updatedAt });
       } catch (error) {
         await api.deleteFlow(created.id).catch(() => undefined);
         throw error;
