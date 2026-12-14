@@ -100,9 +100,12 @@
       store.fail(error);
       return;
     }
-    // Ya está creado: si el refresco falla, igual se abre (sin volver a crearlo).
-    await store.refreshQuietly();
+    // Ya está creado: entra a los datos ya, así se abre aunque el refresco falle.
+    store.putFlow(flow);
+    const refreshed = await store.refreshQuietly();
     saving = false;
+    // Si la sesión venció, ya está en el inicio de sesión.
+    if (!refreshed && !store.ready) return;
     store.notify('Flow created.');
     onclose();
     router.go(`/flows/${flow.id}`);

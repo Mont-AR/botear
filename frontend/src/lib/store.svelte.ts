@@ -85,13 +85,17 @@ class Store {
     }
   }
 
-  /** Pone un flujo recién guardado en los datos, sin esperar al refresco, salvo que ya haya uno más nuevo. */
+  /**
+   * Pone un flujo recién guardado en los datos, sin esperar al refresco: lo agrega si es nuevo
+   * y lo reemplaza salvo que ya haya uno más nuevo.
+   */
   putFlow(flow: Flow): void {
     if (!this.data) return;
-    this.data = {
-      ...this.data,
-      flows: this.data.flows.map((item) => (item.id === flow.id && item.updatedAt <= flow.updatedAt ? flow : item)),
-    };
+    const known = this.data.flows.some((item) => item.id === flow.id);
+    const flows = known
+      ? this.data.flows.map((item) => (item.id === flow.id && item.updatedAt <= flow.updatedAt ? flow : item))
+      : [flow, ...this.data.flows];
+    this.data = { ...this.data, flows };
   }
 
   async resetDemo(): Promise<void> {

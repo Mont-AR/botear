@@ -201,11 +201,9 @@
       if (error instanceof ApiError && error.code === 'conflict') {
         // Trae la versión guardada para que aparezca el aviso con las dos opciones. Sin
         // volver al inicio de sesión: así quedan a mano los cambios sin guardar.
-        const loaded = await store.refresh().then(
-          () => true,
-          () => false,
-        );
-        if (loaded && changedOutside) {
+        await store.refresh().catch(() => undefined);
+        // Hay para elegir solo si lo que se ve es más nuevo que la versión con la que se intentó guardar.
+        if (changedOutside && stored && stored.updatedAt > version) {
           store.notify("This flow was saved somewhere else meanwhile, so your changes weren't saved yet. Choose which version to keep.", 'error');
         } else {
           store.notify("This flow was saved somewhere else meanwhile, and the latest version couldn't be loaded. Your changes weren't saved. Copy them or export the flow, then reload the page.", 'error');

@@ -15,9 +15,9 @@ declare const botear: {
     create(flow: string | { name: string; description?: string; definition?: FlowDefinition }): Flow;
     /** Changes only what you pass. Examples are read-only: duplicate them first. Pass version
      *  (the updatedAt of the flow you read) so a change made since then isn't overwritten: if
-     *  the flow changed, nothing is saved and it throws a conflict error. Without version, it
-     *  only checks against the flow as it reads it right before saving. */
-    save(id: string, changes: { name?: string; definition?: FlowDefinition; version?: number }): Flow;
+     *  the flow changed, nothing is saved and it throws a conflict error. Without version (or
+     *  with null), it only checks against the flow as it reads it right before saving. */
+    save(id: string, changes: { name?: string; definition?: FlowDefinition; version?: number | null }): Flow;
     delete(id: string): true;
     duplicate(id: string): Flow;
     /** Problems that stop the flow from running, each with its step id. [] means it is ready. */
