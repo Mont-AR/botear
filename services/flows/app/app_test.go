@@ -149,6 +149,46 @@ func TestCrearGuardarYListar(t *testing.T) {
 	}
 }
 
+func TestGuardarConVersionNoPisa(t *testing.T) {
+	h := newHarness(t)
+	var created Flow
+	if code := h.do("POST", "/v1/flows", owner, map[string]string{"name": "Ventas"}, &created); code != 200 && code != 201 {
+		t.Fatalf("crear: %d", code)
+	}
+	def := json.RawMessage(`{"start":"a","nodes":{"a":{"message":"Hola","options":[],"position":{"x":0,"y":0}}}}`)
+	// Dos guardados seguidos, cada uno con la versión que leyó: el segundo usa la nueva.
+	var first, second Flow
+	if code := h.do("PUT", "/v1/flows/"+created.ID, owner, map[string]any{"name": "A", "definition": def, "version": created.UpdatedAt}, &first); code != 200 {
+		t.Fatalf("primer guardado: %d", code)
+	}
+	if first.UpdatedAt <= created.UpdatedAt {
+		t.Fatalf("la versión no subió: %d -> %d", created.UpdatedAt, first.UpdatedAt)
+	}
+	if code := h.do("PUT", "/v1/flows/"+created.ID, owner, map[string]any{"name": "B", "definition": def, "version": first.UpdatedAt}, &second); code != 200 || second.UpdatedAt <= first.UpdatedAt {
+		t.Fatalf("segundo guardado: %d, versión %d", code, second.UpdatedAt)
+	}
+	// Con la versión vieja no se guarda y queda lo último.
+	var e struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	if code := h.do("PUT", "/v1/flows/"+created.ID, owner, map[string]any{"name": "Viejo", "definition": def, "version": first.UpdatedAt}, &e); code != 409 || e.Error.Code != "conflict" {
+		t.Fatalf("versión vieja: %d %+v", code, e)
+	}
+	var now Flow
+	h.do("GET", "/v1/flows/"+created.ID, owner, nil, &now)
+	if now.Name != "B" || now.UpdatedAt != second.UpdatedAt {
+		t.Fatalf("se pisó el guardado: %+v", now)
+	}
+	// Sin versión se guarda como antes.
+	if code := h.do("PUT", "/v1/flows/"+created.ID, owner, map[string]any{"name": "C", "definition": def}, nil); code != 200 {
+		t.Fatalf("sin versión: %d", code)
+	}
+	// Un flujo que no existe sigue siendo 404, con o sin versión.
+	if code := h.do("PUT", "/v1/flows/nada", owner, map[string]any{"name": "C", "definition": def, "version": 1}, nil); code != 404 {
+		t.Fatalf("inexistente: %d", code)
+	}
+}
+
 func TestNoGuardaFlujosInvalidos(t *testing.T) {
 	h := newHarness(t)
 	var created Flow

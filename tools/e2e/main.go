@@ -106,6 +106,7 @@ type flow struct {
 	ID         string         `json:"id"`
 	Name       string         `json:"name"`
 	Definition map[string]any `json:"definition"`
+	UpdatedAt  int64          `json:"updatedAt"`
 }
 
 type bot struct {
@@ -260,6 +261,38 @@ func crear() {
 	importarFlujo(flowID)
 	mcpModoCodigo(flowID)
 	volverAlInicio()
+	guardadoConVersion()
+}
+
+// guardadoConVersion guarda con la versión leída y comprueba que una versión vieja no pisa nada.
+func guardadoConVersion() {
+	criterio("Guardar un flujo con una versión vieja no pisa lo guardado mientras tanto", func() error {
+		r := api("POST", "/flows", map[string]any{"name": "Versiones"})
+		if err := expect(r, 201, "POST /api/flows"); err != nil {
+			return err
+		}
+		var creado flow
+		r.json(&creado)
+		defer api("DELETE", "/flows/"+creado.ID, nil)
+		guardar := func(nombre string, version int64) resp {
+			return api("PUT", "/flows/"+creado.ID, map[string]any{"name": nombre, "definition": creado.Definition, "version": version})
+		}
+		r = guardar("Primero", creado.UpdatedAt)
+		if err := expect(r, 200, "PUT /api/flows con la versión leída"); err != nil {
+			return err
+		}
+		var primero flow
+		r.json(&primero)
+		if err := expect(guardar("Viejo", creado.UpdatedAt), 409, "PUT /api/flows con una versión vieja"); err != nil {
+			return err
+		}
+		var ahora flow
+		api("GET", "/flows/"+creado.ID, nil).json(&ahora)
+		if ahora.Name != "Primero" || ahora.UpdatedAt != primero.UpdatedAt {
+			return fmt.Errorf("el guardado viejo pisó el nuevo: %s (%d)", ahora.Name, ahora.UpdatedAt)
+		}
+		return nil
+	})
 }
 
 // volverAlInicio guarda un flujo con una vuelta al inicio de cada tipo y lo prueba en el chat de prueba.

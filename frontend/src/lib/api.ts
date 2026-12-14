@@ -76,8 +76,9 @@ const mockApi = {
 
   /** POST /api/flows */
   createFlow: (name: string): Promise<Flow> => call(() => backend.createFlow(userId, name)),
-  /** PUT /api/flows/:id */
-  saveFlow: (flowId: string, changes: { name: string; definition: FlowDefinition }): Promise<Flow> =>
+  /** PUT /api/flows/:id. Con `version` (el updatedAt que se leyó), si el flujo cambió desde
+   *  entonces no se guarda y falla con 'conflict'. */
+  saveFlow: (flowId: string, changes: { name: string; definition: FlowDefinition; version?: number }): Promise<Flow> =>
     call(() => backend.saveFlow(userId, flowId, changes)),
   /** POST /api/flows/:id/duplicate */
   duplicateFlow: (flowId: string): Promise<Flow> => call(() => backend.duplicateFlow(userId, flowId)),

@@ -128,6 +128,19 @@ describe('herramientas del asistente', () => {
     expect(JSON.parse(saved.content).version).toBe(version('f-cakes'));
   });
 
+  it('si alguien guarda entre la lectura y el guardado, no lo pisa', async () => {
+    const stale = snapshot;
+    const before = version('f-cakes');
+    // Otro guardado llega por fuera; el asistente sigue viendo la lectura vieja.
+    const cakes = stale.flows.find((flow) => flow.id === 'f-cakes')!;
+    await api.saveFlow('f-cakes', { name: 'Tortas de otro', definition: cakes.definition, version: before });
+    const staleCtx: ToolContext = { ...ctx, data: () => stale, refresh: async () => undefined };
+    const outcome = await runTool('update_flow', { flowId: 'f-cakes', version: before, definition: draft }, staleCtx);
+    expect(outcome).toMatchObject({ isError: true, note: 'The flow changed meanwhile' });
+    await ctx.refresh();
+    expect(snapshot.flows.find((flow) => flow.id === 'f-cakes')!.name).toBe('Tortas de otro');
+  });
+
   it('acepta options null y rechaza options que no son una lista de etiquetas de texto', async () => {
     const conNull = { start: 'hola', nodes: { hola: { message: 'Hola', options: [{ label: 'Chau', next: 'fin' }] }, fin: { message: 'Chau', options: null } } };
     expect((await runTool('create_flow', { name: 'Null', definition: conNull }, ctx)).isError).toBeFalsy();

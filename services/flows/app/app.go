@@ -301,6 +301,9 @@ func (a *App) save(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	var req struct {
 		Name       string          `json:"name"`
 		Definition json.RawMessage `json:"definition"`
+		// Version es el updatedAt del flujo que se leyó. Si llega y el flujo cambió desde
+		// entonces, no se guarda: así un guardado no pisa otro hecho mientras tanto.
+		Version *int64 `json:"version"`
 	}
 	if !svc.Decode(w, r, &req) {
 		return
@@ -309,8 +312,25 @@ func (a *App) save(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if !ok || !a.check(w, r.Context(), id.OrgID, req.Definition) {
 		return
 	}
-	f, err := scanFlow(a.DB.QueryRow(r.Context(), `UPDATE flows SET name = $3, definition = $4, updated_at = now()
-		WHERE id = $1 AND org_id = $2 RETURNING `+columns, current.ID, id.OrgID, name, []byte(req.Definition)))
+	// updated_at sube al menos 1 ms en cada guardado, así dos guardados seguidos
+	// nunca tienen la misma versión. La versión es updated_at en milisegundos, igual
+	// que UnixMilli en scanFlow.
+	f, err := scanFlow(a.DB.QueryRow(r.Context(), `UPDATE flows SET name = $3, definition = $4,
+			updated_at = greatest(now(), updated_at + interval '1 millisecond')
+		WHERE id = $1 AND org_id = $2
+			AND ($5::bigint IS NULL OR floor(extract(epoch FROM updated_at) * 1000)::bigint = $5)
+		RETURNING `+columns, current.ID, id.OrgID, name, []byte(req.Definition), req.Version))
+	if errors.Is(err, pgx.ErrNoRows) && req.Version != nil {
+		// Sin filas puede ser otra versión o que lo borraron mientras tanto.
+		_, err = a.find(r.Context(), id.OrgID, current.ID)
+		if err == nil {
+			svc.Error(w, http.StatusConflict, svc.CodeConflict, "This flow changed since you opened it, so nothing was saved. Open it again to see the latest version.")
+			return
+		}
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not save the flow.")
+		return
+	}
 	if notFound(w, err) {
 		return
 	}

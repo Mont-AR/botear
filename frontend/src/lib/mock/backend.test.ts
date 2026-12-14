@@ -397,3 +397,19 @@ describe('tokens del servidor MCP', () => {
     expect(() => backend.deleteToken(token.id)).toThrow();
   });
 });
+
+describe('guardar flujos con versión', () => {
+  beforeEach(() => backend.reset());
+
+  it('no guarda sobre una versión vieja y la versión siempre sube', () => {
+    const flow = backend.createFlow(OWNER, 'Versiones');
+    // El backend simulado devuelve el mismo objeto: se guardan los números.
+    const v0 = flow.updatedAt;
+    const v1 = backend.saveFlow(OWNER, flow.id, { name: 'A', definition: flow.definition, version: v0 }).updatedAt;
+    const v2 = backend.saveFlow(OWNER, flow.id, { name: 'B', definition: flow.definition, version: v1 }).updatedAt;
+    expect(v1).toBeGreaterThan(v0);
+    expect(v2).toBeGreaterThan(v1);
+    expect(code(() => backend.saveFlow(OWNER, flow.id, { name: 'C', definition: flow.definition, version: v1 }))).toBe('conflict');
+    expect(backend.saveFlow(OWNER, flow.id, { name: 'D', definition: flow.definition }).name).toBe('D');
+  });
+});
