@@ -101,11 +101,14 @@
       return;
     }
     // Ya está creado: entra a los datos ya, así se abre aunque el refresco falle.
-    store.putFlow(flow);
+    store.putFlow(flow, true);
     const refreshed = await store.refreshQuietly();
     saving = false;
-    // Si la sesión venció, ya está en el inicio de sesión.
-    if (!refreshed && !store.ready) return;
+    // Si la sesión venció, ya está en el inicio de sesión: que sepa que el flujo quedó creado.
+    if (!refreshed && !store.ready) {
+      store.notify(`The flow “${flow.name}” was created. Sign in again to open it.`);
+      return;
+    }
     store.notify('Flow created.');
     onclose();
     router.go(`/flows/${flow.id}`);

@@ -328,13 +328,14 @@ func TestGuardarConVersionVieja(t *testing.T) {
 		const flow = botear.flows.create('Nuevo');
 		const first = botear.flows.save(flow.id, { name: 'Uno', version: flow.updatedAt });
 		// Sin version (o con null) toma la del flujo recién leído, así que guarda.
-		const second = botear.flows.save(flow.id, { name: 'Dos', version: null });
+		const second = botear.flows.save(flow.id, { name: 'Dos' });
+		const third = botear.flows.save(flow.id, { name: 'Dos', version: null });
 		let stale;
 		try { botear.flows.save(flow.id, { name: 'Viejo', version: flow.updatedAt }); stale = 'guardó'; }
 		catch (e) { stale = e.code + ': ' + e.message; }
-		return [first.updatedAt, second.updatedAt, stale, botear.flows.get(flow.id).name].join(' | ');
+		return [first.updatedAt, second.updatedAt, third.updatedAt, stale, botear.flows.get(flow.id).name].join(' | ');
 	`)
-	if failed || !strings.Contains(out, "2 | 3 | conflict: This flow changed") || !strings.HasSuffix(strings.TrimSpace(out), "| Dos\"") {
+	if failed || !strings.Contains(out, "2 | 3 | 4 | conflict: This flow changed") || !strings.HasSuffix(strings.TrimSpace(out), "| Dos\"") {
 		t.Fatalf("salida: %s", out)
 	}
 }
