@@ -325,7 +325,8 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
         await api.deleteFlow(created.id).catch(() => undefined);
         throw error;
       }
-      await ctx.refresh();
+      // Ya se guardó: un error al refrescar no lo convierte en fallo.
+      await ctx.refresh().catch(() => undefined);
       return result({ saved: true, flowId: created.id, version: saved.updatedAt }, `Created the flow “${flowName}”`, {
         kind: 'link',
         label: `Open “${flowName}”`,
@@ -369,7 +370,7 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
         }
         throw error;
       }
-      await ctx.refresh();
+      await ctx.refresh().catch(() => undefined);
       return result({ saved: true, flowId: flow.id, version: saved.updatedAt }, `Saved the flow “${flowName}”`, {
         kind: 'link',
         label: `Open “${flowName}”`,

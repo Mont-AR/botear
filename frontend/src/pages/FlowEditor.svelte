@@ -194,23 +194,34 @@
     const sentName = name.trim();
     const sent = definition;
     saving = true;
-    const saved = await store.run(async () => {
-      try {
-        return await api.saveFlow(flowId, { name: sentName, definition: sent, version });
-      } catch (error) {
-        if (error instanceof ApiError && error.code === 'conflict') return null;
-        throw error;
+    let saved: Flow;
+    try {
+      saved = await api.saveFlow(flowId, { name: sentName, definition: sent, version });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'conflict') {
+        // Trae la versión guardada para que aparezca el aviso con las dos opciones. Sin
+        // volver al inicio de sesión: así quedan a mano los cambios sin guardar.
+        await store.refresh().catch(() => undefined);
+        if (changedOutside) {
+          store.notify("This flow was saved somewhere else meanwhile, so your changes weren't saved yet. Choose which version to keep.", 'error');
+        } else {
+          store.notify("This flow was saved somewhere else meanwhile, and the latest version couldn't be loaded. Your changes weren't saved. Copy them or export the flow, then reload the page.", 'error');
+        }
+      } else {
+        store.fail(error);
       }
-    });
-    saving = false;
-    if (saved === null) {
-      store.notify("This flow was saved somewhere else meanwhile, so your changes weren't saved yet. Choose which version to keep.", 'error');
-    } else if (saved) {
-      flow = saved;
-      if (name.trim() === sentName) name = sentName;
-      savedSnapshot = JSON.stringify([sentName, sent]);
-      store.notify('Flow saved.');
+      saving = false;
+      return;
     }
+    // Lo guardado vale aunque después falle el refresco: el próximo guardado usa esta versión
+    // y la lista de flujos ya la muestra.
+    flow = saved;
+    store.putFlow(saved);
+    if (name.trim() === sentName) name = sentName;
+    savedSnapshot = JSON.stringify([sentName, sent]);
+    saving = false;
+    store.notify('Flow saved.');
+    await store.refreshQuietly();
   }
 
   /** Exporta lo que se ve en el editor, con o sin cambios guardados. */

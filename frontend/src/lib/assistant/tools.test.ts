@@ -141,6 +141,29 @@ describe('herramientas del asistente', () => {
     expect(snapshot.flows.find((flow) => flow.id === 'f-cakes')!.name).toBe('Tortas de otro');
   });
 
+  it('si el refresco falla después de guardar, el guardado igual cuenta', async () => {
+    let calls = 0;
+    const flaky: ToolContext = {
+      ...ctx,
+      refresh: async () => {
+        calls += 1;
+        // La primera lectura anda; la de después de guardar falla.
+        if (calls > 1) throw new Error('sin red');
+        await ctx.refresh();
+      },
+    };
+    // f-cakes no tiene bots activos: sin pedido de OK, el único refresco después de leer es el de después de guardar.
+    const outcome = await runTool('update_flow', { flowId: 'f-cakes', version: version('f-cakes'), definition: draft }, flaky);
+    expect(outcome.isError).toBeFalsy();
+    expect(JSON.parse(outcome.content).saved).toBe(true);
+    // Crear no lee antes: el único refresco es el de después de guardar.
+    const created = await runTool('create_flow', { name: 'Sin red', definition: draft }, { ...ctx, refresh: async () => Promise.reject(new Error('sin red')) });
+    expect(created.isError).toBeFalsy();
+    expect(JSON.parse(created.content).saved).toBe(true);
+    const stored = (await api.snapshot()).flows.find((flow) => flow.id === JSON.parse(created.content).flowId);
+    expect(Object.keys(stored!.definition.nodes)).toEqual(['hola', 'tortas']);
+  });
+
   it('acepta options null y rechaza options que no son una lista de etiquetas de texto', async () => {
     const conNull = { start: 'hola', nodes: { hola: { message: 'Hola', options: [{ label: 'Chau', next: 'fin' }] }, fin: { message: 'Chau', options: null } } };
     expect((await runTool('create_flow', { name: 'Null', definition: conNull }, ctx)).isError).toBeFalsy();

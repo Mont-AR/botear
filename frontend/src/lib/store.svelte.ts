@@ -1,6 +1,6 @@
 import { api, ApiError, auth } from './api';
 import { REAL_API } from './config';
-import type { Snapshot } from './types';
+import type { Flow, Snapshot } from './types';
 
 export interface Toast {
   id: number;
@@ -71,6 +71,29 @@ class Store {
     this.data = await api.snapshot();
   }
 
+  /**
+   * Refresca sin mostrar errores, para después de una acción que ya salió bien o mal por su
+   * cuenta. Devuelve si pudo; si la sesión venció, vuelve al inicio de sesión.
+   */
+  async refreshQuietly(): Promise<boolean> {
+    try {
+      await this.refresh();
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'unauthorized') this.leave();
+      return false;
+    }
+  }
+
+  /** Pone un flujo recién guardado en los datos, sin esperar al refresco, salvo que ya haya uno más nuevo. */
+  putFlow(flow: Flow): void {
+    if (!this.data) return;
+    this.data = {
+      ...this.data,
+      flows: this.data.flows.map((item) => (item.id === flow.id && item.updatedAt <= flow.updatedAt ? flow : item)),
+    };
+  }
+
   async resetDemo(): Promise<void> {
     await api.demo.reset();
     await this.refresh();
@@ -93,10 +116,15 @@ class Store {
       if (success) this.notify(success);
       return result;
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'unauthorized') this.leave();
-      this.notify(error instanceof ApiError ? error.message : 'Something went wrong. Please try again.', 'error');
+      this.fail(error);
       return undefined;
     }
+  }
+
+  /** Muestra el error de una acción; si la sesión venció, vuelve al inicio de sesión. */
+  fail(error: unknown): void {
+    if (error instanceof ApiError && error.code === 'unauthorized') this.leave();
+    this.notify(error instanceof ApiError ? error.message : 'Something went wrong. Please try again.', 'error');
   }
 }
 

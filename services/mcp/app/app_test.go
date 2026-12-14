@@ -101,12 +101,23 @@ func newFake(t *testing.T) (*fake, *httptest.Server) {
 		var req struct {
 			Name       string
 			Definition json.RawMessage
+			Version    *int64
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		flow := f.flows[r.PathValue("id")]
-		flow["name"], flow["definition"] = req.Name, req.Definition
+		flow, ok := f.flows[r.PathValue("id")]
+		if !ok {
+			svc.Error(w, 404, svc.CodeNotFound, "Flow not found.")
+			return
+		}
+		// Como el servicio de flujos: con una versión vieja no guarda.
+		current := flow["updatedAt"].(int)
+		if req.Version != nil && *req.Version != int64(current) {
+			svc.Error(w, 409, svc.CodeConflict, "This flow changed since you opened it, so nothing was saved.")
+			return
+		}
+		flow["name"], flow["definition"], flow["updatedAt"] = req.Name, req.Definition, current+1
 		svc.JSON(w, 200, flow)
 	}))
 	mux.HandleFunc("POST /v1/flows/validate", ident(func(w http.ResponseWriter, _ *http.Request) {
@@ -307,6 +318,23 @@ func TestGuardarVersionInvalida(t *testing.T) {
 		catch (e) { return e.message; }
 	`)
 	if !strings.Contains(out, "version is the updatedAt") {
+		t.Fatalf("salida: %s", out)
+	}
+}
+
+func TestGuardarConVersionVieja(t *testing.T) {
+	_, h := newApp(t, Limits{})
+	out, failed := execute(t, h, `
+		const flow = botear.flows.create('Nuevo');
+		const first = botear.flows.save(flow.id, { name: 'Uno', version: flow.updatedAt });
+		// Sin version toma la del flujo recién leído, así que guarda.
+		const second = botear.flows.save(flow.id, { name: 'Dos' });
+		let stale;
+		try { botear.flows.save(flow.id, { name: 'Viejo', version: flow.updatedAt }); stale = 'guardó'; }
+		catch (e) { stale = e.code + ': ' + e.message; }
+		return [first.updatedAt, second.updatedAt, stale, botear.flows.get(flow.id).name].join(' | ');
+	`)
+	if failed || !strings.Contains(out, "2 | 3 | conflict: This flow changed") || !strings.HasSuffix(strings.TrimSpace(out), "| Dos\"") {
 		t.Fatalf("salida: %s", out)
 	}
 }
