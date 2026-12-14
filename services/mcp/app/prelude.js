@@ -124,7 +124,7 @@
     save(id, changes) {
       needID(id, 'flow');
       if (!isRecord(changes)) throw new BotearError('Pass the changes as { name?, definition?, version? }.', 400, 'invalid');
-      if (changes.version !== undefined && !(Number.isSafeInteger(changes.version) && changes.version >= 0)) {
+      if (changes.version != null && !(Number.isSafeInteger(changes.version) && changes.version >= 0)) {
         throw new BotearError('version is the updatedAt of the flow you read, a whole number.', 400, 'invalid');
       }
       const current = flows.get(id);
@@ -132,7 +132,7 @@
       return request('flows.save', id, {
         name: changes.name === undefined ? current.name : changes.name,
         definition: changes.definition === undefined ? current.definition : changes.definition,
-        version: changes.version === undefined ? current.updatedAt : changes.version,
+        version: changes.version == null ? current.updatedAt : changes.version,
       });
     },
     delete(id) {
