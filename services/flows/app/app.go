@@ -327,6 +327,9 @@ func (a *App) save(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 			svc.Error(w, http.StatusConflict, svc.CodeConflict, "This flow changed since you opened it, so nothing was saved. Open it again to see the latest version.")
 			return
 		}
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not save the flow.")
+		return
 	}
 	if notFound(w, err) {
 		return
