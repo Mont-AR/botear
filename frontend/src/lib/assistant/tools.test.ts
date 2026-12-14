@@ -160,6 +160,8 @@ describe('herramientas del asistente', () => {
     const created = await runTool('create_flow', { name: 'Sin red', definition: draft }, { ...ctx, refresh: async () => Promise.reject(new Error('sin red')) });
     expect(created.isError).toBeFalsy();
     expect(JSON.parse(created.content).saved).toBe(true);
+    const stored = (await api.snapshot()).flows.find((flow) => flow.id === JSON.parse(created.content).flowId);
+    expect(Object.keys(stored!.definition.nodes)).toEqual(['hola', 'tortas']);
   });
 
   it('acepta options null y rechaza options que no son una lista de etiquetas de texto', async () => {
