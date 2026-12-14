@@ -363,6 +363,8 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
         saved = await api.saveFlow(flow.id, { name: flowName, definition, version: flow.updatedAt });
       } catch (error) {
         if (error instanceof ApiError && error.code === 'conflict') {
+          // Así el editor abierto se entera de la versión nueva.
+          await ctx.refresh();
           return { content: 'The flow changed while you worked on it. Nothing was saved. Call get_flow and make your change on the new version.', isError: true, note: 'The flow changed meanwhile' };
         }
         throw error;

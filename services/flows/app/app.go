@@ -321,7 +321,9 @@ func (a *App) save(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 			AND ($5::bigint IS NULL OR floor(extract(epoch FROM updated_at) * 1000)::bigint = $5)
 		RETURNING `+columns, current.ID, id.OrgID, name, []byte(req.Definition), req.Version))
 	if errors.Is(err, pgx.ErrNoRows) && req.Version != nil {
-		if _, again := a.find(r.Context(), id.OrgID, current.ID); again == nil {
+		// Sin filas puede ser otra versión o que lo borraron mientras tanto.
+		_, err = a.find(r.Context(), id.OrgID, current.ID)
+		if err == nil {
 			svc.Error(w, http.StatusConflict, svc.CodeConflict, "This flow changed since you opened it, so nothing was saved. Open it again to see the latest version.")
 			return
 		}

@@ -124,7 +124,7 @@
     save(id, changes) {
       needID(id, 'flow');
       if (!isRecord(changes)) throw new BotearError('Pass the changes as { name?, definition?, version? }.', 400, 'invalid');
-      if (changes.version !== undefined && !Number.isInteger(changes.version)) {
+      if (changes.version !== undefined && !(Number.isSafeInteger(changes.version) && changes.version >= 0)) {
         throw new BotearError('version is the updatedAt of the flow you read, a whole number.', 400, 'invalid');
       }
       const current = flows.get(id);

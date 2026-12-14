@@ -29,11 +29,13 @@
   let tab = $state<'node' | 'chat'>('chat');
   let confirmingDelete = $state(false);
   let editingWithAi = $state(false);
+  let saving = $state(false);
 
   const isExample = $derived(!!flow?.isExample);
   const readonly = $derived(isExample);
   const canDelete = $derived(!isExample);
   const issues = $derived(validateFlow(definition));
+  const cantSave = $derived(issues.length > 0 || !name.trim() || saving);
   const dirty = $derived(JSON.stringify([name, definition]) !== savedSnapshot);
   // La versión guardada en Botear, que puede cambiar fuera del editor (el asistente, otra pestaña).
   const stored = $derived(store.data.flows.find((item) => item.id === flowId) ?? null);
@@ -185,8 +187,10 @@
    * asistente, otra pestaña, MCP). Con `over`, guarda encima de la versión guardada ahora.
    */
   async function save(over = false) {
-    if (!flow) return;
+    // Un segundo clic mientras guarda mandaría la misma versión y chocaría con el primero.
+    if (!flow || saving) return;
     const version = over && stored ? stored.updatedAt : flow.updatedAt;
+    saving = true;
     const saved = await store.run(async () => {
       try {
         return await api.saveFlow(flowId, { name, definition, version });
@@ -195,6 +199,7 @@
         throw error;
       }
     });
+    saving = false;
     if (saved === null) {
       store.notify("This flow was saved somewhere else meanwhile, so your changes weren't saved yet. Choose which version to keep.", 'error');
     } else if (saved) {
@@ -277,7 +282,7 @@
         <button class="btn" onclick={duplicate}>{isExample ? 'Copy to my flows' : 'Duplicate'}</button>
         {#if !readonly}
           <button class="btn" onclick={() => (editingWithAi = true)}>Edit with AI</button>
-          <button class="btn primary" disabled={!dirty || issues.length > 0 || !name.trim()} onclick={() => save()}>Save</button>
+          <button class="btn primary" disabled={!dirty || cantSave} onclick={() => save()}>Save</button>
         {/if}
         <MoreMenu>
           <button onclick={exportCurrent}>Export flow</button>
@@ -290,7 +295,7 @@
       <div class="outside" role="status">
         <span>This flow was saved somewhere else after you opened it, for example by the assistant or in another tab. Your changes aren't saved yet.</span>
         <button class="btn small" onclick={loadStored}>Load the saved version</button>
-        {#if !readonly}<button class="btn small" onclick={() => save(true)}>Save mine over it</button>{/if}
+        {#if !readonly}<button class="btn small" disabled={cantSave} onclick={() => save(true)}>Save mine over it</button>{/if}
       </div>
     {/if}
 

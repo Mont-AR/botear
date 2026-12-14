@@ -264,7 +264,7 @@ func crear() {
 	guardadoConVersion()
 }
 
-// volverAlInicio guarda un flujo con una vuelta al inicio de cada tipo y lo prueba en el chat de prueba.
+// guardadoConVersion guarda con la versión leída y comprueba que una versión vieja no pisa nada.
 func guardadoConVersion() {
 	criterio("Guardar un flujo con una versión vieja no pisa lo guardado mientras tanto", func() error {
 		r := api("POST", "/flows", map[string]any{"name": "Versiones"})
@@ -295,6 +295,7 @@ func guardadoConVersion() {
 	})
 }
 
+// volverAlInicio guarda un flujo con una vuelta al inicio de cada tipo y lo prueba en el chat de prueba.
 func volverAlInicio() {
 	criterio("Volver al inicio y empezar de nuevo: el flujo se guarda y el chat conserva o borra lo guardado", func() error {
 		pos := map[string]any{"x": 0, "y": 0}
