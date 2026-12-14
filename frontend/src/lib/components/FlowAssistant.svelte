@@ -86,20 +86,32 @@
     const definition = $state.snapshot(draft);
     const flowName = name.trim();
     saving = true;
-    const flow = await store.run(async () => {
+    let flow;
+    try {
       const created = await api.createFlow(flowName);
       try {
-        return await api.saveFlow(created.id, { name: flowName, definition, version: created.updatedAt });
+        flow = await api.saveFlow(created.id, { name: flowName, definition, version: created.updatedAt });
       } catch (error) {
         await api.deleteFlow(created.id).catch(() => undefined);
         throw error;
       }
-    }, 'Flow created.');
-    saving = false;
-    if (flow) {
-      onclose();
-      router.go(`/flows/${flow.id}`);
+    } catch (error) {
+      saving = false;
+      store.fail(error);
+      return;
     }
+    // Ya está creado: entra a los datos ya, así se abre aunque el refresco falle.
+    store.putFlow(flow, true);
+    const refreshed = await store.refreshQuietly();
+    saving = false;
+    // Si la sesión venció, ya está en el inicio de sesión: que sepa que el flujo quedó creado.
+    if (!refreshed && !store.ready) {
+      store.notify(`The flow “${flow.name}” was created. Sign in again to open it.`);
+      return;
+    }
+    store.notify('Flow created.');
+    onclose();
+    router.go(`/flows/${flow.id}`);
   }
 
   function apply() {
