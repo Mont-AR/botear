@@ -93,10 +93,15 @@ class Store {
       if (success) this.notify(success);
       return result;
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'unauthorized') this.leave();
-      this.notify(error instanceof ApiError ? error.message : 'Something went wrong. Please try again.', 'error');
+      this.fail(error);
       return undefined;
     }
+  }
+
+  /** Muestra el error de una acción; si la sesión venció, vuelve al inicio de sesión. */
+  fail(error: unknown): void {
+    if (error instanceof ApiError && error.code === 'unauthorized') this.leave();
+    this.notify(error instanceof ApiError ? error.message : 'Something went wrong. Please try again.', 'error');
   }
 }
 
