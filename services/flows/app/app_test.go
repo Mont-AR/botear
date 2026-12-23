@@ -89,7 +89,7 @@ func newHarness(t *testing.T) *harness {
 
 var (
 	owner = &svc.Identity{UserID: "u1", OrgID: "o1", Role: "owner"}
-	agent = &svc.Identity{UserID: "u2", OrgID: "o1", Role: "agent"}
+	agent = &svc.Identity{UserID: "u2", OrgID: "o1", Role: "r_agent", Access: svc.Access{Permissions: []string{"flows.view", "bots.view"}}}
 	other = &svc.Identity{UserID: "u9", OrgID: "o2", Role: "owner"}
 )
 
@@ -101,9 +101,7 @@ func (h *harness) do(method, path string, id *svc.Identity, body any, out any) i
 	}
 	req := httptest.NewRequest(method, path, &buf)
 	if id != nil {
-		req.Header.Set(svc.HeaderUser, id.UserID)
-		req.Header.Set(svc.HeaderOrg, id.OrgID)
-		req.Header.Set(svc.HeaderRole, id.Role)
+		svc.SetIdentity(req.Header, *id)
 	}
 	rec := httptest.NewRecorder()
 	h.srv.ServeHTTP(rec, req)
@@ -116,8 +114,9 @@ func (h *harness) do(method, path string, id *svc.Identity, body any, out any) i
 }
 
 type flowList struct {
-	Flows    []Flow `json:"flows"`
-	Examples []Flow `json:"examples"`
+	Flows    []Flow       `json:"flows"`
+	Options  []FlowOption `json:"options"`
+	Examples []Flow       `json:"examples"`
 }
 
 func TestCrearGuardarYListar(t *testing.T) {

@@ -22,6 +22,7 @@ npm run dev
 - `src/lib/api.ts`: única puerta hacia el backend. Cada función indica el endpoint que la reemplaza.
 - `src/lib/services.ts`: registro de servicios (hoy, solo Meta). Los campos de conexión y las etiquetas salen de ahí.
 - `src/lib/mock/`: backend simulado, motor de flujos y datos de ejemplo. Como Botear local, es para una sola persona. Los datos quedan en `localStorage`.
+- `src/edition/`: lo que cambia entre versiones de Botear (las cuentas). `types.ts` es el contrato; otra versión pone lo suyo con el alias `$edition` de Vite.
 
 ## Para conectar el backend real
 

@@ -128,8 +128,26 @@ func (f *fakeConnector) server(t *testing.T) *httptest.Server {
 }
 
 type fakeDeps struct {
-	bots  map[string]RuntimeBot
-	flows map[string]bool
+	bots      map[string]RuntimeBot
+	flows     map[string]bool
+	members   map[string]svc.Identity
+	memberErr error
+	// afterMember corre después de cada consulta de un miembro, para simular un cambio de rol.
+	afterMember func()
+}
+
+func (d *fakeDeps) Member(_ context.Context, org, user string) (svc.Identity, error) {
+	if d.memberErr != nil {
+		return svc.Identity{}, d.memberErr
+	}
+	m, ok := d.members[user]
+	if d.afterMember != nil {
+		d.afterMember()
+	}
+	if !ok || m.OrgID != org {
+		return m, &svc.CallError{Status: 404, Code: svc.CodeNotFound}
+	}
+	return m, nil
 }
 
 func (d *fakeDeps) Bot(_ context.Context, id string) (RuntimeBot, error) {
@@ -200,9 +218,7 @@ func (h *harness) do(method, path string, id *svc.Identity, headers map[string]s
 	}
 	if id != nil {
 		req.Header.Set(svc.HeaderInternalToken, "internal")
-		req.Header.Set(svc.HeaderUser, id.UserID)
-		req.Header.Set(svc.HeaderOrg, id.OrgID)
-		req.Header.Set(svc.HeaderRole, id.Role)
+		svc.SetIdentity(req.Header, *id)
 	}
 	rec := httptest.NewRecorder()
 	h.h.ServeHTTP(rec, req)
@@ -365,7 +381,7 @@ func TestEnvioFallidoYBorrar(t *testing.T) {
 	if len(box.Messages) != 2 || *box.Messages[1].Status != "failed" || *box.Messages[1].Error != "Unauthorized" {
 		t.Fatalf("envío fallido: %+v", box.Messages)
 	}
-	if code := h.do("DELETE", "/v1/conversations/"+box.Conversations[0].ID, &svc.Identity{UserID: "u2", OrgID: "o1", Role: "agent"}, nil, nil, nil); code != 403 {
+	if code := h.do("DELETE", "/v1/conversations/"+box.Conversations[0].ID, agente, nil, nil, nil); code != 403 {
 		t.Fatalf("asesor borra: %d", code)
 	}
 	req := httptest.NewRequest("DELETE", "/internal/bots/b1", nil)

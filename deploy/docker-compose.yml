@@ -49,8 +49,9 @@ services:
     <<: *go-service
     build: { context: .., dockerfile: deploy/gateway.Dockerfile }
     environment:
-      BOTEAR_INTERNAL_TOKEN: ${BOTEAR_INTERNAL_TOKEN:?run make up}
+      <<: *service-env
       BOTEAR_PUBLIC_URL: ${BOTEAR_PUBLIC_URL:-}
+      BOTEAR_TRUST_PROXY: ${BOTEAR_TRUST_PROXY:-}
     ports:
       - "127.0.0.1:${BOTEAR_PORT:-8080}:8080"
     depends_on: [users, flows, bots, conversations, integrations, ai, mcp]
@@ -98,6 +99,7 @@ services:
       ENGINE_URL: http://engine:8081
       BOTS_URL: http://bots:8085
       FLOWS_URL: http://flows:8084
+      USERS_URL: http://users:8083
       # Cada cuánto se consultan los bots sin URL pública (por ejemplo Telegram en local).
       BOTEAR_POLL_INTERVAL: 2s
     depends_on: { db-setup: { condition: service_completed_successfully } }

@@ -118,7 +118,13 @@ func requireOwner(w http.ResponseWriter, id svc.Identity) bool {
 	return true
 }
 
+// list: las conexiones se usan en los flujos, así que las ve quien ve flujos. Los demás
+// reciben la lista vacía, para que la pantalla cargue igual.
 func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	if !id.Can("flows.view") {
+		svc.JSON(w, http.StatusOK, map[string]any{"connections": []any{}})
+		return
+	}
 	rows, err := a.DB.Query(r.Context(), `SELECT `+columns+` FROM api_connections WHERE org_id = $1 ORDER BY created_at`, id.OrgID)
 	if err != nil {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not list the API connections.")

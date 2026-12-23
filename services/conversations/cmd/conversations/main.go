@@ -37,6 +37,7 @@ func main() {
 		Deps: app.ServiceDeps{
 			Bots:  svc.NewClient(svc.Env("BOTS_URL", "http://bots:8085"), token),
 			Flows: svc.NewClient(svc.Env("FLOWS_URL", "http://flows:8084"), token),
+			Users: svc.NewClient(svc.Env("USERS_URL", "http://users:8083"), token),
 		},
 	}
 	every, err := time.ParseDuration(svc.Env("BOTEAR_POLL_INTERVAL", "2s"))

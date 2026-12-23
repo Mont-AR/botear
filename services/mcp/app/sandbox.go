@@ -136,17 +136,36 @@ func readLine(r *bufio.Reader, max int) ([]byte, error) {
 // Devuelve lo que escribió el código y si terminó con error.
 func (a *App) run(parent context.Context, id svc.Identity, code string) (string, bool) {
 	limits := a.Limits
+	// La espera cubre el lugar de la organización y el general.
 	wait := time.NewTimer(limits.QueueWait)
-	select {
-	case a.slots <- struct{}{}:
-		wait.Stop()
-		defer func() { <-a.slots }()
-	case <-wait.C:
-		return "Botear is busy running other code. Try again in a moment.", true
-	case <-parent.Done():
-		wait.Stop()
+	defer wait.Stop()
+	switch a.takeOrgRun(parent, id.OrgID, wait.C) {
+	case orgFull:
+		return fmt.Sprintf("Your organization already has %d runs going and %d waiting. Wait for one to finish and try again.", limits.PerOrg, limits.PerOrg), true
+	case orgTimeout:
+		if parent.Err() != nil {
+			return "The request was cancelled.", true
+		}
+		return fmt.Sprintf("Your organization already has %d runs going. Wait for one to finish and try again.", limits.PerOrg), true
+	}
+	defer a.releaseOrgRun(id.OrgID)
+	if parent.Err() != nil {
 		return "The request was cancelled.", true
 	}
+	// Primero sin esperar: si hay lugar, no importa que el tiempo de espera ya se haya ido.
+	select {
+	case a.slots <- struct{}{}:
+	default:
+		select {
+		case a.slots <- struct{}{}:
+		case <-wait.C:
+			return "Botear is busy running other code. Try again in a moment.", true
+		case <-parent.Done():
+			return "The request was cancelled.", true
+		}
+	}
+	wait.Stop()
+	defer func() { <-a.slots }()
 	// Las llamadas a Botear usan el tiempo de la corrida; el proceso tiene un poco más para cortarse solo.
 	runCtx, cancelRun := context.WithTimeout(parent, limits.Timeout)
 	defer cancelRun()
@@ -270,6 +289,60 @@ func (h *headBuffer) outOfMemory() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return outOfMemoryText.Match(h.b)
+}
+
+// orgSlots son los lugares de una organización; users cuenta quién los usa o espera.
+type orgSlots struct {
+	slots chan struct{}
+	users int
+}
+
+// Resultados de takeOrgRun.
+const (
+	orgTaken = iota
+	orgFull
+	orgTimeout
+)
+
+// takeOrgRun espera un lugar de la organización hasta que llegue wait o se cancele el pedido.
+func (a *App) takeOrgRun(ctx context.Context, org string, wait <-chan time.Time) int {
+	a.orgMu.Lock()
+	o := a.orgRuns[org]
+	if o == nil {
+		o = &orgSlots{slots: make(chan struct{}, a.Limits.PerOrg)}
+		a.orgRuns[org] = o
+	}
+	// Además de las que corren, pueden esperar otras tantas; más que eso se rechaza enseguida.
+	if o.users >= 2*a.Limits.PerOrg {
+		a.orgMu.Unlock()
+		return orgFull
+	}
+	o.users++
+	a.orgMu.Unlock()
+	select {
+	case o.slots <- struct{}{}:
+		return orgTaken
+	case <-wait:
+	case <-ctx.Done():
+	}
+	a.leaveOrg(org, o)
+	return orgTimeout
+}
+
+func (a *App) releaseOrgRun(org string) {
+	a.orgMu.Lock()
+	o := a.orgRuns[org]
+	a.orgMu.Unlock()
+	<-o.slots
+	a.leaveOrg(org, o)
+}
+
+func (a *App) leaveOrg(org string, o *orgSlots) {
+	a.orgMu.Lock()
+	defer a.orgMu.Unlock()
+	if o.users--; o.users == 0 {
+		delete(a.orgRuns, org)
+	}
 }
 
 // call hace una llamada del código, solo si está en la lista.

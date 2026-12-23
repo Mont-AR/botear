@@ -38,6 +38,17 @@ func (e *CallError) Error() string {
 // MaxAnswerBytes es lo más largo que lee Do de una respuesta que hay que decodificar.
 const MaxAnswerBytes = 4 << 20
 
+// HeaderClientIP lleva la IP de quien pidió, para los límites de users. Lo pone el gateway, que
+// borra cualquier X-Botear-* que llegue de afuera.
+const HeaderClientIP = "X-Botear-Client-IP"
+
+type clientIPKey struct{}
+
+// WithClientIP hace que Do pase la IP de quien pidió en HeaderClientIP.
+func WithClientIP(ctx context.Context, ip string) context.Context {
+	return context.WithValue(ctx, clientIPKey{}, ip)
+}
+
 // RawJSON es un cuerpo que ya es JSON: Do lo manda tal cual, sin volver a codificarlo.
 type RawJSON []byte
 
@@ -66,9 +77,10 @@ func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body
 		req.Header.Set(HeaderInternalToken, c.Token)
 	}
 	if id != nil {
-		req.Header.Set(HeaderUser, id.UserID)
-		req.Header.Set(HeaderOrg, id.OrgID)
-		req.Header.Set(HeaderRole, id.Role)
+		SetIdentity(req.Header, *id)
+	}
+	if ip, ok := ctx.Value(clientIPKey{}).(string); ok && ip != "" {
+		req.Header.Set(HeaderClientIP, ip)
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {

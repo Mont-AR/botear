@@ -19,18 +19,20 @@ Los pasos de API todavía no llaman a la API real: salen por su salida de error.
 |---|---|
 | `POST /webhooks/{botId}` | Público (a través del gateway). Lo valida el conector. |
 | `GET /webhooks/{botId}` | Público. Verificación de la URL, que valida y contesta el conector. |
-| `GET /v1/conversations` | `{conversations, messages}` de la organización. |
-| `POST /v1/conversations/{id}/take-over` | Una persona atiende. |
-| `POST /v1/conversations/{id}/hand-back` | El bot sigue desde el próximo mensaje. |
-| `POST /v1/conversations/{id}/messages` | Responde una persona `{body}`. |
-| `DELETE /v1/conversations/{id}` | Solo el dueño. |
+| `GET /v1/conversations` | `{conversations, messages}` de los bots donde puede ver conversaciones. |
+| `POST /v1/conversations/{id}/take-over` | Una persona atiende (`conversations.edit` en ese bot). Si además puede responder y nadie la tiene, queda asignada a ella; si no puede responder y nadie la tiene, queda esperando a alguien que pueda. |
+| `POST /v1/conversations/{id}/hand-back` | El bot sigue desde el próximo mensaje (`conversations.edit`). |
+| `PUT /v1/conversations/{id}/assignee` | Asigna la conversación con `{assignee}` (`null` la deja sin asignar), con `conversations.edit` en ese bot. Solo a un miembro que pueda responder ahí (lo confirma `users`). Con el bot sigue con el bot; si esperaba, la atiende quien la tiene; si la atendía una persona y queda sin nadie, vuelve a esperar. |
+| `POST /v1/conversations/{id}/messages` | Responde una persona `{body}` (`conversations.create`). |
+| `DELETE /v1/conversations/{id}` | Borra la conversación (`conversations.delete`). |
 | `DELETE /internal/bots/{botId}` | Lo llama `bots` al borrar un bot. |
+| `POST /internal/orgs/{org}/assignments/release` | Lo llama `users` cuando cambian roles o miembros: suelta las conversaciones asignadas a quien ya no puede responder en ese bot, que vuelven a esperar a alguien. Recibe `{members: {usuario: rol}, roles: {rol: {byDefault, bots}}}`: por cada rol, solo dónde puede responder. |
 
-Por ahora cualquier miembro atiende conversaciones; solo el dueño las borra.
+Los permisos de conversaciones son por bot. Una conversación de un bot donde la persona no puede ver conversaciones responde 404, como si no existiera.
 
 ## Variables
 
-`DATABASE_URL`, `BOTEAR_INTERNAL_TOKEN`, `BOTEAR_CONNECTOR_TOKEN` (por defecto, el token interno), `ENGINE_URL`, `BOTS_URL`, `FLOWS_URL`, `BOTEAR_POLL_INTERVAL` (`0` lo apaga) y `PORT` (por defecto 8086).
+`DATABASE_URL`, `BOTEAR_INTERNAL_TOKEN`, `BOTEAR_CONNECTOR_TOKEN` (por defecto, el token interno), `ENGINE_URL`, `BOTS_URL`, `FLOWS_URL`, `USERS_URL` (por defecto `http://users:8083`), `BOTEAR_POLL_INTERVAL` (`0` lo apaga) y `PORT` (por defecto 8086).
 
 ## Pruebas
 

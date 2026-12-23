@@ -25,6 +25,7 @@
   let detecting = $state<Detecting | null>(null);
 
   const connections = $derived(store.data.apiConnections);
+  const canSee = $derived(store.can('flows.view'));
 
   const open = (item?: ApiConnection) => {
     draft = {
@@ -104,98 +105,117 @@
       <h1>API connections</h1>
       <p>External APIs that your flows can query, such as a product or property catalog. Keys stay here and never appear in a flow.</p>
     </div>
-    <button class="btn primary" onclick={() => open()}>Add connection</button>
+    {#if store.isOwner}
+      <button class="btn primary" onclick={() => open()}>Add connection</button>
+    {/if}
   </div>
 
-  {#if connections.length === 0}
+  {#if !canSee}
     <div class="card empty">
-      <h2>No API connections yet</h2>
-      <p>Add one to use it in an API call step of a flow.</p>
+      <h2>You don't have permission to view API connections</h2>
+      <p>Ask the organization owner for access.</p>
     </div>
   {:else}
-    <div class="connections">
-      {#each connections as connection (connection.id)}
-        <section class="card connection" aria-label={connection.name}>
-          <header>
-            <div class="title">
-              <h2>{connection.name}</h2>
-              <p class="url">{connection.baseUrl}</p>
+    {#if !store.isOwner}
+      <p class="notice intro">Only the owner can change API connections.</p>
+    {/if}
+
+    {#if connections.length === 0}
+      <div class="card empty">
+        <h2>No API connections yet</h2>
+        <p>Add one to use it in an API call step of a flow.</p>
+      </div>
+    {:else}
+      <div class="connections">
+        {#each connections as connection (connection.id)}
+          <section class="card connection" aria-label={connection.name}>
+            <header>
+              <div class="title">
+                <h2>{connection.name}</h2>
+                <p class="url">{connection.baseUrl}</p>
+              </div>
+              {#if connection.secretSet && connection.authHeader}
+                <span class="badge ok"><span class="dot"></span>{connection.authHeader}</span>
+              {:else if connection.authHeader}
+                <span class="badge warn">Key missing: {connection.authHeader}</span>
+              {:else}
+                <span class="badge">No authentication</span>
+              {/if}
+              {#if store.isOwner}
+                <span class="buttons">
+                  <button class="btn small" aria-label={`Edit ${connection.name}`} onclick={() => open(connection)}>Edit</button>
+                  <button class="btn small ghost" aria-label={`Delete ${connection.name}`} onclick={() => (removing = connection)}>Delete</button>
+                </span>
+              {/if}
+            </header>
+
+            <div class="endpoints-head">
+              <h3>Endpoints <span class="hint">{connection.endpoints.length}</span></h3>
+              {#if store.isOwner}
+                <span class="buttons">
+                  <button class="btn small" onclick={() => (detecting = { connectionId: connection.id, mode: 'url', url: connection.baseUrl, document: '', searching: false })}>Detect from OpenAPI</button>
+                  <button class="btn small" onclick={() => openEndpoint(connection.id)}>Add endpoint</button>
+                </span>
+              {/if}
             </div>
-            {#if connection.secretSet && connection.authHeader}
-              <span class="badge ok"><span class="dot"></span>{connection.authHeader}</span>
-            {:else if connection.authHeader}
-              <span class="badge warn">Key missing: {connection.authHeader}</span>
+
+            {#if connection.endpoints.length === 0}
+              <p class="hint none">No endpoints yet. Detect them from an OpenAPI document or add them yourself.</p>
             {:else}
-              <span class="badge">No authentication</span>
-            {/if}
-            <span class="buttons">
-              <button class="btn small" aria-label={`Edit ${connection.name}`} onclick={() => open(connection)}>Edit</button>
-              <button class="btn small ghost" aria-label={`Delete ${connection.name}`} onclick={() => (removing = connection)}>Delete</button>
-            </span>
-          </header>
-
-          <div class="endpoints-head">
-            <h3>Endpoints <span class="hint">{connection.endpoints.length}</span></h3>
-            <span class="buttons">
-              <button class="btn small" onclick={() => (detecting = { connectionId: connection.id, mode: 'url', url: connection.baseUrl, document: '', searching: false })}>Detect from OpenAPI</button>
-              <button class="btn small" onclick={() => openEndpoint(connection.id)}>Add endpoint</button>
-            </span>
-          </div>
-
-          {#if connection.endpoints.length === 0}
-            <p class="hint none">No endpoints yet. Detect them from an OpenAPI document or add them yourself.</p>
-          {:else}
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Endpoint</th>
-                    <th scope="col">Returns</th>
-                    <th scope="col">Source</th>
-                    <th scope="col"><span class="sr">Actions</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {#each connection.endpoints as endpoint (endpoint.id)}
-                    {@const fields = schemaFields(endpoint.response)}
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
                     <tr>
-                      <td class="endpoint">
-                        <span class="method">{endpoint.method}</span>
-                        <code>{endpoint.path}</code>
-                        {#if endpoint.description}<span class="hint block">{endpoint.description}</span>{/if}
-                      </td>
-                      <td class="returns">
-                        {#if fields.length > 0}
-                          <details>
-                            <summary>{schemaSummary(endpoint.response)}</summary>
-                            <ul class="fields">
-                              {#each fields as field, index (index)}
-                                <li style={`padding-left: ${field.depth}rem`}><code>{field.name}</code> <span class="hint">{field.type}</span></li>
-                              {/each}
-                            </ul>
-                          </details>
-                        {:else if endpoint.response}
-                          {schemaSummary(endpoint.response)}
-                        {:else}
-                          <span class="hint">Not specified</span>
-                        {/if}
-                      </td>
-                      <td>
-                        <span class="badge" class:agent={endpoint.source === 'detected'}>{endpoint.source === 'detected' ? 'Detected' : 'Added by you'}</span>
-                      </td>
-                      <td class="end">
-                        <button class="btn small" aria-label={`Edit ${endpoint.method} ${endpoint.path}`} onclick={() => openEndpoint(connection.id, endpoint)}>Edit</button>
-                        <button class="btn small ghost" aria-label={`Delete ${endpoint.method} ${endpoint.path}`} onclick={() => removeEndpoint(connection.id, endpoint.id)}>Delete</button>
-                      </td>
+                      <th scope="col">Endpoint</th>
+                      <th scope="col">Returns</th>
+                      <th scope="col">Source</th>
+                      <th scope="col"><span class="sr">Actions</span></th>
                     </tr>
-                  {/each}
-                </tbody>
-              </table>
-            </div>
-          {/if}
-        </section>
-      {/each}
-    </div>
+                  </thead>
+                  <tbody>
+                    {#each connection.endpoints as endpoint (endpoint.id)}
+                      {@const fields = schemaFields(endpoint.response)}
+                      <tr>
+                        <td class="endpoint">
+                          <span class="method">{endpoint.method}</span>
+                          <code>{endpoint.path}</code>
+                          {#if endpoint.description}<span class="hint block">{endpoint.description}</span>{/if}
+                        </td>
+                        <td class="returns">
+                          {#if fields.length > 0}
+                            <details>
+                              <summary>{schemaSummary(endpoint.response)}</summary>
+                              <ul class="fields">
+                                {#each fields as field, index (index)}
+                                  <li style={`padding-left: ${field.depth}rem`}><code>{field.name}</code> <span class="hint">{field.type}</span></li>
+                                {/each}
+                              </ul>
+                            </details>
+                          {:else if endpoint.response}
+                            {schemaSummary(endpoint.response)}
+                          {:else}
+                            <span class="hint">Not specified</span>
+                          {/if}
+                        </td>
+                        <td>
+                          <span class="badge" class:agent={endpoint.source === 'detected'}>{endpoint.source === 'detected' ? 'Detected' : 'Added by you'}</span>
+                        </td>
+                        <td class="end">
+                          {#if store.isOwner}
+                            <button class="btn small" aria-label={`Edit ${endpoint.method} ${endpoint.path}`} onclick={() => openEndpoint(connection.id, endpoint)}>Edit</button>
+                            <button class="btn small ghost" aria-label={`Delete ${endpoint.method} ${endpoint.path}`} onclick={() => removeEndpoint(connection.id, endpoint.id)}>Delete</button>
+                          {/if}
+                        </td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+            {/if}
+          </section>
+        {/each}
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -314,6 +334,7 @@
 {/if}
 
 <style>
+  .intro { margin-bottom: 1rem; }
   .tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface-2); }
   .tabs button { padding: 0.35rem 0.5rem; border: 0; border-radius: 6px; background: none; color: var(--text-2); font: 500 0.82rem var(--body); cursor: pointer; }
   .tabs button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(28 24 54 / 12%); }

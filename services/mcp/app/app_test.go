@@ -514,3 +514,89 @@ func TestSinProcesosColgados(t *testing.T) {
 		}
 	}
 }
+
+// Una organización no ocupa todos los lugares: otra puede correr a la vez.
+func TestCorridasPorOrganizacion(t *testing.T) {
+	_, h := newApp(t, Limits{Timeout: 2 * time.Second, Concurrent: 4, PerOrg: 2, QueueWait: 50 * time.Millisecond})
+	// Sin t.Fatalf: se llama también desde otras goroutines.
+	run := func(org, code string) string {
+		args, _ := json.Marshal(map[string]any{"code": code})
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":`+string(args)+`}}`))
+		req.Header.Set(svc.HeaderUser, "u1")
+		req.Header.Set(svc.HeaderOrg, org)
+		req.Header.Set(svc.HeaderRole, "owner")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var out struct {
+			Result struct {
+				Content []struct{ Text string } `json:"content"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(rec.Body.Bytes(), &out) != nil || len(out.Result.Content) == 0 {
+			return "bad answer: " + rec.Body.String()
+		}
+		return out.Result.Content[0].Text
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); run("o1", `for (;;) {}`) }()
+	}
+	time.Sleep(300 * time.Millisecond)
+	if out := run("o1", `return 1`); !strings.Contains(out, "already has 2 runs going. Wait") {
+		t.Errorf("misma organización: %q", out)
+	}
+	// Con dos esperando, la siguiente se rechaza enseguida.
+	var waiting sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		waiting.Add(1)
+		go func() { defer waiting.Done(); run("o1", `return 1`) }()
+	}
+	time.Sleep(20 * time.Millisecond)
+	start := time.Now()
+	if out := run("o1", `return 1`); !strings.Contains(out, "and 2 waiting") || time.Since(start) > 40*time.Millisecond {
+		t.Errorf("con la fila llena: %q en %v", out, time.Since(start))
+	}
+	waiting.Wait()
+	if out := run("o2", `return 1`); out != "1" {
+		t.Errorf("otra organización: %q", out)
+	}
+	wg.Wait()
+	if out := run("o1", `return 1`); out != "1" {
+		t.Errorf("después: %q", out)
+	}
+}
+
+// Con un lugar de la organización que se libera pronto, la corrida espera en vez de fallar.
+func TestEsperaLugarDeOrganizacion(t *testing.T) {
+	_, h := newApp(t, Limits{Timeout: 5 * time.Second, Concurrent: 4, PerOrg: 1, QueueWait: 5 * time.Second})
+	type answer struct {
+		body string
+		end  time.Time
+	}
+	done := make(chan answer, 1)
+	go func() {
+		args, _ := json.Marshal(map[string]any{"code": "const end = Date.now() + 500; while (Date.now() < end) {} return 'a'"})
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":`+string(args)+`}}`))
+		req.Header.Set(svc.HeaderUser, "u1")
+		req.Header.Set(svc.HeaderOrg, "o1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		done <- answer{rec.Body.String(), time.Now()}
+	}()
+	time.Sleep(100 * time.Millisecond)
+	secondStart := time.Now()
+	out, failed := execute(t, h, `return 'b'`)
+	secondEnd := time.Now()
+	first := <-done
+	if failed || out != `"b"` {
+		t.Fatalf("segunda: %q", out)
+	}
+	if !strings.Contains(first.body, `\"a\"`) {
+		t.Fatalf("primera: %s", first.body)
+	}
+	// La segunda esperó a que la primera liberara el lugar (la primera dura 500 ms).
+	if secondEnd.Sub(secondStart) < 300*time.Millisecond {
+		t.Fatalf("la segunda no esperó: %v", secondEnd.Sub(secondStart))
+	}
+}

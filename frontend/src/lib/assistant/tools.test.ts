@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { api } from '../api';
 import { placeNodes } from '../flow';
 import { backend } from '../mock/backend';
+import { addTeam } from '../mock/team.fixture';
 import type { FlowDefinition, Snapshot } from '../types';
 import { runTool, schemaFields, TOOLS, type ToolContext } from './tools';
 import { wholeRounds } from './wire';
@@ -271,5 +272,13 @@ describe('wholeRounds', () => {
     const done = [user, ask, result('a'), result('b'), { role: 'assistant' as const, content: 'Listo.', toolCalls: [] }];
     expect(wholeRounds(done)).toEqual(done);
     expect(wholeRounds([user])).toEqual([user]);
+  });
+});
+
+describe('asistente con más de una persona', () => {
+  it('solo el dueño puede pedir un turno', () => {
+    addTeam();
+    const forbidden = () => backend.assistantTurn('u-bruno', 'ai-x', []);
+    expect(forbidden).toThrowError(/owner/);
   });
 });

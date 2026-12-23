@@ -10,7 +10,7 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 | Carpeta | Contenido |
 |---|---|
 | `frontend/` | Interfaz en Svelte 5. Con `VITE_API_MODE=real` usa la API de los servicios; sin esa variable es una demo con backend simulado. |
-| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `gateway` (puerta de entrada: frontend, API y webhooks), `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes), `integrations` (conexiones a APIs externas), `ai` (conexiones a modelos de IA), `mcp` (servidor MCP para usar Botear desde un harness) `connector-telegram` y `connector-whatsapp` (canales). |
+| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `gateway` (puerta de entrada: frontend, API y webhooks), `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes), `integrations` (conexiones a APIs externas), `ai` (conexiones a modelos de IA), `mcp` (servidor MCP para usar Botear desde un harness), `connector-telegram` y `connector-whatsapp` (canales). |
 | `contracts/` | Contratos entre servicios: formato de flujo (`flow/v1.md`), API del motor y contrato de canales para plugins (`channel/v1.md`). |
 | `deploy/` | Archivos de despliegue local, como `docker-compose.yml`. |
 | `tools/` | Herramientas de prueba: `fake-telegram` y `fake-whatsapp` (canales simulados), `fake-apis` (APIs externas simuladas) y `e2e` (prueba de punta a punta). |

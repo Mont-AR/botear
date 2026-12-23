@@ -9,7 +9,8 @@
     "noEmit": true,
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
-    "isolatedModules": true
+    "isolatedModules": true,
+    "paths": { "$edition": ["./src/edition/index.ts"], "$edition/*": ["./src/edition/*"] }
   },
   "include": ["src/**/*.ts", "src/**/*.svelte"]
 }

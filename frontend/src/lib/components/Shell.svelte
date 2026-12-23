@@ -12,6 +12,7 @@
   import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
   import Workflow from '@lucide/svelte/icons/workflow';
   import type { Snippet } from 'svelte';
+  import { edition } from '$edition';
   import { assistant } from '../assistant/session.svelte';
   import { REAL_API } from '../config';
   import { router } from '../router.svelte';
@@ -29,6 +30,8 @@
   const routeBotId = $derived(section === 'bots' ? (sub ?? null) : null);
   const botPage = $derived(router.segments[2] ?? 'overview');
   const bots = $derived(store.data.bots);
+  const canViewBots = $derived(store.can('bots.view'));
+  const canViewConversations = $derived(store.can('conversations.view'));
   // El bot abierto en el menú: el de la página, el último usado o el primero.
   const openBotId = $derived(
     bots.find((bot) => bot.id === routeBotId)?.id ?? bots.find((bot) => bot.id === lastBotId)?.id ?? bots[0]?.id,
@@ -41,6 +44,7 @@
   // El asistente existe solo cuando hay una conexión de IA.
   $effect(() => {
     void store.ready;
+    void store.isOwner;
     void store.data.aiConnections.map((connection) => connection.id).join();
     assistant.sync();
   });
@@ -58,19 +62,22 @@
   };
 
   const botItems = (botId: string) => [
-    { id: 'overview', label: 'Overview', href: `#/bots/${botId}` },
-    { id: 'conversations', label: 'Conversations', href: `#/bots/${botId}/conversations` },
+    ...(store.can('bots.view') ? [{ id: 'overview', label: 'Overview', href: `#/bots/${botId}` }] : []),
+    ...(store.canOnBot('conversations.view', botId) ? [{ id: 'conversations', label: 'Conversations', href: `#/bots/${botId}/conversations` }] : []),
     // Solo los servicios con templates muestran esta vista.
-    ...(hasTemplates(botId) ? [{ id: 'templates', label: 'Templates', href: `#/bots/${botId}/templates` }] : []),
-    { id: 'settings', label: 'Settings', href: `#/bots/${botId}/settings` },
+    ...(store.can('bots.view') && hasTemplates(botId) ? [{ id: 'templates', label: 'Templates', href: `#/bots/${botId}/templates` }] : []),
+    ...(store.can('bots.view') ? [{ id: 'settings', label: 'Settings', href: `#/bots/${botId}/settings` }] : []),
   ];
 
-  const settingsLinks = [
-    { id: 'general', label: 'Business', icon: Settings },
+  const orgLinks = [
+    ...edition.pages,
+    { id: 'settings', label: edition.words.settings.label, icon: Settings },
     { id: 'apis', label: 'API connections', icon: Cable },
     { id: 'ai', label: 'AI connections', icon: Sparkles },
+    // Los tokens son de cada persona: cualquiera los ve, sea cual sea su rol.
     { id: 'mcp', label: 'MCP access', icon: KeyRound },
   ];
+  const orgPage = $derived(sub ?? orgLinks[0].id);
 
   const crumbs = $derived.by(() => {
     if (section === 'flows') {
@@ -81,12 +88,12 @@
       const bot = bots.find((item) => item.id === sub);
       const page = botItems(sub ?? '').find((item) => item.id === botPage);
       return [
-        { label: 'Bots', href: '#/bots' },
-        ...(bot ? [{ label: bot.name, href: `#/bots/${bot.id}` }, { label: page?.label ?? '' }] : []),
+        { label: 'Bots', href: canViewBots ? '#/bots' : undefined },
+        ...(bot ? [{ label: bot.name, href: store.can('bots.view') ? `#/bots/${bot.id}` : undefined }, { label: page?.label ?? '' }] : []),
       ];
     }
-    if (section === 'settings') {
-      return [{ label: 'Settings' }, { label: settingsLinks.find((link) => link.id === (sub ?? 'general'))?.label ?? '' }];
+    if (section === 'organization') {
+      return [{ label: edition.words.group }, { label: orgLinks.find((link) => link.id === orgPage)?.label ?? '' }];
     }
     return [];
   });
@@ -99,7 +106,7 @@
         <span class="logo" aria-hidden="true"><i></i><i></i></span>
         <span class="names">
           <span>Botear</span>
-          <small>{store.data.settings.name}</small>
+          <small>{store.data.organization.name}</small>
         </span>
       </a>
       <button class="btn small menu" aria-expanded={menuOpen} aria-label="Menu" onclick={() => (menuOpen = !menuOpen)}><Menu size={16} /></button>
@@ -111,38 +118,42 @@
           <Workflow size={16} />Flows
         </a>
 
-        <div class="group">
-          <h2>Bots</h2>
-          <a href="#/bots" class:active={section === 'bots' && !sub} aria-current={section === 'bots' && !sub ? 'page' : undefined}>
-            <LayoutGrid size={16} />Overview
-          </a>
-          {#each bots as bot (bot.id)}
-            {@const items = botItems(bot.id)}
-            {@const open = bot.id === openBotId}
-            <a class="bot-name" href={items[0]?.href} aria-expanded={open}>
-              <BotIcon size={16} />
-              <span class="bot-text">
-                <span>{bot.name}</span>
-                <small>{SERVICES[bot.service].shortLabel}{bot.status === 'paused' ? ' · Paused' : ''}</small>
-              </span>
-              {#if open}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
-            </a>
-            {#if open}
-              <div class="bot-items">
-                {#each items as item (item.id)}
-                  {@const active = routeBotId === bot.id && botPage === item.id}
-                  <a href={item.href} class:active aria-current={active ? 'page' : undefined}>{item.label}</a>
-                {/each}
-              </div>
+        {#if canViewBots || (canViewConversations && bots.length > 0)}
+          <div class="group">
+            <h2>Bots</h2>
+            {#if canViewBots}
+              <a href="#/bots" class:active={section === 'bots' && !sub} aria-current={section === 'bots' && !sub ? 'page' : undefined}>
+                <LayoutGrid size={16} />Overview
+              </a>
             {/if}
-          {/each}
-        </div>
+            {#each bots as bot (bot.id)}
+              {@const items = botItems(bot.id)}
+              {@const open = bot.id === openBotId}
+              <a class="bot-name" href={items[0]?.href} aria-expanded={open}>
+                <BotIcon size={16} />
+                <span class="bot-text">
+                  <span>{bot.name}</span>
+                  <small>{SERVICES[bot.service].shortLabel}{bot.status === 'paused' ? ' · Paused' : ''}</small>
+                </span>
+                {#if open}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
+              </a>
+              {#if open}
+                <div class="bot-items">
+                  {#each items as item (item.id)}
+                    {@const active = routeBotId === bot.id && botPage === item.id}
+                    <a href={item.href} class:active aria-current={active ? 'page' : undefined}>{item.label}</a>
+                  {/each}
+                </div>
+              {/if}
+            {/each}
+          </div>
+        {/if}
 
         <div class="group">
-          <h2>Settings</h2>
-          {#each settingsLinks as link (link.id)}
-            {@const active = section === 'settings' && (sub ?? 'general') === link.id}
-            <a href={`#/settings/${link.id}`} class:active aria-current={active ? 'page' : undefined}>
+          <h2>{edition.words.group}</h2>
+          {#each orgLinks as link (link.id)}
+            {@const active = section === 'organization' && orgPage === link.id}
+            <a href={`#/organization/${link.id}`} class:active aria-current={active ? 'page' : undefined}>
               <link.icon size={16} />{link.label}
             </a>
           {/each}
@@ -151,7 +162,7 @@
 
       {#if REAL_API}
         <div class="demo">
-          <span class="field">Signed in as {store.data.user.name}</span>
+          {#if edition.Account}<edition.Account />{:else}<span class="field">Signed in as {store.data.user.name}</span>{/if}
           <div class="demo-links">
             <button class="link" onclick={() => store.signOut()}>Sign out</button>
             <a href="#/privacy">Privacy</a>
@@ -159,7 +170,7 @@
         </div>
       {:else}
       <div class="demo">
-        <span class="field">Demo: signed in as {store.data.user.name}</span>
+        {#if edition.Account}<edition.Account />{:else}<span class="field">Demo: signed in as {store.data.user.name}</span>{/if}
         <div class="demo-links">
           <button class="link" onclick={() => store.resetDemo()}>Reset data</button>
           <a href="#/privacy">Privacy</a>
@@ -262,7 +273,8 @@
   .bot-items { display: grid; gap: 0.1rem; margin: 0.1rem 0 0.25rem 1.05rem; padding-left: 0.5rem; border-left: 1px solid var(--line-control); }
   .bot-items a { padding: 0.3rem 0.6rem; border-radius: 7px; font-size: 0.85rem; font-weight: 450; }
   .demo { margin-top: auto; display: grid; gap: 0.4rem; padding-top: 0.75rem; border-top: 1px solid var(--line); font-size: 0.78rem; }
-  .demo .field { font-size: 0.75rem; font-weight: 400; color: var(--text-2); }
+  .demo > :global(.field) { font-size: 0.75rem; font-weight: 400; color: var(--text-2); }
+  .demo > :global(.field .combo input) { font-size: 0.8rem; padding-block: 0.28rem; }
   .demo-links { display: flex; justify-content: space-between; gap: 0.5rem; }
   .link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
   .link:hover { text-decoration: underline; }

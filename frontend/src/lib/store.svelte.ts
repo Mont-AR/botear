@@ -1,6 +1,9 @@
-import { api, ApiError, auth } from './api';
+import { api, ApiError, auth, DEFAULT_DEMO_USER, setDemoUser } from './api';
+import type { SetupStatus } from './api';
 import { REAL_API } from './config';
-import type { Flow, Snapshot } from './types';
+import { roleCanOnBot, roleHas } from './permissions';
+import { OWNER_ROLE } from './types';
+import type { Flow, Permission, Snapshot, User } from './types';
 
 export interface Toast {
   id: number;
@@ -14,26 +17,68 @@ export type Screen = 'loading' | 'app' | 'setup' | 'login' | 'offline';
 class Store {
   ready = $state(false);
   screen = $state<Screen>('loading');
+  /** Lo que dijo el servidor al arrancar. `null` en la demo o si todavía no respondió. */
+  status = $state<SetupStatus | null>(null);
   /** Las pantallas se muestran recién con `ready`, así que siempre tiene datos. */
   data = $state.raw<Snapshot>(null!);
   toasts = $state<Toast[]>([]);
   private leaving: (() => void)[] = [];
+  private entering: (() => Promise<void>)[] = [];
 
   /** Lo que hay que borrar de la pestaña cuando la persona sale (el asistente). */
   onLeave(fn: () => void): void {
     this.leaving.push(fn);
   }
 
+  /** Lo que una edición carga al entrar, además de los datos comunes. */
+  onEnter(fn: () => Promise<void>): void {
+    this.entering.push(fn);
+  }
+
   /** Vuelve a la pantalla de inicio de sesión y borra lo que quedó de la sesión anterior. */
   leave(): void {
-    this.ready = false;
+    this.clearSession();
     this.screen = 'login';
+  }
+
+  /** Borra de la pestaña lo de la sesión que termina. */
+  clearSession(): void {
+    this.ready = false;
     for (const fn of this.leaving) fn();
+  }
+
+  get isOwner(): boolean {
+    return this.data.user.role === OWNER_ROLE;
+  }
+
+  /** Si hay más de una persona. Con una sola, la interfaz le habla a ella y no muestra a quién se asigna. */
+  get hasTeam(): boolean {
+    return this.data.members.length > 1;
+  }
+
+  can(permission: Permission): boolean {
+    return roleHas(this.data.roles, this.data.user.role, permission);
+  }
+
+  /** Para conversaciones: si puede hacerlo en ese bot. `can` solo dice si puede en alguno. */
+  canOnBot(permission: Permission, botId: string): boolean {
+    return roleCanOnBot(this.data.roles, this.data.user.role, permission, botId);
+  }
+
+  /** A quién se le puede asignar una conversación de ese bot: quienes pueden responderla. */
+  agentsFor(botId: string): User[] {
+    return this.data.members.filter((member) => roleCanOnBot(this.data.roles, member.role, 'conversations.create', botId));
   }
 
   async init(): Promise<void> {
     if (REAL_API) return this.initReal();
-    await this.refresh();
+    try {
+      await this.refresh();
+    } catch {
+      // La persona elegida ya no existe.
+      setDemoUser(DEFAULT_DEMO_USER);
+      await this.refresh();
+    }
     this.ready = true;
     this.screen = 'app';
   }
@@ -41,8 +86,8 @@ class Store {
   private async initReal(): Promise<void> {
     this.screen = 'loading';
     try {
-      const status = await auth.status();
-      if (status.needsSetup) {
+      this.status = await auth.status();
+      if (this.status.needsSetup) {
         this.screen = 'setup';
         return;
       }
@@ -57,6 +102,7 @@ class Store {
     await this.refresh();
     this.ready = true;
     this.screen = 'app';
+    for (const fn of this.entering) await fn();
   }
 
   async signOut(): Promise<void> {
@@ -98,14 +144,18 @@ class Store {
       : [...this.data.flows, flow];
     const shown = flows.find((item) => item.id === flow.id)!;
     const option = { id: shown.id, name: shown.name };
-    const flowOptions = this.data.flowOptions.some((item) => item.id === flow.id)
-      ? this.data.flowOptions.map((item) => (item.id === flow.id ? { ...item, ...option } : item))
-      : [...this.data.flowOptions, option];
+    // Sin bots.view el servidor no manda las opciones de flujos para los bots: no las inventamos acá.
+    const flowOptions = !this.can('bots.view')
+      ? this.data.flowOptions
+      : this.data.flowOptions.some((item) => item.id === flow.id)
+        ? this.data.flowOptions.map((item) => (item.id === flow.id ? { ...item, ...option } : item))
+        : [...this.data.flowOptions, option];
     this.data = { ...this.data, flows, flowOptions };
   }
 
   async resetDemo(): Promise<void> {
     await api.demo.reset();
+    setDemoUser(DEFAULT_DEMO_USER);
     await this.refresh();
     this.notify('Demo data was reset.');
   }

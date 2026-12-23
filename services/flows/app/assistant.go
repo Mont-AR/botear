@@ -53,7 +53,7 @@ func (e *AIError) Error() string { return e.Message }
 // assistant es la charla para crear o cambiar un flujo con la IA. No guarda nada: devuelve un
 // borrador validado que el frontend muestra antes de crear el flujo.
 func (a *App) assistant(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	if !requireOwner(w, id) {
+	if !svc.OwnerOnly(w, id) {
 		return
 	}
 	if a.Complete == nil {

@@ -13,6 +13,8 @@
   const bot = $derived(store.data.bots.find((item) => item.id === botId) ?? null);
   const service = $derived(bot ? SERVICES[bot.service] : null);
   const flows = $derived(store.data.flowOptions);
+  const canEdit = $derived(store.can('bots.edit'));
+  const canDelete = $derived(store.can('bots.delete'));
 
   // Copias que se editan. Los secretos arrancan vacíos porque la API nunca los devuelve.
   let name = $state(untrack(() => bot?.name ?? ''));
@@ -80,7 +82,12 @@
 </script>
 
 <div class="page">
-  {#if !bot || !service || !connection}
+  {#if !store.can('bots.view')}
+    <div class="card empty">
+      <h2>You don't have permission to view bots</h2>
+      <p>Ask the organization owner for access.</p>
+    </div>
+  {:else if !bot || !service || !connection}
     <div class="card empty">
       <h2>We couldn't find this bot</h2>
       <a class="btn" href="#/bots">Go to bots</a>
@@ -93,26 +100,32 @@
       </div>
     </div>
 
+    {#if !canEdit}
+      <p class="notice intro">You can view these settings, but you don't have permission to edit them.</p>
+    {/if}
+
     <section class="section">
       <div class="section-head"><h2>General</h2></div>
       <div class="card">
         <label class="row">
           <span class="row-text">Name</span>
-          <span class="row-control"><input bind:value={name} /></span>
+          <span class="row-control"><input bind:value={name} disabled={!canEdit} /></span>
         </label>
         <label class="row">
           <span class="row-text">Flow</span>
           <span class="row-control">
-            <Combobox bind:value={flowId} options={flows.map((flow) => ({ value: flow.id, label: flow.name }))} />
+            <Combobox bind:value={flowId} disabled={!canEdit} options={flows.map((flow) => ({ value: flow.id, label: flow.name }))} />
           </span>
         </label>
         <label class="row">
           <span class="row-text">Service<span class="hint">You can't change it after you create the bot.</span></span>
           <span class="row-control"><input value={service.label} disabled /></span>
         </label>
-        <div class="row-actions">
-          <button class="btn primary" disabled={!generalDirty || !name.trim()} onclick={saveGeneral}>Save</button>
-        </div>
+        {#if canEdit}
+          <div class="row-actions">
+            <button class="btn primary" disabled={!generalDirty || !name.trim()} onclick={saveGeneral}>Save</button>
+          </div>
+        {/if}
       </div>
     </section>
 
@@ -138,10 +151,11 @@
                   type="password"
                   autocomplete="new-password"
                   bind:value={secrets[field.id]}
+                  disabled={!canEdit}
                   placeholder={bot.connection.secretsSet.includes(field.id) ? 'Saved. Enter a new value to replace it.' : ''}
                 />
               {:else}
-                <input bind:value={values[field.id]} autocomplete="off" />
+                <input bind:value={values[field.id]} disabled={!canEdit} autocomplete="off" />
               {/if}
             </span>
           </label>
@@ -155,10 +169,12 @@
             <input value={bot.connection.address ?? 'Not read yet'} readonly aria-labelledby="address-label" />
           </span>
         </div>
-        <div class="row-actions">
-          <button class="btn" disabled={connectionDirty || bot.connection.status === 'not_configured'} onclick={testConnection}>Test connection</button>
-          <button class="btn primary" disabled={!connectionDirty} onclick={saveConnection}>Save connection</button>
-        </div>
+        {#if canEdit}
+          <div class="row-actions">
+            <button class="btn" disabled={connectionDirty || bot.connection.status === 'not_configured'} onclick={testConnection}>Test connection</button>
+            <button class="btn primary" disabled={!connectionDirty} onclick={saveConnection}>Save connection</button>
+          </div>
+        {/if}
       </div>
     </section>
 
@@ -199,13 +215,15 @@
     </section>
     {/if}
 
-    <section class="section">
-      <div class="section-head"><h2>Delete bot</h2></div>
-      <div class="card row">
-        <span class="row-text"><span>Delete this bot</span><span class="hint">This also deletes all its conversations.</span></span>
-        <span class="row-control end"><button class="btn danger" onclick={() => (confirmingDelete = true)}>Delete bot</button></span>
-      </div>
-    </section>
+    {#if canDelete}
+      <section class="section">
+        <div class="section-head"><h2>Delete bot</h2></div>
+        <div class="card row">
+          <span class="row-text"><span>Delete this bot</span><span class="hint">This also deletes all its conversations.</span></span>
+          <span class="row-control end"><button class="btn danger" onclick={() => (confirmingDelete = true)}>Delete bot</button></span>
+        </div>
+      </section>
+    {/if}
   {/if}
 </div>
 

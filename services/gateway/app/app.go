@@ -40,14 +40,25 @@ type App struct {
 	StaticDir string
 	// SecureCookie marca la cookie como Secure (con HTTPS).
 	SecureCookie bool
+	// TrustProxy es cuántos proxies de confianza hay adelante (0: ninguno). Con eso se toma la IP
+	// de quien pide de X-Forwarded-For.
+	TrustProxy int
+	// Mode es local o cloud. PublicURL es la dirección pública, sin barra al final. Con los dos
+	// (cloud y una dirección), el MCP acepta apps conectadas con OAuth.
+	Mode      string
+	PublicURL string
 
-	users   *svc.Client
-	proxies map[string]*httputil.ReverseProxy
+	users         *svc.Client
+	proxies       map[string]*httputil.ReverseProxy
+	authLimit     *limiter
+	registerLimit *limiter
+	tokenLimit    *limiter
 }
 
 // Routes arma el manejador.
 func (a *App) Routes() http.Handler {
 	a.users = svc.NewClient(a.Upstreams.Users, a.InternalToken)
+	a.authLimit = newLimiter(AuthBurst, AuthPerMinute)
 	a.proxies = map[string]*httputil.ReverseProxy{}
 	for name, raw := range map[string]string{"users": a.Upstreams.Users, "flows": a.Upstreams.Flows, "bots": a.Upstreams.Bots, "conversations": a.Upstreams.Conversations, "integrations": a.Upstreams.Integrations, "ai": a.Upstreams.AI, "mcp": a.Upstreams.MCP} {
 		u, err := url.Parse(raw)
@@ -63,14 +74,24 @@ func (a *App) Routes() http.Handler {
 		svc.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /api/setup", a.passPublic("/v1/setup"))
-	mux.HandleFunc("POST /api/setup", a.startSession("/v1/setup"))
-	mux.HandleFunc("POST /api/login", a.startSession("/v1/login"))
+	mux.HandleFunc("POST /api/setup", a.limited(a.startSession("/v1/setup")))
+	mux.HandleFunc("POST /api/login", a.limited(a.startSession("/v1/login")))
+	mux.HandleFunc("POST /api/signup", a.limited(a.passPublic("/v1/signup")))
+	mux.HandleFunc("POST /api/verify", a.limited(a.startSession("/v1/verify")))
+	mux.HandleFunc("POST /api/verify/resend", a.limited(a.passPublic("/v1/verify/resend")))
+	mux.HandleFunc("POST /api/password/forgot", a.limited(a.passPublic("/v1/password/forgot")))
+	mux.HandleFunc("POST /api/password/reset", a.limited(a.startSession("/v1/password/reset")))
+	// El enlace de invitación es público: con él se ve a qué organización se entra y se crea la cuenta.
+	mux.HandleFunc("POST /api/invitations/lookup", a.limited(a.passPublic("/v1/invitations/lookup")))
+	mux.HandleFunc("POST /api/invitations/accept", a.limited(a.startSession("/v1/invitations/accept")))
 	mux.HandleFunc("POST /api/logout", a.logout)
+	mux.HandleFunc("POST /api/session/organization", a.switchOrganization)
 	mux.HandleFunc("/api/", a.api)
 	mux.HandleFunc("POST /webhooks/{botId}", a.webhook)
 	// Algunos servicios (Meta) verifican la URL con un GET antes de usarla.
 	mux.HandleFunc("GET /webhooks/{botId}", a.webhook)
 	mux.HandleFunc("/mcp", a.mcp)
+	a.oauthRoutes(mux)
 	mux.HandleFunc("/", a.static)
 	return securityHeaders(mux)
 }
@@ -120,10 +141,12 @@ func (a *App) forward(w http.ResponseWriter, r *http.Request, service, upstreamP
 	stripIdentity(out.Header)
 	out.Header.Del("Cookie")
 	out.Header.Set(svc.HeaderInternalToken, a.InternalToken)
+	if service == "users" {
+		// users limita los intentos de entrar por correo e IP.
+		out.Header.Set(svc.HeaderClientIP, limitKey(a.clientIP(r)))
+	}
 	if id != nil {
-		out.Header.Set(svc.HeaderUser, id.UserID)
-		out.Header.Set(svc.HeaderOrg, id.OrgID)
-		out.Header.Set(svc.HeaderRole, id.Role)
+		svc.SetIdentity(out.Header, *id)
 	}
 	out.URL.Path = upstreamPath
 	out.URL.RawPath = ""
@@ -132,6 +155,10 @@ func (a *App) forward(w http.ResponseWriter, r *http.Request, service, upstreamP
 
 func (a *App) passPublic(upstreamPath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if unsafeMethod(r.Method) && r.Header.Get(ClientHeader) == "" {
+			svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Missing client header.")
+			return
+		}
 		a.forward(w, r, "users", upstreamPath, nil)
 	}
 }
@@ -139,8 +166,13 @@ func (a *App) passPublic(upstreamPath string) http.HandlerFunc {
 // route dice a qué servicio va una ruta de /api/, por su primer segmento.
 func route(rest string) (string, bool) {
 	first, _, _ := strings.Cut(rest, "/")
+	switch rest {
+	case "oauth/check", "oauth/approve", "oauth/deny":
+		// La pantalla de aprobar una app, con la sesión de este navegador.
+		return "users", true
+	}
 	switch first {
-	case "me", "settings":
+	case "me", "members", "organization", "organizations", "roles", "invitations":
 		return "users", true
 	case "flows":
 		return "flows", true
@@ -209,7 +241,7 @@ func (a *App) clearCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: a.SecureCookie, SameSite: http.SameSiteStrictMode})
 }
 
-// startSession pasa setup o login a users y guarda el token en la cookie.
+// startSession pasa setup, login, confirmar el correo o aceptar una invitación a users y guarda el token en la cookie.
 // El token no llega al navegador en el cuerpo: el JavaScript nunca lo ve.
 func (a *App) startSession(upstreamPath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -222,17 +254,27 @@ func (a *App) startSession(upstreamPath string) http.HandlerFunc {
 			return
 		}
 		var out struct {
-			Token     string          `json:"token"`
-			ExpiresAt time.Time       `json:"expiresAt"`
-			User      json.RawMessage `json:"user"`
-			Settings  json.RawMessage `json:"settings"`
+			Token        string          `json:"token"`
+			ExpiresAt    time.Time       `json:"expiresAt"`
+			User         json.RawMessage `json:"user"`
+			Organization json.RawMessage `json:"organization"`
 		}
-		if err := a.users.Do(r.Context(), http.MethodPost, upstreamPath, nil, body, &out); err != nil {
+		ctx := svc.WithClientIP(r.Context(), limitKey(a.clientIP(r)))
+		if err := a.users.Do(ctx, http.MethodPost, upstreamPath, nil, body, &out); err != nil {
 			svc.Pass(w, err)
 			return
 		}
+		// Si ya había otra sesión en este navegador, se cierra: la cookie nueva la reemplaza y
+		// después ya no habría cómo cerrarla.
+		if c, err := r.Cookie(CookieName); err == nil && c.Value != "" && c.Value != out.Token {
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			if err := a.users.Do(ctx, http.MethodPost, "/internal/sessions/revoke", nil, map[string]string{"token": c.Value}, nil); err != nil {
+				slog.Warn("gateway: no se pudo cerrar la sesión anterior", "error", err)
+			}
+			cancel()
+		}
 		a.setCookie(w, out.Token, out.ExpiresAt)
-		svc.JSON(w, http.StatusOK, map[string]any{"user": out.User, "settings": out.Settings})
+		svc.JSON(w, http.StatusOK, map[string]any{"user": out.User, "organization": out.Organization})
 	}
 }
 
@@ -252,8 +294,40 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// switchOrganization pasa la sesión de este navegador a otra organización de la persona. La
+// cookie no cambia: la misma sesión queda en la otra organización.
+func (a *App) switchOrganization(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get(ClientHeader) == "" {
+		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Missing client header.")
+		return
+	}
+	c, err := r.Cookie(CookieName)
+	if err != nil || c.Value == "" {
+		svc.Error(w, http.StatusUnauthorized, svc.CodeUnauthorized, "Sign in to continue.")
+		return
+	}
+	var in struct {
+		OrgID string `json:"orgId"`
+	}
+	if !svc.Decode(w, r, &in) {
+		return
+	}
+	var out json.RawMessage
+	if err := a.users.Do(r.Context(), http.MethodPost, "/internal/sessions/switch", nil,
+		map[string]string{"token": c.Value, "orgId": in.OrgID}, &out); err != nil {
+		var call *svc.CallError
+		if errors.As(err, &call) && call.Status == http.StatusUnauthorized {
+			a.clearCookie(w)
+		}
+		svc.Pass(w, err)
+		return
+	}
+	svc.JSON(w, http.StatusOK, out)
+}
+
 // mcp es el servidor MCP para usar Botear desde un harness (Claude, ChatGPT, Gemini y otros).
-// Se entra con un token personal como Bearer, nunca con la cookie: así un sitio no puede usar
+// Se entra con un token personal o, en la nube, con uno de una app conectada por OAuth, como
+// Bearer y nunca con la cookie: así un sitio no puede usar
 // la sesión del navegador. Un pedido de un navegador de otro sitio (Origin distinto) se rechaza.
 func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -268,7 +342,7 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	token = strings.TrimSpace(token)
 	if !strings.EqualFold(scheme, "Bearer") || token == "" {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="Botear"`)
+		w.Header().Set("WWW-Authenticate", a.bearerChallenge(""))
 		svc.Error(w, http.StatusUnauthorized, svc.CodeUnauthorized, "Send a Botear token as Authorization: Bearer <token>. Create one in Botear's settings.")
 		return
 	}
@@ -276,13 +350,26 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	if err := a.users.Do(r.Context(), http.MethodPost, "/internal/tokens/resolve", nil, map[string]string{"token": token}, &id); err != nil {
 		var call *svc.CallError
 		if errors.As(err, &call) && call.Status == http.StatusUnauthorized {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="Botear", error="invalid_token"`)
+			w.Header().Set("WWW-Authenticate", a.bearerChallenge("invalid_token"))
 		}
 		svc.Pass(w, err)
 		return
 	}
 	r.Header.Del("Authorization")
 	a.forward(w, r, "mcp", "/mcp", &id)
+}
+
+// bearerChallenge arma WWW-Authenticate. Con OAuth, dice dónde están los metadatos del recurso:
+// así una app encuentra sola cómo pedir acceso (RFC 9728 §5.1).
+func (a *App) bearerChallenge(errCode string) string {
+	v := `Bearer realm="Botear"`
+	if errCode != "" {
+		v += `, error="` + errCode + `"`
+	}
+	if a.oauthOn() {
+		v += `, resource_metadata="` + a.resourceMetadataURL() + `", scope="` + oauthScope + `"`
+	}
+	return v
 }
 
 // sameOrigin dice si un Origin es el de este mismo Botear.

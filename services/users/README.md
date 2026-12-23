@@ -8,19 +8,21 @@ Botear local es para una sola persona. Los datos del negocio se guardan en la ta
 
 En `BOTEAR_MODE=local`, la primera persona que abre Botear crea su cuenta y el nombre del negocio desde la pantalla de inicio (`POST /v1/setup`). No hace falta correo ni registro abierto. Después, `POST /v1/setup` responde 409.
 
-En `cloud`, el registro todavía no está implementado y `POST /v1/setup` responde 403.
+Este servicio cumple el [contrato de cuentas](../../contracts/accounts/v1.md). La nube usa otro, con registro, equipos y roles: es lo único del backend que cambia entre las dos versiones. Acá, `POST /v1/setup` responde 403 con `BOTEAR_MODE=cloud` y las rutas que solo tiene la nube responden 404.
 
 ## Endpoints
 
 | Endpoint | Para qué |
 |---|---|
 | `GET /v1/setup` | Si falta crear la primera cuenta. |
-| `POST /v1/setup` | Crea la cuenta (`name`, `email`, `password`, `businessName`, `timeZone`) y devuelve una sesión. |
+| `POST /v1/setup` | Crea la cuenta (`name`, `email`, `password`, `organization`, `timeZone`) y devuelve una sesión. |
 | `POST /v1/login` | Inicia sesión con correo y contraseña. |
-| `GET /v1/me` | Usuario y ajustes (`settings`) de la sesión. |
-| `PUT /v1/settings` | Nombre del negocio y zona horaria. |
+| `GET /v1/me` | Usuario y negocio (`organization`) de la sesión. |
+| `PUT /v1/organization` | Nombre del negocio y zona horaria. |
+| `GET /v1/members`, `GET /v1/roles` | La única persona y ningún rol: el de dueño es fijo. La interfaz es la misma que con equipo. |
 | `POST /internal/sessions/resolve` | Lo usa el gateway: convierte un token en identidad. |
 | `POST /internal/sessions/revoke` | Cierra una sesión. |
+| `GET /internal/orgs/{org}/members/{id}` | Lo usa `conversations` al asignar: qué puede hacer esa persona. |
 
 - Contraseñas con PBKDF2-SHA256 (600.000 iteraciones), de la biblioteca estándar.
 - Los tokens de sesión se guardan como hash SHA-256 y duran 30 días.

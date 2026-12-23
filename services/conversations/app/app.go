@@ -41,6 +41,8 @@ type Deps interface {
 	PollingBots(ctx context.Context) ([]RuntimeBot, error)
 	// Flow devuelve la definición del flujo de la organización.
 	Flow(ctx context.Context, orgID, flowID string) (json.RawMessage, error)
+	// Member devuelve lo que puede hacer un miembro de la organización (404 si no es miembro).
+	Member(ctx context.Context, orgID, userID string) (svc.Identity, error)
 }
 
 // App es el servicio conversations.
@@ -91,9 +93,11 @@ func (a *App) Routes(internalToken string) http.Handler {
 	api.HandleFunc("GET /v1/conversations", svc.Authed(a.list))
 	api.HandleFunc("POST /v1/conversations/{id}/take-over", svc.Authed(a.takeOver))
 	api.HandleFunc("POST /v1/conversations/{id}/hand-back", svc.Authed(a.handBack))
+	api.HandleFunc("PUT /v1/conversations/{id}/assignee", svc.Authed(a.assign))
 	api.HandleFunc("POST /v1/conversations/{id}/messages", svc.Authed(a.reply))
 	api.HandleFunc("DELETE /v1/conversations/{id}", svc.Authed(a.delete))
 	api.HandleFunc("DELETE /internal/bots/{botId}", a.deleteBot)
+	api.HandleFunc("POST /internal/orgs/{org}/assignments/release", a.releaseAssignments)
 	protected := svc.RequireInternalToken(internalToken, api)
 
 	root := http.NewServeMux()
@@ -160,8 +164,12 @@ func dbError(w http.ResponseWriter, err error) bool {
 // list devuelve las conversaciones de la organización y sus mensajes, de las más recientes.
 func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	ctx := r.Context()
+	// Solo las de los bots donde puede ver conversaciones: si las ve por defecto, menos los
+	// bots donde no; si no, solo los bots donde sí.
+	byDefault, bots := id.BotsWith("conversations.view")
 	rows, err := a.DB.Query(ctx, `SELECT `+convColumns+` FROM conversations WHERE org_id = $1
-		ORDER BY updated_at DESC, id LIMIT 200`, id.OrgID)
+		AND (($2 AND bot_id <> ALL($3)) OR (NOT $2 AND bot_id = ANY($3)))
+		ORDER BY updated_at DESC, id LIMIT 200`, id.OrgID, byDefault, bots)
 	if dbError(w, err) {
 		return
 	}
@@ -200,12 +208,32 @@ func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	svc.JSON(w, http.StatusOK, map[string]any{"conversations": convs, "messages": msgs})
 }
 
-// Por ahora cualquier miembro atiende conversaciones; solo el dueño las borra.
+// allowedOn busca el bot de la conversación y responde 403 si no tiene el permiso en ese bot.
+func (a *App) allowedOn(w http.ResponseWriter, r *http.Request, id svc.Identity, permission string) (string, bool) {
+	var botID string
+	err := a.DB.QueryRow(r.Context(), `SELECT bot_id FROM conversations WHERE id = $1 AND org_id = $2`, r.PathValue("id"), id.OrgID).Scan(&botID)
+	if dbError(w, err) {
+		return "", false
+	}
+	// Quien no puede verla tampoco se entera de que existe.
+	if !id.CanOnBot("conversations.view", botID) {
+		dbError(w, pgx.ErrNoRows)
+		return "", false
+	}
+	return botID, svc.AllowedOnBot(w, id, permission, botID)
+}
 
+// takeOver: el bot deja de responder. Si quien la toma puede responder y nadie la tiene, queda
+// asignada a él. Si no puede responder y nadie la tiene, queda esperando a alguien que pueda.
 func (a *App) takeOver(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	botID, ok := a.allowedOn(w, r, id, "conversations.edit")
+	if !ok {
+		return
+	}
 	c, err := scanConversation(a.DB.QueryRow(r.Context(), `UPDATE conversations
-		SET handled_by = 'agent', assigned_to = COALESCE(assigned_to, $3), updated_at = now()
-		WHERE id = $1 AND org_id = $2 RETURNING `+convColumns, r.PathValue("id"), id.OrgID, id.UserID))
+		SET handled_by = CASE WHEN $4 OR assigned_to IS NOT NULL THEN 'agent' ELSE 'waiting' END,
+			assigned_to = CASE WHEN $4 THEN COALESCE(assigned_to, $3) ELSE assigned_to END, updated_at = now()
+		WHERE id = $1 AND org_id = $2 RETURNING `+convColumns, r.PathValue("id"), id.OrgID, id.UserID, id.CanOnBot("conversations.create", botID)))
 	if dbError(w, err) {
 		return
 	}
@@ -214,6 +242,9 @@ func (a *App) takeOver(w http.ResponseWriter, r *http.Request, id svc.Identity) 
 
 // handBack: el bot sigue desde el próximo mensaje del contacto.
 func (a *App) handBack(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	if _, ok := a.allowedOn(w, r, id, "conversations.edit"); !ok {
+		return
+	}
 	c, err := scanConversation(a.DB.QueryRow(r.Context(), `UPDATE conversations
 		SET handled_by = 'bot', updated_at = now()
 		WHERE id = $1 AND org_id = $2 RETURNING `+convColumns, r.PathValue("id"), id.OrgID))
@@ -221,6 +252,78 @@ func (a *App) handBack(w http.ResponseWriter, r *http.Request, id svc.Identity) 
 		return
 	}
 	svc.JSON(w, http.StatusOK, c)
+}
+
+// assign asigna la conversación a un miembro que pueda responder en ese bot, o la deja sin
+// asignar con null. Con el bot sigue con el bot; si esperaba a alguien, ahora la atiende quien
+// la tiene; si la atendía una persona y queda sin nadie, vuelve a esperar a alguien.
+func (a *App) assign(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	var req struct {
+		Assignee json.RawMessage `json:"assignee"`
+	}
+	if !svc.Decode(w, r, &req) {
+		return
+	}
+	var assignee *string
+	if req.Assignee == nil || json.Unmarshal(req.Assignee, &assignee) != nil || (assignee != nil && *assignee == "") {
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Choose a member, or null to leave it unassigned.")
+		return
+	}
+	botID, ok := a.allowedOn(w, r, id, "conversations.edit")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	if assignee != nil {
+		if canReply, failed := a.canReply(ctx, w, id.OrgID, *assignee, botID); !canReply {
+			if !failed {
+				svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "That member can't answer conversations on this bot.")
+			}
+			return
+		}
+	}
+	c, err := scanConversation(a.DB.QueryRow(ctx, `UPDATE conversations SET assigned_to = $3,
+			handled_by = CASE
+				WHEN $3::text IS NULL AND handled_by = 'agent' THEN 'waiting'
+				WHEN $3::text IS NOT NULL AND handled_by = 'waiting' THEN 'agent'
+				ELSE handled_by END,
+			updated_at = now()
+		WHERE id = $1 AND org_id = $2 RETURNING `+convColumns, r.PathValue("id"), id.OrgID, assignee))
+	if dbError(w, err) {
+		return
+	}
+	// Si su rol cambió mientras tanto, users pudo soltar las asignaciones antes de esta: se mira de
+	// nuevo y, si ya no puede responder, se deshace. Si users no contesta, queda como está.
+	if assignee != nil {
+		if canReply, failed := a.canReply(ctx, nil, id.OrgID, *assignee, botID); !canReply && !failed {
+			if c, err = scanConversation(a.DB.QueryRow(ctx, `UPDATE conversations
+				SET assigned_to = NULL, handled_by = CASE WHEN handled_by = 'agent' THEN 'waiting' ELSE handled_by END, updated_at = now()
+				WHERE id = $1 AND org_id = $2 AND assigned_to = $3 RETURNING `+convColumns, r.PathValue("id"), id.OrgID, *assignee)); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				dbError(w, err)
+				return
+			}
+			svc.Error(w, http.StatusConflict, svc.CodeConflict, "That member's permissions just changed. Try again.")
+			return
+		}
+	}
+	svc.JSON(w, http.StatusOK, c)
+}
+
+// canReply pregunta a users si ese miembro puede responder en ese bot. Si users falla, responde
+// 502 (con w) y failed: no es un problema de la sesión de quien pidió.
+func (a *App) canReply(ctx context.Context, w http.ResponseWriter, orgID, userID, botID string) (ok, failed bool) {
+	member, err := a.Deps.Member(ctx, orgID, userID)
+	var call *svc.CallError
+	if errors.As(err, &call) && call.Status == http.StatusNotFound {
+		return false, false
+	}
+	if err != nil {
+		if w != nil {
+			svc.Error(w, http.StatusBadGateway, svc.CodeUnavailable, "A Botear service is not available.")
+		}
+		return false, true
+	}
+	return member.OrgID == orgID && member.CanOnBot("conversations.create", botID), false
 }
 
 func (a *App) reply(w http.ResponseWriter, r *http.Request, id svc.Identity) {
@@ -236,6 +339,9 @@ func (a *App) reply(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		return
 	}
 	ctx := r.Context()
+	if _, ok := a.allowedOn(w, r, id, "conversations.create"); !ok {
+		return
+	}
 	var convID, botID, contactID string
 	err := a.DB.QueryRow(ctx, `SELECT id, bot_id, contact_id FROM conversations WHERE id = $1 AND org_id = $2`,
 		r.PathValue("id"), id.OrgID).Scan(&convID, &botID, &contactID)
@@ -248,10 +354,12 @@ func (a *App) reply(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		return
 	}
 	status, sendErr := a.send(ctx, bot, contactID, body, nil)
-	// Quien responde toma la conversación.
-	if _, err := a.DB.Exec(ctx, `UPDATE conversations SET handled_by = 'agent', assigned_to = COALESCE(assigned_to, $2), updated_at = now() WHERE id = $1`, convID, id.UserID); err != nil {
-		dbError(w, err)
-		return
+	// Quien responde toma la conversación. Un mensaje rechazado nunca llegó, así que no cambia quién atiende.
+	if sendErr == nil {
+		if _, err := a.DB.Exec(ctx, `UPDATE conversations SET handled_by = 'agent', assigned_to = COALESCE(assigned_to, $2), updated_at = now() WHERE id = $1`, convID, id.UserID); err != nil {
+			dbError(w, err)
+			return
+		}
 	}
 	m, err := scanMessage(a.DB.QueryRow(ctx, `INSERT INTO messages (id, conversation_id, bot_id, direction, author_kind, author_user_id, body, status, error)
 		VALUES ($1, $2, $3, 'out', 'human', $4, $5, $6, $7) RETURNING `+msgColumns,
@@ -263,8 +371,7 @@ func (a *App) reply(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 }
 
 func (a *App) delete(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	if !id.IsOwner() {
-		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Only the owner can delete conversations.")
+	if _, ok := a.allowedOn(w, r, id, "conversations.delete"); !ok {
 		return
 	}
 	tag, err := a.DB.Exec(r.Context(), `DELETE FROM conversations WHERE id = $1 AND org_id = $2`, r.PathValue("id"), id.OrgID)
@@ -288,4 +395,49 @@ func (a *App) deleteBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// releaseAssignments lo llama users cuando cambian roles o miembros. Una conversación asignada a
+// quien ya no puede responder en ese bot vuelve a esperar a alguien: si no, el contacto queda
+// sin respuesta, porque el bot no contesta y esa persona no puede.
+func (a *App) releaseAssignments(w http.ResponseWriter, r *http.Request) {
+	var in svc.ReplyAccess
+	if !svc.Decode(w, r, &in) {
+		return
+	}
+	if in.Members == nil {
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Send the members.")
+		return
+	}
+	org := r.PathValue("org")
+	ctx := r.Context()
+	rows, err := a.DB.Query(ctx, `SELECT id, bot_id, assigned_to FROM conversations WHERE org_id = $1 AND assigned_to IS NOT NULL`, org)
+	if dbError(w, err) {
+		return
+	}
+	var ids, who []string
+	for rows.Next() {
+		var convID, botID, assignee string
+		if err := rows.Scan(&convID, &botID, &assignee); err != nil {
+			rows.Close()
+			dbError(w, err)
+			return
+		}
+		if !in.CanReply(assignee, botID) {
+			ids, who = append(ids, convID), append(who, assignee)
+		}
+	}
+	rows.Close()
+	if dbError(w, rows.Err()) {
+		return
+	}
+	// Solo si sigue asignada a la misma persona: si alguien la reasignó mientras tanto, queda.
+	tag, err := a.DB.Exec(ctx, `UPDATE conversations c
+		SET assigned_to = NULL, handled_by = CASE WHEN c.handled_by = 'agent' THEN 'waiting' ELSE c.handled_by END, updated_at = now()
+		FROM unnest($1::text[], $2::text[]) AS x(id, who)
+		WHERE c.id = x.id AND c.assigned_to = x.who AND c.org_id = $3`, ids, who, org)
+	if dbError(w, err) {
+		return
+	}
+	svc.JSON(w, http.StatusOK, map[string]int64{"released": tag.RowsAffected()})
 }

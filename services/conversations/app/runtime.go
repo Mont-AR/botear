@@ -290,10 +290,18 @@ func (a *App) RunPoller(ctx context.Context, every time.Duration) {
 	}
 }
 
-// ServiceDeps llama a bots y flows por HTTP.
+// ServiceDeps llama a bots, flows y users por HTTP.
 type ServiceDeps struct {
 	Bots  *svc.Client
 	Flows *svc.Client
+	Users *svc.Client
+}
+
+// Member implementa Deps.
+func (d ServiceDeps) Member(ctx context.Context, orgID, userID string) (svc.Identity, error) {
+	var id svc.Identity
+	err := d.Users.Do(ctx, http.MethodGet, "/internal/orgs/"+url.PathEscape(orgID)+"/members/"+url.PathEscape(userID), nil, nil, &id)
+	return id, err
 }
 
 // Bot implementa Deps.

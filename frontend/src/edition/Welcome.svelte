@@ -5,7 +5,7 @@
   let { mode }: { mode: 'setup' | 'login' | 'offline' } = $props();
 
   let name = $state('');
-  let businessName = $state('');
+  let organization = $state('');
   let email = $state('');
   let password = $state('');
   let busy = $state(false);
@@ -19,7 +19,7 @@
     error = '';
     try {
       if (mode === 'setup') {
-        await auth.setup({ name, businessName, email, password, timeZone });
+        await auth.setup({ name, organization, email, password, timeZone });
       } else {
         await auth.login(email, password);
       }
@@ -53,7 +53,7 @@
           </label>
           <label class="field">
             <span>Business name</span>
-            <input bind:value={businessName} autocomplete="organization" required />
+            <input bind:value={organization} autocomplete="organization" required />
           </label>
         {/if}
         <label class="field">
