@@ -34,6 +34,9 @@ var Providers = []Provider{
 	{ID: "anthropic", Name: "Claude (Anthropic)", DefaultURL: "https://api.anthropic.com", KeyRequired: true, format: "anthropic"},
 	{ID: "openai", Name: "ChatGPT (OpenAI)", DefaultURL: "https://api.openai.com/v1", KeyRequired: true, format: "openai", tokensField: "max_completion_tokens"},
 	{ID: "deepseek", Name: "DeepSeek", DefaultURL: "https://api.deepseek.com", KeyRequired: true, format: "openai", tokensField: "max_tokens"},
+	{ID: "gemini", Name: "Gemini (Google)", DefaultURL: "https://generativelanguage.googleapis.com/v1beta/openai", KeyRequired: true, format: "openai", tokensField: "max_tokens"},
+	{ID: "groq", Name: "Groq", DefaultURL: "https://api.groq.com/openai/v1", KeyRequired: true, format: "openai", tokensField: "max_completion_tokens"},
+	{ID: "openrouter", Name: "OpenRouter", DefaultURL: "https://openrouter.ai/api/v1", KeyRequired: true, format: "openai", tokensField: "max_tokens"},
 	{ID: "lmstudio", Name: "LM Studio (local)", format: "openai", tokensField: "max_tokens"},
 }
 
@@ -222,15 +225,20 @@ func setHeaders(req *http.Request, p Provider, key string) {
 const MaxProviderMessage = 300
 
 // providerMessage saca el mensaje de error que mandan Anthropic y las APIs tipo OpenAI,
-// en una línea, corto y sin la clave.
+// en una línea, corto y sin la clave. Gemini manda el error dentro de una lista.
 func providerMessage(raw []byte, key string) string {
-	var r struct {
+	type failure struct {
 		Error struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
+	var r failure
 	if json.Unmarshal(raw, &r) != nil {
-		return ""
+		var list []failure
+		if json.Unmarshal(raw, &list) != nil || len(list) == 0 {
+			return ""
+		}
+		r = list[0]
 	}
 	msg := strings.Join(strings.Fields(r.Error.Message), " ")
 	if key != "" {
@@ -242,7 +250,16 @@ func providerMessage(raw []byte, key string) string {
 	return msg
 }
 
+// badKey dice si el proveedor rechazó la clave. Gemini contesta 400, no 401, y lo dice en el mensaje.
+func badKey(status int, raw []byte) bool {
+	return status == http.StatusUnauthorized || status == http.StatusForbidden ||
+		(status == http.StatusBadRequest && strings.Contains(strings.ToLower(providerMessage(raw, "")), "valid api key"))
+}
+
 func statusMessage(status int, raw []byte, key string) string {
+	if badKey(status, raw) {
+		return "The provider rejected the API key."
+	}
 	// Un pedido rechazado trae el motivo, por ejemplo una opción que el modelo no acepta.
 	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
 		if msg := providerMessage(raw, key); msg != "" {
@@ -250,8 +267,6 @@ func statusMessage(status int, raw []byte, key string) string {
 		}
 	}
 	switch {
-	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return "The provider rejected the API key."
 	case status == http.StatusNotFound:
 		return "The provider doesn't know this model, or the URL is wrong."
 	case status == http.StatusTooManyRequests:

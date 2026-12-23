@@ -220,10 +220,26 @@ func chatModel(id string) bool {
 	return true
 }
 
+// otherModels son palabras de los modelos de cada proveedor que no conversan, además de las de chatModel.
+var otherModels = map[string][]string{
+	"gemini": {"veo", "lyria", "aqa", "-live"},
+	"groq":   {"guard", "orpheus"},
+}
+
+// openRouterChat dice si un modelo de OpenRouter responde en el chat y admite herramientas, que usa
+// el asistente. Los que solo corren en lotes están en la misma lista. Un dato que falta no lo descarta.
+func openRouterChat(endpoints, parameters []string) bool {
+	chat := len(endpoints) == 0 || slices.ContainsFunc(endpoints, func(e string) bool { return strings.HasSuffix(e, "/chat/completions") })
+	return chat && (len(parameters) == 0 || slices.Contains(parameters, "tools"))
+}
+
 func openAIModels(provider string, raw []byte) ([]Model, error) {
 	var r struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID         string   `json:"id"`
+			Name       string   `json:"name"`
+			Endpoints  []string `json:"endpoints"`
+			Parameters []string `json:"supported_parameters"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil {
@@ -234,7 +250,23 @@ func openAIModels(provider string, raw []byte) ([]Model, error) {
 		if d.ID == "" || !chatModel(d.ID) {
 			continue
 		}
+		if slices.ContainsFunc(otherModels[provider], func(word string) bool { return strings.Contains(d.ID, word) }) {
+			continue
+		}
 		m := Model{ID: d.ID, Name: d.ID, Thinking: []string{}, Efforts: []string{}}
+		switch provider {
+		case "gemini":
+			// La lista los trae como models/gemini-…, y el chat los acepta sin el prefijo.
+			m.ID = strings.TrimPrefix(d.ID, "models/")
+			m.Name = m.ID
+		case "openrouter":
+			if !openRouterChat(d.Endpoints, d.Parameters) {
+				continue
+			}
+			if d.Name != "" {
+				m.Name = d.Name
+			}
+		}
 		if provider == "openai" && reasons(d.ID) {
 			m.Efforts = append(m.Efforts, OpenAIEfforts...)
 		}
@@ -279,7 +311,7 @@ func ListModels(ctx context.Context, out svc.Outbound, p Provider, baseURL, key 
 			return nil, &ProviderError{Message: "The provider didn't answer."}
 		}
 		switch {
-		case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		case badKey(status, raw):
 			return nil, &ProviderError{Status: status, Message: "The provider rejected the API key."}
 		case status == http.StatusNotFound:
 			return nil, &ProviderError{Status: status, Message: "This URL doesn't list models."}

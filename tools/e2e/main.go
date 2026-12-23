@@ -511,6 +511,9 @@ func conectarIA() (claudeID string) {
 		conexiones := []struct{ provider, model, url, effort string }{
 			{"anthropic", "claude-opus-5-5", apisURL + "/anthropic", "medium"},
 			{"deepseek", "deepseek-chat", apisURL + "/openai/v1", ""},
+			{"gemini", "deepseek-chat", apisURL + "/openai/v1", ""},
+			{"groq", "deepseek-chat", apisURL + "/openai/v1", ""},
+			{"openrouter", "deepseek-chat", apisURL + "/openai/v1", ""},
 		}
 		for _, c := range conexiones {
 			// El formulario muestra los modelos que ofrece el proveedor con esa URL y esa clave.
@@ -570,8 +573,8 @@ func conectarIA() (claudeID string) {
 		if err := expect(api("DELETE", "/ai-connections/"+mala.ID, nil), 204, "borrar la conexión"); err != nil {
 			return err
 		}
-		if n := llamadas("/anthropic/v1/messages") + llamadas("/openai/v1/chat/completions"); n != 3 {
-			return fmt.Errorf("los modelos recibieron %d pedidos y se esperaban 3", n)
+		if n := llamadas("/anthropic/v1/messages") + llamadas("/openai/v1/chat/completions"); n != len(conexiones)+1 {
+			return fmt.Errorf("los modelos recibieron %d pedidos y se esperaban %d, uno por conexión y el de la clave mala", n, len(conexiones)+1)
 		}
 		return nil
 	})
@@ -897,8 +900,13 @@ func verificar() {
 				}
 			}
 			api("GET", "/ai-connections", nil).json(&ia)
-			if len(ia.Connections) != 2 || !ia.Connections[0].SecretSet || !ia.Connections[1].SecretSet {
+			if len(ia.Connections) != 5 {
 				return fmt.Errorf("las conexiones a la IA no quedaron guardadas: %+v", ia.Connections)
+			}
+			for _, c := range ia.Connections {
+				if !c.SecretSet {
+					return fmt.Errorf("la conexión a %s perdió la clave", c.Provider)
+				}
 			}
 			return nil
 		})

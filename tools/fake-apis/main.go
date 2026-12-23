@@ -4,7 +4,7 @@
 //	GET /stock   API de ejemplo de un negocio. Pide "Authorization: Bearer <FAKE_API_KEY>".
 //	POST /anthropic/v1/messages  imita la API de Claude. Pide "x-api-key: <FAKE_API_KEY>".
 //	POST /openai/v1/chat/completions  imita las APIs con la forma de OpenAI (ChatGPT,
-//	   DeepSeek, LM Studio). Pide "Authorization: Bearer <FAKE_API_KEY>".
+//	   DeepSeek, Gemini, Groq, OpenRouter, LM Studio). Pide "Authorization: Bearer <FAKE_API_KEY>".
 //	GET /anthropic/v1/models y GET /openai/v1/models  listan los modelos simulados, con la
 //	   misma clave que la respuesta.
 //	GET /test/calls  pedidos que recibió, sin los encabezados ni las claves.

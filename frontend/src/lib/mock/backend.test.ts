@@ -154,6 +154,13 @@ describe('conexiones a la IA', () => {
     expect(code(() => backend.saveAiConnection(OWNER, null, { ...local, baseUrl: 'http://lm.example.com/v1' }))).toBe('invalid');
   });
 
+  it('Gemini, Groq y OpenRouter usan su URL y piden clave', () => {
+    for (const [provider, host] of [['gemini', 'googleapis.com'], ['groq', 'api.groq.com'], ['openrouter', 'openrouter.ai']] as const) {
+      expect(backend.saveAiConnection(OWNER, null, { ...input, provider, model: 'openai/gpt-oss-120b' }).baseUrl).toContain(host);
+      expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, provider, model: 'x', secret: '' }))).toBe('invalid');
+    }
+  });
+
   it('cambiar de URL pide de nuevo la clave', () => {
     const saved = backend.saveAiConnection(OWNER, null, input);
     const moved = { ...input, baseUrl: 'https://proxy.example.com', secret: '' };

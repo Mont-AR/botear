@@ -214,9 +214,23 @@ func toolResult(s string) string {
 	return s
 }
 
-// openAIMessages arma la conversación con la forma de chat completions. DeepSeek pide que el
-// razonamiento de un turno con herramientas vuelva en reasoning_content.
-func openAIMessages(p Provider, system string, messages []ChatMessage) []map[string]any {
+// openAIReplay es lo que un proveedor con la forma de OpenAI pide de vuelta de un turno del modelo.
+type openAIReplay struct {
+	// Reasoning es el razonamiento de DeepSeek en un turno con herramientas.
+	Reasoning string `json:"reasoning_content,omitempty"`
+	// Extra y CallExtra son el extra_content de Gemini, con la firma de su pensamiento: el del
+	// mensaje y el de cada herramienta, por id. Gemini 3 rechaza una herramienta sin su firma.
+	Extra     json.RawMessage            `json:"extra_content,omitempty"`
+	CallExtra map[string]json.RawMessage `json:"call_extra_content,omitempty"`
+	// Details es el razonamiento de OpenRouter en un turno con herramientas. Va firmado por el
+	// modelo que lo escribió (Model), así que no vuelve a otro.
+	Details []json.RawMessage `json:"reasoning_details,omitempty"`
+	Model   string            `json:"model,omitempty"`
+}
+
+// openAIMessages arma la conversación con la forma de chat completions, con lo que cada proveedor
+// pide de vuelta.
+func openAIMessages(p Provider, model, system string, messages []ChatMessage) []map[string]any {
 	var out []map[string]any
 	if system != "" {
 		out = append(out, map[string]any{"role": "system", "content": system})
@@ -228,24 +242,31 @@ func openAIMessages(p Provider, system string, messages []ChatMessage) []map[str
 				out = append(out, map[string]any{"role": "user", "content": m.Content})
 			}
 		case "assistant":
+			var replay openAIReplay
+			if len(m.Raw) > 0 && json.Unmarshal(m.Raw, &replay) != nil {
+				replay = openAIReplay{}
+			}
 			msg := map[string]any{"role": "assistant", "content": m.Content}
 			if len(m.ToolCalls) > 0 {
 				calls := make([]map[string]any, len(m.ToolCalls))
 				for i, c := range m.ToolCalls {
 					calls[i] = map[string]any{"id": c.ID, "type": "function", "function": map[string]any{"name": c.Name, "arguments": string(toolInput(c.Input))}}
+					if extra := replay.CallExtra[c.ID]; p.ID == "gemini" && jsonObject(extra) {
+						calls[i]["extra_content"] = extra
+					}
 				}
 				msg["tool_calls"] = calls
 				if strings.TrimSpace(m.Content) == "" {
 					msg["content"] = nil
 				}
 			}
-			if p.ID == "deepseek" && len(m.Raw) > 0 {
-				var raw struct {
-					Reasoning string `json:"reasoning_content"`
-				}
-				if json.Unmarshal(m.Raw, &raw) == nil && raw.Reasoning != "" {
-					msg["reasoning_content"] = raw.Reasoning
-				}
+			switch {
+			case p.ID == "deepseek" && replay.Reasoning != "":
+				msg["reasoning_content"] = replay.Reasoning
+			case p.ID == "gemini" && jsonObject(replay.Extra):
+				msg["extra_content"] = replay.Extra
+			case p.ID == "openrouter" && len(replay.Details) > 0 && replay.Model == model:
+				msg["reasoning_details"] = replay.Details
 			}
 			if msg["content"] == "" && len(m.ToolCalls) == 0 {
 				continue
@@ -281,7 +302,7 @@ func Chat(ctx context.Context, out svc.Outbound, p Provider, baseURL, model, key
 		}
 	default:
 		path = "/chat/completions"
-		body = map[string]any{"model": model, "messages": openAIMessages(p, in.System, in.Messages), p.tokensField: maxTokens}
+		body = map[string]any{"model": model, "messages": openAIMessages(p, model, in.System, in.Messages), p.tokensField: maxTokens}
 		if opts.Effort != "" {
 			body["reasoning_effort"] = opts.Effort
 		}
@@ -301,7 +322,7 @@ func Chat(ctx context.Context, out svc.Outbound, p Provider, baseURL, model, key
 	if p.format == "anthropic" {
 		answer, err = anthropicChat(resp)
 	} else {
-		answer, err = openAIChat(p, resp)
+		answer, err = openAIChat(p, model, resp)
 	}
 	if err != nil {
 		return ChatAnswer{}, err
@@ -359,14 +380,17 @@ func anthropicChat(raw []byte) (ChatAnswer, error) {
 	return out, nil
 }
 
-func openAIChat(p Provider, raw []byte) (ChatAnswer, error) {
+func openAIChat(p Provider, model string, raw []byte) (ChatAnswer, error) {
 	var r struct {
 		Choices []struct {
 			Message struct {
-				Content   *string `json:"content"`
-				Reasoning string  `json:"reasoning_content"`
+				Content   *string           `json:"content"`
+				Reasoning string            `json:"reasoning_content"`
+				Details   []json.RawMessage `json:"reasoning_details"`
+				Extra     json.RawMessage   `json:"extra_content"`
 				ToolCalls []struct {
-					ID       string `json:"id"`
+					ID       string          `json:"id"`
+					Extra    json.RawMessage `json:"extra_content"`
 					Function struct {
 						Name      string `json:"name"`
 						Arguments string `json:"arguments"`
@@ -384,6 +408,7 @@ func openAIChat(p Provider, raw []byte) (ChatAnswer, error) {
 	if choice.Message.Content != nil {
 		out.Text = strings.TrimSpace(stripThinking(*choice.Message.Content))
 	}
+	callExtra := map[string]json.RawMessage{}
 	for i, c := range choice.Message.ToolCalls {
 		id := c.ID
 		if !validToolID(id) {
@@ -400,9 +425,21 @@ func openAIChat(p Provider, raw []byte) (ChatAnswer, error) {
 			call.Input, call.Invalid = json.RawMessage(`{}`), true
 		}
 		out.ToolCalls = append(out.ToolCalls, call)
+		if jsonObject(c.Extra) {
+			callExtra[id] = c.Extra
+		}
 	}
-	if p.ID == "deepseek" && choice.Message.Reasoning != "" && len(out.ToolCalls) > 0 {
-		out.Raw, _ = json.Marshal(map[string]string{"reasoning_content": choice.Message.Reasoning})
+	switch {
+	case p.ID == "deepseek" && choice.Message.Reasoning != "" && len(out.ToolCalls) > 0:
+		out.Raw, _ = json.Marshal(openAIReplay{Reasoning: choice.Message.Reasoning})
+	case p.ID == "gemini" && (jsonObject(choice.Message.Extra) || len(callExtra) > 0):
+		replay := openAIReplay{CallExtra: callExtra}
+		if jsonObject(choice.Message.Extra) {
+			replay.Extra = choice.Message.Extra
+		}
+		out.Raw, _ = json.Marshal(replay)
+	case p.ID == "openrouter" && len(choice.Message.Details) > 0 && len(out.ToolCalls) > 0:
+		out.Raw, _ = json.Marshal(openAIReplay{Details: choice.Message.Details, Model: model})
 	}
 	return out, nil
 }

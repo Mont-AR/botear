@@ -9,13 +9,16 @@ Conexiones de cada organización a un modelo de IA, y las llamadas a ese modelo.
 | Claude (Anthropic) | `anthropic` | `https://api.anthropic.com` | Obligatoria (`x-api-key`) |
 | ChatGPT (OpenAI) | `openai` | `https://api.openai.com/v1` | Obligatoria (Bearer) |
 | DeepSeek | `deepseek` | `https://api.deepseek.com` | Obligatoria (Bearer) |
+| Gemini (Google) | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | Obligatoria (Bearer) |
+| Groq | `groq` | `https://api.groq.com/openai/v1` | Obligatoria (Bearer) |
+| OpenRouter | `openrouter` | `https://openrouter.ai/api/v1` | Obligatoria (Bearer) |
 | LM Studio (local) | `lmstudio` | Ninguna: hay que cargarla, por ejemplo `http://host.docker.internal:1234/v1` | Opcional |
 
 Claude usa `POST {url}/v1/messages` con `anthropic-version: 2026-10-21`. Los demás usan `POST {url}/chat/completions`, con la forma de OpenAI. Solo se lee el texto de la respuesta; el razonamiento entre `<think>` y `</think>` que devuelven algunos modelos locales se descarta.
 
 ## Modelos y opciones avanzadas
 
-- `POST /v1/ai-connections/models` lista los modelos del proveedor: Claude con `GET {url}/v1/models` (la Models API, que dice qué admite cada modelo) y los demás con `GET {url}/models`, sin los modelos de imágenes, audio y embeddings.
+- `POST /v1/ai-connections/models` lista los modelos del proveedor: Claude con `GET {url}/v1/models` (la Models API, que dice qué admite cada modelo) y los demás con `GET {url}/models`, sin los modelos de imágenes, audio y embeddings. De OpenRouter se listan solo los que responden en el chat y admiten herramientas; su lista no revisa la clave, así que una clave mala recién se ve en la prueba.
 - Cada conexión guarda `maxTokens` (256 a 16.000; 0 es automático), `thinking` (solo Claude: `adaptive`, `enabled` u `off`; vacío es lo que haga el modelo) y `effort` (Claude: `low` a `max`; OpenAI, solo en modelos que razonan: `low`, `medium` o `high`). Un PUT reemplaza la conexión entera: si no trae las opciones, quedan en 0 y vacías.
 - Con Claude, `thinking` va como `{type: adaptive}`, `{type: enabled, budget_tokens}` (la mitad del máximo, al menos 1.024; pide al menos 2.048 tokens) o apagado (`disabled`, o `between_tools` en Sonnet 5.5). Fable, Mythos y Opus 5.5 no se pueden apagar. El esfuerzo va en `output_config.effort`. Con OpenAI, en `reasoning_effort`.
 - `maxTokens` de la conexión reemplaza el que pide quien llama, también en la prueba y en el asistente que arma flujos: puede ser el límite del modelo. El nombre del modelo se reconoce aunque traiga el prefijo de una pasarela (`us.anthropic.claude-…`). Si es automático y el modelo puede pensar, el tope es al menos 4.096, para que no gaste todo pensando. Cuentan como que piensan: Claude cuando se le pide o cuando el modelo piensa por defecto (todos salvo las familias 4 y anteriores de Claude, así que uno nuevo o uno que no se reconoce cuenta), los modelos de OpenAI que razonan, `deepseek-reasoner` y LM Studio, porque no se sabe qué modelo tiene cargado.
@@ -55,7 +58,7 @@ La barra lateral del asistente (en `frontend/src/lib/assistant/`) corre el ciclo
 
 - `messages` es la conversación completa, que solo crece al final: `user` con `content`; `assistant` con `content`, `toolCalls` y `raw` tal como vinieron; `tool` con `toolCallId`, `content` e `isError`.
 - `tools` son hasta 32 herramientas `{name, description, parameters}`, con `parameters` como JSON Schema de objeto.
-- Claude recibe `tool_use` y `tool_result`; ChatGPT, DeepSeek y LM Studio, `tools` de tipo `function` y mensajes `tool`. `raw` devuelve tal cual el pensamiento de Claude y el `reasoning_content` de DeepSeek, que esos modelos piden de vuelta.
+- Claude recibe `tool_use` y `tool_result`; los demás, `tools` de tipo `function` y mensajes `tool`. `raw` devuelve tal cual el pensamiento de Claude y el `reasoning_content` de DeepSeek, el `extra_content` de Gemini (la firma de cada herramienta) y el `reasoning_details` de OpenRouter, que esos modelos piden de vuelta.
 - Hasta 400 mensajes y 4096 tokens de salida por turno. Si el modelo se corta en medio de una herramienta, o se niega a contestar, devuelve 502 con un mensaje claro.
 
 ## Variables
