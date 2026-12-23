@@ -253,6 +253,35 @@ func crear() {
 		}
 		return nil
 	})
+	criterio("Pausar el bot: los mensajes se guardan sin responder, y al reanudarlo solo responde los nuevos", func() error {
+		estado := func(s string) error {
+			return expect(api("PUT", "/bots/"+botID+"/status", map[string]string{"status": s}), 200, "pasar el bot a "+s)
+		}
+		if err := estado("paused"); err != nil {
+			return err
+		}
+		antes := len(enviados())
+		if r := do("POST", telegram+"/test/messages", map[string]any{"chatId": 555, "name": "Ana", "username": "ana_prueba", "text": "mensaje en pausa"}); r.Code != 201 {
+			return fmt.Errorf("no se pudo simular el mensaje: %d", r.Code)
+		}
+		if err := esperar(500*time.Millisecond, 15*time.Second, func() error {
+			if !strings.Contains(string(api("GET", "/conversations", nil).Body), "mensaje en pausa") {
+				return fmt.Errorf("el mensaje no se guardó con el bot pausado")
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := estado("active"); err != nil {
+			return err
+		}
+		// Dos consultas de margen: si fuera a responder el mensaje viejo, lo haría acá.
+		time.Sleep(5 * time.Second)
+		if n := len(enviados()) - antes; n != 0 {
+			return fmt.Errorf("respondió %d veces a un mensaje que llegó en pausa", n)
+		}
+		return escribir(555, "hola", "")
+	})
 	conectarAPI(botID, flowID)
 	aiID := conectarIA()
 	pasoIA(botID, flowID, aiID)

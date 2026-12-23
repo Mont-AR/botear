@@ -521,11 +521,12 @@ func (a *App) internalGet(w http.ResponseWriter, r *http.Request) {
 	svc.JSON(w, http.StatusOK, rt)
 }
 
-// internalList devuelve los bots activos y conectados. Con ?mode=polling, solo los que se consultan.
+// internalList devuelve los bots conectados. Con ?mode=polling, solo los que se consultan.
+// Incluye los pausados (active = false): sus mensajes se guardan aunque no se respondan.
 func (a *App) internalList(w http.ResponseWriter, r *http.Request) {
 	mode := r.URL.Query().Get("mode")
 	rows, err := a.DB.Query(r.Context(), `SELECT `+columns+` FROM bots
-		WHERE status = 'active' AND conn_status = 'connected' AND ($1 = '' OR conn_mode = $1) ORDER BY id`, mode)
+		WHERE conn_status = 'connected' AND ($1 = '' OR conn_mode = $1) ORDER BY id`, mode)
 	if dbError(w, err) {
 		return
 	}

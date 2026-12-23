@@ -39,7 +39,7 @@ El formulario de conexión sale del manifiesto de cada conector (`GET /v1/servic
 | `PUT /v1/bots/{id}/status` | `active` o `paused`. |
 | `DELETE /v1/bots/{id}` | Borra el bot y avisa a `conversations`. |
 | `GET /internal/orgs/{org}/flows/{id}/usage` | Para `flows`: cuántos bots usan un flujo. |
-| `GET /internal/bots?mode=polling` | Para `conversations`: bots activos y conectados, con su configuración. |
+| `GET /internal/bots?mode=polling` | Para `conversations`: bots conectados, con su configuración. Incluye los pausados, para guardar sus mensajes. |
 | `GET /internal/bots/{id}` | Para `conversations`: un bot con su configuración. |
 
 Por ahora solo el dueño crea, edita, conecta, pausa y borra bots; cualquier miembro los ve.

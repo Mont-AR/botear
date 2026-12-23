@@ -209,10 +209,10 @@ func TestAsociarATelegram(t *testing.T) {
 	if len(polling.Bots) != 1 {
 		t.Fatalf("bots con webhook: %+v", polling)
 	}
-	// Pausado, deja de atenderse.
+	// Pausado, conversations lo sigue recibiendo para guardar los mensajes, pero no le responde a nadie.
 	h.do("PUT", "/v1/bots/"+b.ID+"/status", owner, map[string]string{"status": "paused"}, &b)
 	h.do("GET", "/internal/bots", nil, nil, &polling)
-	if b.Status != "paused" || len(polling.Bots) != 0 {
+	if b.Status != "paused" || len(polling.Bots) != 1 || polling.Bots[0].Active {
 		t.Fatalf("pausado: %+v %+v", b, polling)
 	}
 }
