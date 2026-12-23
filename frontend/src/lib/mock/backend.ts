@@ -38,7 +38,7 @@ import type { FlowImport } from '../flowFile';
 import { normalizeDefinition } from '../flow';
 import { createSeed, DEMO_API_HOST, DEMO_OPENAPI, type MockDb } from './seed';
 
-const STORAGE_KEY = 'botear-demo-v11';
+const STORAGE_KEY = 'botear-demo-v12';
 
 import { ApiError, FLOW_CHANGED } from '../errors';
 

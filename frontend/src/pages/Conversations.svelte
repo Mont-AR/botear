@@ -200,7 +200,7 @@
           <a class="back" href={`#/bots/${botId}/conversations`} aria-label="Back to the list">←</a>
           <div class="who">
             <h2>{current.contactName}</h2>
-            <p>{bot.service === 'meta' ? `+${current.contact}` : current.contact} · {bot.name}</p>
+            <p>{bot.service === 'whatsapp' && /^\d+$/.test(current.contact) ? `+${current.contact}` : current.contact} · {bot.name}</p>
           </div>
           <span class="badge {stateOf(current).tone} head-state">{stateOf(current).label}</span>
           {#if current.handledBy === 'bot'}

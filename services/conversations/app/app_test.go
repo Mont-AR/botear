@@ -94,11 +94,19 @@ func (f *fakeConnector) server(t *testing.T) *httptest.Server {
 		var req struct {
 			Config  map[string]string `json:"config"`
 			Request struct {
+				Method  string            `json:"method"`
+				Query   map[string]string `json:"query"`
 				Headers map[string]string `json:"headers"`
 				Body    string            `json:"body"`
 			} `json:"request"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Request.Method == "GET" && req.Request.Query["hub.verify_token"] == req.Config["webhookSecret"] {
+			// Los eventos de una verificación no se atienden.
+			svc.JSON(w, 200, map[string]any{"events": []Event{event("v1", "9", "hola")},
+				"respond": map[string]any{"status": 200, "contentType": "text/plain", "body": req.Request.Query["hub.challenge"]}})
+			return
+		}
 		if req.Request.Headers["X-Secret"] != req.Config["webhookSecret"] {
 			svc.JSON(w, 401, map[string]any{"error": map[string]any{"code": "invalid_signature", "message": "no"}})
 			return
@@ -379,5 +387,35 @@ func TestFlujoBorrado(t *testing.T) {
 	h.app.PollOnce(context.Background())
 	if len(h.conn.sent) != 0 || h.conn.cursors[1] != "1" {
 		t.Fatalf("flujo borrado: %+v %v", h.conn.sent, h.conn.cursors)
+	}
+}
+
+// Meta verifica la URL con un GET mientras se prueba la conexión: el bot todavía no está conectado.
+func TestVerificarWebhook(t *testing.T) {
+	h := newHarness(t, "")
+	bot := h.deps.bots["b1"]
+	bot.Connected = false
+	h.deps.bots["b1"] = bot
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		return rec
+	}
+	rec := get("/webhooks/b1?hub.mode=subscribe&hub.verify_token=s3cret&hub.challenge=1158")
+	if rec.Code != 200 || rec.Body.String() != "1158" || rec.Header().Get("Content-Type") != "text/plain" {
+		t.Fatalf("verificación: %d %q %v", rec.Code, rec.Body, rec.Header())
+	}
+	if len(h.conn.sent) != 0 {
+		t.Fatalf("una verificación atendió mensajes: %+v", h.conn.sent)
+	}
+	if rec := get("/webhooks/b1?hub.verify_token=otro&hub.challenge=1158"); rec.Code != 401 || rec.Body.String() == "1158" {
+		t.Fatalf("token equivocado: %d %q", rec.Code, rec.Body)
+	}
+	if rec := get("/webhooks/nope"); rec.Code != 404 {
+		t.Fatalf("bot desconocido: %d", rec.Code)
+	}
+	// Sin conectar, los mensajes se siguen rechazando.
+	if code := h.do("POST", "/webhooks/b1", nil, map[string]string{"X-Secret": "s3cret"}, map[string]any{}, nil); code != 404 {
+		t.Fatalf("mensaje a un bot sin conectar: %d", code)
 	}
 }

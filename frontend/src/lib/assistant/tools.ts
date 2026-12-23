@@ -126,7 +126,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'create_bot',
     description:
-      'Creates a bot that answers with one of the flows. It starts without a channel: the person connects it themselves in the bot settings (the Telegram token is never typed in this chat).',
+      'Creates a bot that answers with one of the flows. It starts without a channel: the person connects it themselves in the bot settings (the channel token is never typed in this chat).',
     parameters: obj(
       { name: str('Bot name.'), flowId: str('The flow it uses.'), service: { type: 'string', enum: SERVICE_IDS } },
       ['name', 'flowId', 'service'],

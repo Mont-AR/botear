@@ -18,6 +18,7 @@ Los pasos de API todavía no llaman a la API real: salen por su salida de error.
 | Endpoint | Para qué |
 |---|---|
 | `POST /webhooks/{botId}` | Público (a través del gateway). Lo valida el conector. |
+| `GET /webhooks/{botId}` | Público. Verificación de la URL, que valida y contesta el conector. |
 | `GET /v1/conversations` | `{conversations, messages}` de la organización. |
 | `POST /v1/conversations/{id}/take-over` | Una persona atiende. |
 | `POST /v1/conversations/{id}/hand-back` | El bot sigue desde el próximo mensaje. |

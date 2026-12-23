@@ -10,10 +10,10 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 | Carpeta | Contenido |
 |---|---|
 | `frontend/` | Interfaz en Svelte 5. Con `VITE_API_MODE=real` usa la API de los servicios; sin esa variable es una demo con backend simulado. |
-| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `gateway` (puerta de entrada: frontend, API y webhooks), `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes), `integrations` (conexiones a APIs externas), `ai` (conexiones a modelos de IA), `mcp` (servidor MCP para usar Botear desde un harness) y `connector-telegram` (primer canal). |
+| `services/` | Servicios en Go. Un módulo (`go.mod`) por servicio, en `services/<nombre>/`. Hoy: `gateway` (puerta de entrada: frontend, API y webhooks), `engine` (motor de flujos), `users` (cuentas y sesiones), `flows` (flujos guardados), `bots` (bots y su conexión a un canal), `conversations` (recibe y responde mensajes), `integrations` (conexiones a APIs externas), `ai` (conexiones a modelos de IA), `mcp` (servidor MCP para usar Botear desde un harness) `connector-telegram` y `connector-whatsapp` (canales). |
 | `contracts/` | Contratos entre servicios: formato de flujo (`flow/v1.md`), API del motor y contrato de canales para plugins (`channel/v1.md`). |
 | `deploy/` | Archivos de despliegue local, como `docker-compose.yml`. |
-| `tools/` | Herramientas de prueba: `fake-telegram` (Telegram simulado), `fake-apis` (APIs externas simuladas) y `e2e` (prueba de punta a punta). |
+| `tools/` | Herramientas de prueba: `fake-telegram` y `fake-whatsapp` (canales simulados), `fake-apis` (APIs externas simuladas) y `e2e` (prueba de punta a punta). |
 | `docs/` | Documentación del producto (`PRD.md`). |
 
 ## Cómo levantarlo
@@ -49,6 +49,20 @@ No hace falta una dirección pública: sin `BOTEAR_PUBLIC_URL`, Botear le pregun
 6. Escribile al bot desde Telegram. Responde con el flujo, y la charla aparece en **Conversations**.
 
 El token queda cifrado en tu base local (`BOTEAR_SECRET_KEY` en `.env`) y la interfaz nunca lo vuelve a mostrar. Si querés usar webhook en vez de consultas, poné en `BOTEAR_PUBLIC_URL` una dirección https que llegue a tu puerto 8080 y volvé a probar la conexión.
+
+## Conectar un número de WhatsApp
+
+WhatsApp solo entrega mensajes a una dirección pública con HTTPS, así que en tu computadora hace falta un túnel al puerto 8080. Necesitás una app de Meta con WhatsApp y un número (sirve el de prueba).
+
+1. Poné la dirección pública en `BOTEAR_PUBLIC_URL`, en `.env`, y corré `make up`. Los bots de Telegram ya conectados siguen como estaban hasta que vuelvas a probar su conexión.
+2. En **Bots**, tocá **Create bot** y elegí **WhatsApp (Meta)**.
+3. En la configuración del bot, cargá el **Phone number ID** y el **WhatsApp Business Account ID** (en tu app de Meta, WhatsApp > API Setup), un **Access token** permanente de un usuario del sistema con los permisos `whatsapp_business_messaging` y `whatsapp_business_management`, y el **App secret** (App settings > Basic). Tocá **Save connection**.
+4. En la app de Meta, en WhatsApp > Configuration, suscribite al campo **messages**. Si la app todavía no tiene una URL de webhook, usá la que muestra Botear con su **Verify token**.
+5. Tocá **Test connection** y escribile al número.
+
+**Un número lo atiende un solo sistema.** Al probar la conexión, Botear redirige a su dirección los mensajes de ese número, sin cambiar la URL de la app ni la de otros números. Si otro bot lo atendía, deja de recibirlos. Para devolverlo, mandá `POST /{phone-number-id}` a la Graph API con `{"webhook_configuration": {"override_callback_uri": ""}}`; borrar el bot en Botear no lo hace.
+
+Pasadas 24 horas del último mensaje del contacto, WhatsApp solo acepta templates, que Botear todavía no envía.
 
 ## Conectar una API externa
 
