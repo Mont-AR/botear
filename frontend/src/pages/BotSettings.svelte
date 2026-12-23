@@ -29,8 +29,8 @@
         field.secret ? !!secrets[field.id]?.trim() : (values[field.id] ?? '') !== (bot.connection.values[field.id] ?? ''),
       ),
   );
-  const webhookUrl = $derived(service ? `${location.origin}${service.webhookPath(botId)}` : '');
-  const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const webhookUrl = $derived(bot?.connection.webhookUrl || (service ? `${location.origin}${service.webhookPath(botId)}` : ''));
+  const isLocal = $derived(!!webhookUrl && ['localhost', '127.0.0.1'].includes(new URL(webhookUrl).hostname));
   const connection = $derived(bot ? CONNECTION_LABELS[bot.connection.status] : null);
   const receivingLabel = $derived.by(() => {
     const mode = bot?.connection.mode;
@@ -194,7 +194,7 @@
         </div>
       </div>
       {#if isLocal}
-        <p class="notice warn after">{service.provider} can't reach localhost. Publish this instance or use a tunnel, then use that public HTTPS address.</p>
+        <p class="notice warn after">{service.provider} can't reach localhost. Publish this instance or use a tunnel, and set its public HTTPS address in <code>BOTEAR_PUBLIC_URL</code>.</p>
       {/if}
     </section>
     {/if}

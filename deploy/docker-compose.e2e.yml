@@ -17,6 +17,17 @@ services:
     environment:
       FAKE_TELEGRAM_TOKEN: 123456:TEST-TOKEN
 
+  connector-whatsapp:
+    environment:
+      WHATSAPP_API_URL: http://fake-whatsapp:8092
+    depends_on: [fake-whatsapp]
+
+  fake-whatsapp:
+    build: { context: ../tools/fake-whatsapp }
+    environment:
+      # La URL pública es inventada: los webhooks van al gateway de esta prueba.
+      WEBHOOK_BASE: http://gateway:8080
+
   fake-apis:
     build: { context: ../tools/fake-apis }
     environment:
@@ -29,5 +40,6 @@ services:
       GATEWAY_URL: http://gateway:8080
       TELEGRAM_URL: http://fake-telegram:8090
       TELEGRAM_TOKEN: 123456:TEST-TOKEN
+      WHATSAPP_URL: http://fake-whatsapp:8092
       FAKE_APIS_URL: http://fake-apis:8091
       FAKE_API_KEY: test-api-key

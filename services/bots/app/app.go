@@ -43,8 +43,10 @@ type Connection struct {
 	Values       map[string]string `json:"values"`
 	Address      *string           `json:"address"`
 	WebhookToken string            `json:"webhookToken"`
-	SecretsSet   []string          `json:"secretsSet"`
-	Status       string            `json:"status"`
+	// WebhookURL es la URL pública para el servicio. Vacía si esta instalación no tiene una.
+	WebhookURL string   `json:"webhookUrl"`
+	SecretsSet []string `json:"secretsSet"`
+	Status     string   `json:"status"`
 	// Mode es webhook o polling después de probar la conexión.
 	Mode *string `json:"mode"`
 }
@@ -98,10 +100,11 @@ func scanBot(row pgx.Row) (Bot, error) {
 	return b, err
 }
 
-// forViewer esconde el token del webhook a quien no es dueño.
-func forViewer(b Bot, id svc.Identity) Bot {
+// view completa la URL del webhook, y la esconde junto con su token a quien no es dueño.
+func (a *App) view(b Bot, id svc.Identity) Bot {
+	b.Connection.WebhookURL = a.webhookURL(b.ID)
 	if !id.IsOwner() {
-		b.Connection.WebhookToken = ""
+		b.Connection.WebhookToken, b.Connection.WebhookURL = "", ""
 	}
 	return b
 }
@@ -180,7 +183,7 @@ func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		if dbError(w, err) {
 			return
 		}
-		bots = append(bots, forViewer(b, id))
+		bots = append(bots, a.view(b, id))
 	}
 	if dbError(w, rows.Err()) {
 		return
@@ -193,7 +196,7 @@ func (a *App) get(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusOK, forViewer(b, id))
+	svc.JSON(w, http.StatusOK, a.view(b, id))
 }
 
 func (a *App) create(w http.ResponseWriter, r *http.Request, id svc.Identity) {
@@ -225,7 +228,7 @@ func (a *App) create(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusCreated, b)
+	svc.JSON(w, http.StatusCreated, a.view(b, id))
 }
 
 func (a *App) update(w http.ResponseWriter, r *http.Request, id svc.Identity) {
@@ -252,7 +255,7 @@ func (a *App) update(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusOK, b)
+	svc.JSON(w, http.StatusOK, a.view(b, id))
 }
 
 // saveConnection guarda lo que carga el usuario. Un secreto vacío conserva el anterior.
@@ -334,7 +337,7 @@ func (a *App) saveConnection(w http.ResponseWriter, r *http.Request, id svc.Iden
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusOK, b)
+	svc.JSON(w, http.StatusOK, a.view(b, id))
 }
 
 // config arma lo que se le manda al conector: valores, secretos y campos generados.
@@ -423,7 +426,7 @@ func (a *App) testConnection(w http.ResponseWriter, r *http.Request, id svc.Iden
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusOK, b)
+	svc.JSON(w, http.StatusOK, a.view(b, id))
 }
 
 func (a *App) setStatus(w http.ResponseWriter, r *http.Request, id svc.Identity) {
@@ -445,7 +448,7 @@ func (a *App) setStatus(w http.ResponseWriter, r *http.Request, id svc.Identity)
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusOK, b)
+	svc.JSON(w, http.StatusOK, a.view(b, id))
 }
 
 func (a *App) delete(w http.ResponseWriter, r *http.Request, id svc.Identity) {

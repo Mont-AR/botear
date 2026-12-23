@@ -9,8 +9,8 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 ## Estado actual
 
 - `frontend/` (Svelte 5, Svelte Flow) tiene dos modos: demo con backend simulado (`frontend/src/lib/mock/`) y API real con `VITE_API_MODE=real` (`frontend/src/lib/realApi.ts`).
-- Servicios Go: `services/gateway` (puerta de entrada: frontend, `/api` con cookie de sesión y `/webhooks`), `services/engine` (valida y ejecuta flujos, sin estado), `services/users` (cuentas y sesiones), `services/flows` (flujos guardados), `services/bots` (bots y su conexión a un canal), `services/conversations` (recibe y responde mensajes), `services/integrations` (conexiones a APIs externas, con el secreto cifrado), `services/ai` (conexiones a Claude, ChatGPT, DeepSeek o LM Studio, con la clave cifrada), `services/mcp` (servidor MCP en modo código: corre el JavaScript del harness en un sandbox, sin base propia) y `services/connector-telegram` (primer canal). Cada servicio con base tiene su propio schema en PostgreSQL. Se construyen por fases (PRD, sección 8).
-- Prueba de punta a punta: `make e2e` (Docker, con `tools/fake-telegram` en lugar de Telegram y `tools/e2e` como recorrido). Córrela si tocas un servicio o el contrato de canales.
+- Servicios Go: `services/gateway` (puerta de entrada: frontend, `/api` con cookie de sesión y `/webhooks`), `services/engine` (valida y ejecuta flujos, sin estado), `services/users` (cuentas y sesiones), `services/flows` (flujos guardados), `services/bots` (bots y su conexión a un canal), `services/conversations` (recibe y responde mensajes), `services/integrations` (conexiones a APIs externas, con el secreto cifrado), `services/ai` (conexiones a Claude, ChatGPT, DeepSeek o LM Studio, con la clave cifrada), `services/mcp` (servidor MCP en modo código: corre el JavaScript del harness en un sandbox, sin base propia) `services/connector-telegram` (primer canal) y `services/connector-whatsapp` (Cloud API de Meta). Cada servicio con base tiene su propio schema en PostgreSQL. Se construyen por fases (PRD, sección 8).
+- Prueba de punta a punta: `make e2e` (Docker, con `tools/fake-telegram` y `tools/fake-whatsapp` en lugar de los canales y `tools/e2e` como recorrido). Córrela si tocas un servicio o el contrato de canales.
 - Formato de flujo: `contracts/flow/v1.md`. Contrato de canales (plugins): `contracts/channel/v1.md`.
 
 ## Arquitectura objetivo
@@ -18,7 +18,7 @@ Plataforma pública y autoalojada para crear flujos deterministas (grafos de con
 - Servicios independientes en **Go**, cada uno con su módulo y su propio schema de PostgreSQL (Supabase local en Docker).
 - Un servicio nunca lee ni escribe el schema de otro, y no hay claves foráneas entre schemas. Se referencian por id.
 - Los servicios hablan por HTTP con contratos OpenAPI en `contracts/`.
-- Los conectores de mensajería (`connector-telegram`, luego `connector-whatsapp`) no conocen flujos, bots ni usuarios.
+- Los conectores de mensajería (`connector-telegram`, `connector-whatsapp`) no conocen flujos, bots ni usuarios.
 - Autenticación con Supabase Auth según el PRD. Hoy la instalación local usa PostgreSQL 16 sin Supabase y `users` maneja credenciales (PBKDF2) y sesiones propias; queda por decidir si se pasa a Supabase. Toda tabla de negocio lleva `org_id` y toda consulta filtra por él.
 - Los modos `local` y `cloud` se eligen por configuración (`BOTEAR_MODE`), no por código distinto.
 

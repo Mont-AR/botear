@@ -191,6 +191,13 @@ func TestAsociarATelegram(t *testing.T) {
 	// Con URL pública, el conector configura el webhook.
 	h.app.PublicURL = "https://botear.example.com"
 	h.do("POST", "/v1/bots/"+b.ID+"/connection/test", owner, nil, &b)
+	if b.Connection.WebhookURL != "https://botear.example.com/webhooks/"+b.ID {
+		t.Fatalf("URL del webhook: %+v", b.Connection)
+	}
+	var seen Bot
+	if h.do("GET", "/v1/bots/"+b.ID, agent, nil, &seen); seen.Connection.WebhookURL != "" || seen.Connection.WebhookToken != "" {
+		t.Fatalf("un agente ve los datos del webhook: %+v", seen.Connection)
+	}
 	if *b.Connection.Mode != "webhook" || h.conn.connects[1]["webhookUrl"] != "https://botear.example.com/webhooks/"+b.ID {
 		t.Fatalf("webhook: %+v", h.conn.connects[1])
 	}

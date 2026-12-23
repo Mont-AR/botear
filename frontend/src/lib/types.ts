@@ -131,7 +131,7 @@ export interface FlowAssistantResult {
 
 export type BotStatus = 'active' | 'paused';
 /** Los datos de cada servicio están en `services.ts`. */
-export type ServiceId = 'meta' | 'telegram';
+export type ServiceId = 'whatsapp' | 'telegram';
 
 /** Forma de una respuesta. Se guarda la forma, nunca los datos del ejemplo. */
 export type ApiSchema =
@@ -270,6 +270,8 @@ export interface BotConnection {
   address: string | null;
   /** Lo genera Botear al crear el bot, y se copia en el servicio al configurar el webhook. */
   webhookToken: string;
+  /** URL pública del webhook. Vacía o ausente si la instalación no tiene una. Solo con la API real. */
+  webhookUrl?: string;
   /** Qué secretos están cargados. La API nunca devuelve su valor. */
   secretsSet: string[];
   status: 'not_configured' | 'untested' | 'connected';

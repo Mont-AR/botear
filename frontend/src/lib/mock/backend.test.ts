@@ -24,13 +24,13 @@ describe('conexión del bot', () => {
   const bot = () => backend.snapshot(OWNER).bots.find((item) => item.id === 'b-support')!;
 
   it('un bot nuevo arranca sin conectar y con su servicio', () => {
-    const created = backend.createBot(OWNER, { name: 'Nuevo', flowId: 'f-cakes', service: 'meta' });
-    expect(created.service).toBe('meta');
+    const created = backend.createBot(OWNER, { name: 'Nuevo', flowId: 'f-cakes', service: 'whatsapp' });
+    expect(created.service).toBe('whatsapp');
     expect(created.connection.status).toBe('not_configured');
   });
 
   it('un bot no puede usar un flujo de ejemplo', () => {
-    const input = { name: 'Nuevo', flowId: 'ex-salon', service: 'meta' as const };
+    const input = { name: 'Nuevo', flowId: 'ex-salon', service: 'whatsapp' as const };
     expect(code(() => backend.createBot(OWNER, input))).toBe('invalid');
   });
 
@@ -57,8 +57,8 @@ describe('conexión del bot', () => {
   });
 
   it('el token del webhook lo genera Botear y no se puede cambiar', () => {
-    const created = backend.createBot(OWNER, { name: 'Nuevo', flowId: 'f-cakes', service: 'meta' });
-    const other = backend.createBot(OWNER, { name: 'Otro', flowId: 'f-cakes', service: 'meta' });
+    const created = backend.createBot(OWNER, { name: 'Nuevo', flowId: 'f-cakes', service: 'whatsapp' });
+    const other = backend.createBot(OWNER, { name: 'Otro', flowId: 'f-cakes', service: 'whatsapp' });
     expect(created.connection.webhookToken).toMatch(/^[0-9a-f]{48}$/);
     expect(other.connection.webhookToken).not.toBe(created.connection.webhookToken);
     backend.saveBotConnection(OWNER, created.id, { values: { ...complete.values, webhookToken: 'mio' }, secrets: complete.secrets });

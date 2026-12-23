@@ -158,6 +158,8 @@ func (a *App) Process(ctx context.Context, bot RuntimeBot, ev Event) error {
 }
 
 // webhook recibe lo que manda el servicio de mensajería. El conector valida la firma.
+// Con GET, el servicio verifica la URL: pasa mientras se prueba la conexión, así que el bot todavía
+// puede no figurar como conectado, y nunca se atienden mensajes.
 func (a *App) webhook(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	bot, err := a.Deps.Bot(ctx, r.PathValue("botId"))
@@ -170,7 +172,8 @@ func (a *App) webhook(w http.ResponseWriter, r *http.Request) {
 		svc.Error(w, http.StatusServiceUnavailable, svc.CodeUnavailable, "Try again later.")
 		return
 	}
-	if bot.Mode != "webhook" || !bot.Connected {
+	verifying := r.Method == http.MethodGet
+	if !verifying && (bot.Mode != "webhook" || !bot.Connected) {
 		svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "Unknown bot.")
 		return
 	}
@@ -185,12 +188,23 @@ func (a *App) webhook(w http.ResponseWriter, r *http.Request) {
 			headers[k] = v[0]
 		}
 	}
+	query := map[string]string{}
+	for k, v := range r.URL.Query() {
+		if len(v) > 0 {
+			query[k] = v[0]
+		}
+	}
 	var res struct {
-		Events []Event `json:"events"`
+		Events  []Event `json:"events"`
+		Respond *struct {
+			Status      int    `json:"status"`
+			ContentType string `json:"contentType"`
+			Body        string `json:"body"`
+		} `json:"respond"`
 	}
 	err = a.connector(bot).Do(ctx, http.MethodPost, "/v1/inbound", nil, map[string]any{
 		"config":  bot.Config,
-		"request": map[string]any{"method": r.Method, "headers": headers, "body": base64.StdEncoding.EncodeToString(raw)},
+		"request": map[string]any{"method": r.Method, "query": query, "headers": headers, "body": base64.StdEncoding.EncodeToString(raw)},
 	}, &res)
 	if err != nil {
 		var call *svc.CallError
@@ -201,6 +215,9 @@ func (a *App) webhook(w http.ResponseWriter, r *http.Request) {
 		svc.Error(w, http.StatusServiceUnavailable, svc.CodeUnavailable, "Try again later.")
 		return
 	}
+	if verifying {
+		res.Events = nil
+	}
 	for _, ev := range res.Events {
 		if err := a.Process(ctx, bot, ev); err != nil {
 			slog.Error("conversations: webhook", "bot", bot.ID, "error", err)
@@ -208,6 +225,13 @@ func (a *App) webhook(w http.ResponseWriter, r *http.Request) {
 			svc.Error(w, http.StatusServiceUnavailable, svc.CodeUnavailable, "Try again later.")
 			return
 		}
+	}
+	if res.Respond != nil && res.Respond.Status >= 200 && res.Respond.Status <= 599 {
+		w.Header().Set("Content-Type", res.Respond.ContentType)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(res.Respond.Status)
+		_, _ = io.WriteString(w, res.Respond.Body)
+		return
 	}
 	svc.JSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

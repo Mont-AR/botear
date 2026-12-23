@@ -163,6 +163,12 @@ func TestWebhookYArchivos(t *testing.T) {
 	if rec.Code != 200 || got.Path != "/webhooks/b1" || got.Org != "" || got.Cookie != "" {
 		t.Fatalf("webhook: %d %+v", rec.Code, got)
 	}
+	// La verificación del webhook (GET) va a conversations, no al frontend.
+	before := len(h.other)
+	rec = h.req("GET", "/webhooks/b1?hub.challenge=1", "", nil)
+	if rec.Code != 200 || len(h.other) != before+1 || h.other[before].Path != "/webhooks/b1" {
+		t.Fatalf("verificación: %d %+v", rec.Code, h.other[before:])
+	}
 	rec = h.req("GET", "/assets/app.js", "", nil)
 	body, _ := io.ReadAll(rec.Body)
 	if rec.Code != 200 || string(body) != "console.log(1)" || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {

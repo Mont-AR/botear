@@ -38,8 +38,8 @@ export interface ServiceDefinition {
 const digits = (label: string) => ({ regex: /^\d+$/, message: `${label} must contain only digits.` });
 
 export const SERVICES: Record<ServiceId, ServiceDefinition> = {
-  meta: {
-    id: 'meta',
+  whatsapp: {
+    id: 'whatsapp',
     label: 'WhatsApp (Meta)',
     shortLabel: 'WhatsApp',
     provider: 'Meta',
@@ -48,9 +48,9 @@ export const SERVICES: Record<ServiceId, ServiceDefinition> = {
     webhookTokenLabel: 'Verify token',
     webhookAuto: false,
     replyWindowMs: 24 * 60 * 60 * 1000,
-    webhookPath: (botId) => `/webhooks/meta/${botId}`,
+    webhookPath: (botId) => `/webhooks/${botId}`,
     setupHelp: 'You can find these values in your app at Meta for Developers, under WhatsApp.',
-    webhookHelp: 'In your Meta app, go to WhatsApp > Configuration, paste this URL and the verify token below, and subscribe to the messages field.',
+    webhookHelp: "In your Meta app, go to WhatsApp > Configuration and subscribe to the messages field. If the app doesn't have a callback URL yet, paste this one with the verify token. Test connection then sends this number's messages here, and any other system stops receiving them.",
     fields: [
       {
         id: 'phoneNumberId',
@@ -75,11 +75,8 @@ export const SERVICES: Record<ServiceId, ServiceDefinition> = {
       },
       { id: 'appSecret', label: 'App secret', help: 'App settings > Basic. Used to verify incoming webhooks.', secret: true, required: true },
     ],
-    templates: {
-      accountField: 'wabaId',
-      accountLabel: 'WhatsApp Business Account',
-      managerLabel: 'WhatsApp Manager',
-    },
+    // La API real todavía no gestiona templates.
+    templates: REAL_API ? null : { accountField: 'wabaId', accountLabel: 'WhatsApp Business Account', managerLabel: 'WhatsApp Manager' },
   },
   telegram: {
     id: 'telegram',
@@ -109,7 +106,7 @@ export const SERVICES: Record<ServiceId, ServiceDefinition> = {
 };
 
 /** Los que se pueden elegir al crear un bot. Con la API real, los conectores instalados. */
-export const SERVICE_IDS: ServiceId[] = REAL_API ? ['telegram'] : ['meta'];
+export const SERVICE_IDS: ServiceId[] = REAL_API ? ['telegram', 'whatsapp'] : ['whatsapp'];
 
 export const CONNECTION_LABELS: Record<Bot['connection']['status'], { label: string; tone: string }> = {
   not_configured: { label: 'Not connected', tone: 'warn' },
