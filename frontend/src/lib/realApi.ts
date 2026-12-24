@@ -1,16 +1,17 @@
 // API real: los servicios de Botear a través del gateway (`/api`). La sesión va en una
 // cookie HttpOnly que pone el gateway; el JavaScript nunca ve el token.
-import type { Api, SetupInput } from './api';
+import type { Api, SetupInput, SetupStatus } from './api';
 import { withDetectedEndpoints, withEndpoint, withoutEndpoint } from './apiEndpoints';
 import { ApiError } from './errors';
-import type { AiConnection, ApiConnection, ApiEndpoint, Bot, Conversation, Flow, Message, Settings, Snapshot, User } from './types';
+import { OWNER_ROLE } from './types';
+import type { AiConnection, ApiConnection, ApiEndpoint, Bot, Conversation, Flow, Message, Organization, Role, Snapshot, User } from './types';
 
 const BASE = '/api';
 
 type ErrorCode = ApiError['code'];
-const CODES: ErrorCode[] = ['forbidden', 'not_found', 'invalid', 'conflict', 'unauthorized', 'unavailable'];
+const CODES: ErrorCode[] = ['forbidden', 'not_found', 'invalid', 'conflict', 'unauthorized', 'unavailable', 'rate_limited', 'unverified'];
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(BASE + path, {
@@ -63,8 +64,17 @@ async function connection(connectionId: string): Promise<ApiConnection> {
 const saveEndpoints = (connectionId: string, endpoints: ApiEndpoint[]) =>
   request<ApiConnection>('PUT', `/api-connections/${id(connectionId)}/endpoints`, { endpoints });
 
+interface ServerUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string | null;
+}
+
+const toUser = (user: ServerUser): User => ({ ...user, role: user.role === 'owner' ? OWNER_ROLE : user.role });
+
 export const auth = {
-  status: () => request<{ needsSetup: boolean; mode: string }>('GET', '/setup'),
+  status: () => request<SetupStatus>('GET', '/setup'),
   setup: async (input: SetupInput) => {
     await request('POST', '/setup', input);
   },
@@ -77,26 +87,33 @@ export const auth = {
 };
 
 async function snapshot(): Promise<Snapshot> {
-  const [me, flows, bots, inbox, apis, ais] = await Promise.all([
-    request<{ user: User; settings: Settings }>('GET', '/me'),
-    request<{ flows: Flow[]; examples: Flow[] }>('GET', '/flows'),
+  const [me, team, roles, flows, bots, inbox, apis, ais] = await Promise.all([
+    request<{ user: ServerUser; organization: Organization }>('GET', '/me'),
+    request<{ members: ServerUser[] }>('GET', '/members'),
+    request<{ roles: Role[] }>('GET', '/roles'),
+    // `options` trae id y nombre de cada flujo para quien ve bots, aunque no vea flujos.
+    request<{ flows: Flow[]; options: Snapshot['flowOptions']; examples: Flow[] }>('GET', '/flows'),
     request<{ bots: Bot[] }>('GET', '/bots'),
     request<{ conversations: Conversation[]; messages: Message[] }>('GET', '/conversations'),
     request<{ connections: ApiConnection[] }>('GET', '/api-connections'),
     request<{ connections: AiConnection[] }>('GET', '/ai-connections'),
   ]);
-  const user: User = { id: me.user.id, name: me.user.name, email: me.user.email };
+  const members = team.members.map(toUser);
+  const names = new Map(members.map((member) => [member.id, member.name]));
   return {
-    user,
-    settings: me.settings,
+    user: toUser(me.user),
+    organization: me.organization,
+    roles: roles.roles,
+    members,
     examples: flows.examples,
     flows: flows.flows,
-    flowOptions: flows.flows.map((flow) => ({ id: flow.id, name: flow.name })),
+    flowOptions: flows.options,
     bots: bots.bots,
     conversations: inbox.conversations,
-    // La única persona que responde es quien instaló Botear.
     messages: inbox.messages.map((message) =>
-      message.author.kind === 'human' ? { ...message, author: { ...message.author, name: user.name } } : message,
+      message.author.kind === 'human'
+        ? { ...message, author: { ...message.author, name: names.get(message.author.userId) ?? 'Team member' } }
+        : message,
     ),
     apiConnections: apis.connections,
     aiConnections: ais.connections,
@@ -114,10 +131,9 @@ export const realApi: Api = {
 
   snapshot,
 
-  updateSettings: async (changes) => {
-    await request('PUT', '/settings', changes);
+  updateOrganization: async (changes) => {
+    await request('PUT', '/organization', changes);
   },
-
   listTokens: () => request('GET', '/me/tokens'),
   createToken: (input) => request('POST', '/me/tokens', input),
   deleteToken: async (tokenId) => {
@@ -200,6 +216,9 @@ export const realApi: Api = {
   deleteTemplate: unavailable,
   syncTemplates: unavailable,
 
+  assignConversation: async (conversationId, assigneeId) => {
+    await request('PUT', `/conversations/${id(conversationId)}/assignee`, { assignee: assigneeId });
+  },
   takeOverConversation: async (conversationId) => {
     await request('POST', `/conversations/${id(conversationId)}/take-over`);
   },

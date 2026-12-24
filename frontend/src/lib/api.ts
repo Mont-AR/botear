@@ -23,8 +23,8 @@ import type {
   FlowAssistantResult,
   FlowDefinition,
   MessageTemplate,
+  Organization,
   ServiceId,
-  Settings,
   SimulationResult,
   SimulationState,
   Snapshot,
@@ -35,7 +35,7 @@ export { ApiError } from './errors';
 
 const LATENCY_MS = 60;
 
-function call<T>(run: () => T): Promise<T> {
+export function call<T>(run: () => T): Promise<T> {
   return new Promise((resolve, reject) => {
     setTimeout(() => {
       try {
@@ -49,8 +49,29 @@ function call<T>(run: () => T): Promise<T> {
   });
 }
 
-/** En la demo no hay autenticación: se entra siempre como la persona de ejemplo. */
-const userId = 'u-ana';
+/** En la demo no hay autenticación: se entra como una persona de ejemplo. */
+export const DEFAULT_DEMO_USER = 'u-ana';
+const DEMO_USER_KEY = 'botear-demo-user';
+
+function savedDemoUser(): string {
+  try {
+    return localStorage.getItem(DEMO_USER_KEY) ?? DEFAULT_DEMO_USER;
+  } catch {
+    return DEFAULT_DEMO_USER;
+  }
+}
+
+let userId = savedDemoUser();
+export const demoUser = (): string => userId;
+/** Con quién se navega la demo. Lo usan las ediciones que tienen más de una persona. */
+export const setDemoUser = (id: string) => {
+  userId = id;
+  try {
+    localStorage.setItem(DEMO_USER_KEY, id);
+  } catch {
+    // La preferencia solo dura mientras la página esté abierta.
+  }
+};
 
 const mockApi = {
   demo: {
@@ -63,16 +84,15 @@ const mockApi = {
   /** GET /api/snapshot */
   snapshot: (): Promise<Snapshot> => call(() => backend.snapshot(userId)),
 
-  /** PUT /api/settings */
-  updateSettings: (changes: Settings) => call(() => backend.updateSettings(changes)),
-
+  /** PUT /api/organization */
+  updateOrganization: (changes: Organization) => call(() => backend.updateOrganization(userId, changes)),
   /** GET /api/me/tokens. Tokens personales para el servidor MCP; nunca traen el valor. */
-  listTokens: (): Promise<{ tokens: ApiToken[] }> => call(() => backend.listTokens()),
+  listTokens: (): Promise<{ tokens: ApiToken[] }> => call(() => backend.listTokens(userId)),
   /** POST /api/me/tokens. El valor se ve solo en esta respuesta. */
   createToken: (input: { name: string; expiresInDays: number }): Promise<{ token: ApiToken; value: string }> =>
-    call(() => backend.createToken(input)),
+    call(() => backend.createToken(userId, input)),
   /** DELETE /api/me/tokens/:id */
-  deleteToken: (tokenId: string) => call(() => backend.deleteToken(tokenId)),
+  deleteToken: (tokenId: string) => call(() => backend.deleteToken(userId, tokenId)),
 
   /** POST /api/flows */
   createFlow: (name: string): Promise<Flow> => call(() => backend.createFlow(userId, name)),
@@ -161,6 +181,9 @@ const mockApi = {
   /** POST /api/bots/:id/templates/sync */
   syncTemplates: (botId: string) => call(() => backend.syncTemplates(userId, botId)),
 
+  /** PUT /api/conversations/:id/assignee */
+  assignConversation: (conversationId: string, assigneeId: string | null) =>
+    call(() => backend.assignConversation(userId, conversationId, assigneeId)),
   /** POST /api/conversations/:id/take-over */
   takeOverConversation: (conversationId: string) => call(() => backend.takeOverConversation(userId, conversationId)),
   /** POST /api/conversations/:id/hand-back */
@@ -175,11 +198,19 @@ export type Api = typeof mockApi;
 
 export const api: Api = REAL_API ? realApi : mockApi;
 
+/** GET /api/setup. */
+export interface SetupStatus {
+  needsSetup: boolean;
+  mode: string;
+  /** Si cualquiera puede crear una cuenta. La edición local no tiene registro. */
+  signup?: boolean;
+}
+
 export interface SetupInput {
   name: string;
   email: string;
   password: string;
-  businessName: string;
+  organization: string;
   timeZone: string;
 }
 
@@ -187,7 +218,7 @@ export interface SetupInput {
 export const auth = REAL_API
   ? realAuth
   : {
-      status: async () => ({ needsSetup: false, mode: 'demo' }),
+      status: async (): Promise<SetupStatus> => ({ needsSetup: false, mode: 'demo', signup: false }),
       setup: async (_input: SetupInput) => undefined,
       login: async (_email: string, _password: string) => undefined,
       logout: async () => undefined,

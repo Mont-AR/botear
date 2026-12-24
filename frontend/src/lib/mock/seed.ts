@@ -1,4 +1,6 @@
 import { inferSchema } from '../apiSchema';
+import { extendSeed } from '$edition/demo';
+import { OWNER_ROLE } from '../types';
 import type {
   AiConnection,
   ApiConnection,
@@ -10,14 +12,16 @@ import type {
   MessageAuthor,
   MessageNode,
   MessageTemplate,
-  Settings,
+  Organization,
+  Role,
   User,
 } from '../types';
 import { renderNode } from './engine';
 
 export interface MockDb {
   users: User[];
-  settings: Settings;
+  organization: Organization;
+  roles: Role[];
   flows: Flow[];
   bots: Bot[];
   conversations: Conversation[];
@@ -307,7 +311,7 @@ export const DEMO_OPENAPI = JSON.stringify(
 );
 
 export function createSeed(now = Date.now()): MockDb {
-  const users: User[] = [{ id: 'u-ana', name: 'Ana Ferreyra', email: 'ana@laespiga.demo' }];
+  const users: User[] = [{ id: 'u-ana', name: 'Ana Ferreyra', email: 'ana@laespiga.demo', role: OWNER_ROLE }];
 
   const flows: Flow[] = [
     {
@@ -411,6 +415,7 @@ export function createSeed(now = Date.now()): MockDb {
       currentNode: 'order',
       variables: {},
       handledBy: 'bot',
+      assignedTo: null,
       lastInboundAt: now - 6 * MINUTE,
     },
     {
@@ -421,6 +426,7 @@ export function createSeed(now = Date.now()): MockDb {
       currentNode: 'person',
       variables: {},
       handledBy: 'agent',
+      assignedTo: 'u-ana',
       lastInboundAt: now - 19 * MINUTE,
     },
     {
@@ -431,6 +437,7 @@ export function createSeed(now = Date.now()): MockDb {
       currentNode: 'hours',
       variables: {},
       handledBy: 'bot',
+      assignedTo: null,
       lastInboundAt: now - 3 * HOUR,
     },
     {
@@ -441,6 +448,7 @@ export function createSeed(now = Date.now()): MockDb {
       currentNode: 'person',
       variables: {},
       handledBy: 'agent',
+      assignedTo: 'u-ana',
       lastInboundAt: now - 41 * HOUR,
     },
     {
@@ -451,6 +459,7 @@ export function createSeed(now = Date.now()): MockDb {
       currentNode: 'person',
       variables: {},
       handledBy: 'waiting',
+      assignedTo: null,
       lastInboundAt: now - 12 * MINUTE,
     },
   ];
@@ -510,9 +519,10 @@ export function createSeed(now = Date.now()): MockDb {
     reply('c-lucia', node('person'), 12 * MINUTE - 2000),
   ];
 
-  return {
+  const db: MockDb = {
     users,
-    settings: { name: 'La Espiga Bakery', timeZone: 'America/Argentina/Buenos_Aires' },
+    organization: { name: 'La Espiga Bakery', timeZone: 'America/Argentina/Buenos_Aires' },
+    roles: [],
     flows,
     bots,
     conversations,
@@ -601,4 +611,6 @@ export function createSeed(now = Date.now()): MockDb {
       },
     ],
   };
+  extendSeed(db);
+  return db;
 }

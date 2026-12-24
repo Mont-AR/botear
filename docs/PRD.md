@@ -152,6 +152,7 @@ La bandeja con asesores humanos del frontend actual queda para una fase posterio
 - **Nube:** el mismo código con otra configuración. Registro abierto, varias organizaciones y miembros por invitación.
 - El modo se elige por configuración (`BOTEAR_MODE=local|cloud`), no por código distinto.
 - **Decisión del 12/12/2026:** organizaciones y equipos (miembros, roles y permisos) pasan a la versión en la nube, en el repositorio `Mont-AR/botear-cloud`. Botear local es para una sola persona: sin pantallas de equipo ni roles, y "Organización" pasa a "Ajustes" (nombre del negocio y zona horaria). `org_id` sigue en la base como clave interna para compartir el esquema con la nube. Esta decisión reemplaza lo dicho sobre roles y permisos en las secciones 3, 4 y 9 para la versión local.
+- **Decisión del 23/12/2026:** las dos versiones usan el mismo código, que vive acá. Este repositorio tiene todo lo común, incluidos el control de permisos, los límites del gateway y el OAuth del MCP. `Mont-AR/botear-cloud` tiene solo su servicio de cuentas (registro, equipos, administración de roles), sus pantallas y su despliegue, e incluye este repositorio como submódulo. Los contratos entre las dos partes son `contracts/accounts/v1.md` (backend) y `frontend/src/edition/types.ts` (interfaz). La versión local no cambia para quien la usa: sigue siendo para una sola persona.
 
 ## 11. Preguntas abiertas
 

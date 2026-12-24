@@ -49,9 +49,9 @@ export function screenContext(segments: string[], data = store.data): string {
     return bot ? `The ${page ?? 'overview'} page of the bot “${bot.name}” (bot id ${bot.id}).` : 'A bot that no longer exists.';
   }
   if (section === 'bots') return 'The list of bots.';
-  if (section === 'settings' && id === 'apis') return 'The API connections settings.';
-  if (section === 'settings' && id === 'ai') return 'The AI connections settings.';
-  if (section === 'settings') return 'The settings.';
+  if (section === 'organization' && id === 'apis') return 'The API connections settings.';
+  if (section === 'organization' && id === 'ai') return 'The AI connections settings.';
+  if (section === 'organization') return 'The organization settings.';
   return 'The list of flows.';
 }
 
@@ -75,9 +75,9 @@ class AssistantSession {
   private resolveApproval: ((allowed: boolean) => void) | null = null;
   private restored = false;
 
-  /** Hay asistente solo con una conexión de IA. */
+  /** Hay asistente solo para el dueño de la organización y con una conexión de IA. */
   get available(): boolean {
-    return store.ready && store.data.aiConnections.length > 0;
+    return store.ready && store.isOwner && store.data.aiConnections.length > 0;
   }
 
   get tooLong(): boolean {
@@ -90,6 +90,11 @@ class AssistantSession {
 
   /** Recupera la charla de esta pestaña y elige la conexión. Lo llama la barra al aparecer. */
   sync(): void {
+    // Solo el dueño usa el asistente: con otra persona (en la demo, al cambiar de usuario) la charla se descarta.
+    if (store.ready && !store.isOwner) {
+      if (this.started || this.running) this.discard();
+      return;
+    }
     if (!this.restored) {
       this.restored = true;
       try {

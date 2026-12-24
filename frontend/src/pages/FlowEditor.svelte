@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { edition } from '$edition';
   import { SvelteFlowProvider } from '@xyflow/svelte';
   import { api, ApiError, MAX_INSTRUCTIONS_LENGTH, MAX_KNOWLEDGE_LENGTH, MAX_MESSAGE_LENGTH, validateFlow } from '../lib/api';
   import ChatTester from '../lib/components/ChatTester.svelte';
@@ -32,8 +33,10 @@
   let saving = $state(false);
 
   const isExample = $derived(!!flow?.isExample);
-  const readonly = $derived(isExample);
-  const canDelete = $derived(!isExample);
+  const readonly = $derived(isExample || !store.can('flows.edit'));
+  const addConnections = $derived(`${store.isOwner ? 'Add' : 'The owner adds'} connections in ${edition.words.group}`);
+  const canDuplicate = $derived(store.can('flows.create'));
+  const canDelete = $derived(!isExample && store.can('flows.delete'));
   const issues = $derived(validateFlow(definition));
   const cantSave = $derived(issues.length > 0 || !name.trim() || saving);
   const dirty = $derived(JSON.stringify([name, definition]) !== savedSnapshot);
@@ -295,9 +298,11 @@
         {#if dirty}<span class="badge warn">Unsaved</span>{:else}<span class="badge ok">Saved</span>{/if}
       {/if}
       <div class="actions">
-        <button class="btn" onclick={duplicate}>{isExample ? 'Copy to my flows' : 'Duplicate'}</button>
+        {#if canDuplicate}
+          <button class="btn" onclick={duplicate}>{isExample ? 'Copy to my flows' : 'Duplicate'}</button>
+        {/if}
         {#if !readonly}
-          <button class="btn" onclick={() => (editingWithAi = true)}>Edit with AI</button>
+          {#if store.isOwner}<button class="btn" onclick={() => (editingWithAi = true)}>Edit with AI</button>{/if}
           <button class="btn primary" disabled={!dirty || cantSave || changedOutside} onclick={() => save()}>Save</button>
         {/if}
         <MoreMenu>
@@ -370,7 +375,7 @@
                   onchange={(connectionId) => updateApi(id, { connectionId })}
                 />
                 {#if connections.length === 0}
-                  <span class="hint">Add connections in Settings &gt; API connections.</span>
+                  <span class="hint">{addConnections} &gt; API connections.</span>
                 {:else}
                   {@const connection = connections.find((item) => item.id === selected.connectionId)}
                   {#if connection}<span class="hint">{connection.baseUrl}</span>{/if}
@@ -507,7 +512,7 @@
                   onchange={(connectionId) => updateAi(id, { connectionId })}
                 />
                 {#if aiConnections.length === 0}
-                  <span class="hint">Add connections in Settings &gt; AI connections.</span>
+                  <span class="hint">{addConnections} &gt; AI connections.</span>
                 {:else}
                   {@const connection = aiConnections.find((item) => item.id === selected.connectionId)}
                   {#if connection}<span class="hint">{connection.model}</span>{/if}

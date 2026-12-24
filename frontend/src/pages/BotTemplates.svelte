@@ -57,6 +57,7 @@
   );
   // Los templates son de la cuenta, así que otros bots de la misma cuenta ven los mismos.
   const sharedWith = $derived(data.bots.filter((item) => item.id !== botId && templateAccount(item) === account && account));
+  const canEdit = $derived(store.can('bots.edit'));
 
   const variables = $derived(draft ? templateVariables(draft) : []);
   const issues = $derived.by(() => {
@@ -68,7 +69,7 @@
   const languageLabel = (id: string) => TEMPLATE_LANGUAGES.find((item) => item.id === id)?.label ?? id;
   const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
   const date = (value: number) =>
-    new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: data.settings.timeZone }).format(value);
+    new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: data.organization.timeZone }).format(value);
 
   const edit = (template: MessageTemplate) => {
     draft = {
@@ -122,7 +123,12 @@
 {/snippet}
 
 <div class="page">
-  {#if !bot || !service}
+  {#if !store.can('bots.view')}
+    <div class="card empty">
+      <h2>You don't have permission to view bots</h2>
+      <p>Ask the organization owner for access.</p>
+    </div>
+  {:else if !bot || !service}
     <div class="card empty">
       <h2>We couldn't find this bot</h2>
       <a class="btn" href="#/bots">Go to bots</a>
@@ -140,7 +146,7 @@
       {#if account}
         <div class="head-actions">
           <button class="btn" onclick={sync}><RefreshCw size={14} />Sync</button>
-          <button class="btn primary" onclick={() => (draft = blank())}>Create template</button>
+          {#if canEdit}<button class="btn primary" onclick={() => (draft = blank())}>Create template</button>{/if}
         </div>
       {/if}
     </div>
@@ -149,7 +155,7 @@
       <div class="card empty">
         <h2>Connect this bot first</h2>
         <p>Templates belong to a {service.templates.accountLabel}, and this bot doesn't have one yet.</p>
-        <a class="btn primary" href={`#/bots/${bot.id}/settings`}>Set up the connection</a>
+        {#if canEdit}<a class="btn primary" href={`#/bots/${bot.id}/settings`}>Set up the connection</a>{/if}
       </div>
     {:else}
       <p class="hint account">
@@ -192,10 +198,12 @@
                       <button class="btn small" onclick={() => review(template.id, true)}>Approve</button>
                       <button class="btn small" onclick={() => review(template.id, false)}>Reject</button>
                     {/if}
-                    {#if template.status !== 'pending'}
-                      <button class="btn small" onclick={() => edit(template)}>Edit</button>
+                    {#if canEdit}
+                      {#if template.status !== 'pending'}
+                        <button class="btn small" onclick={() => edit(template)}>Edit</button>
+                      {/if}
+                      <button class="btn small ghost" onclick={() => (removing = template)}>Delete</button>
                     {/if}
-                    <button class="btn small ghost" onclick={() => (removing = template)}>Delete</button>
                   </td>
                 </tr>
               {/each}

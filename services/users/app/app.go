@@ -28,27 +28,26 @@ type App struct {
 	Mode string
 }
 
-// User es la persona que usa la instalación, sin su contraseña. El rol queda
-// interno: en la versión local siempre es el dueño.
+// User es la persona que usa la instalación, sin su contraseña. En la versión local siempre es la dueña.
 type User struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
-	Role  string `json:"-"`
+	Role  string `json:"role"`
 }
 
-// Settings son los datos del negocio. Se guardan en la tabla organizations,
+// Organization son los datos del negocio. Se guardan en la tabla organizations,
 // que en la versión local es un único espacio de trabajo interno.
-type Settings struct {
+type Organization struct {
 	Name     string `json:"name"`
 	TimeZone string `json:"timeZone"`
 }
 
 type session struct {
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expiresAt"`
-	User      User      `json:"user"`
-	Settings  Settings  `json:"settings"`
+	Token        string       `json:"token"`
+	ExpiresAt    time.Time    `json:"expiresAt"`
+	User         User         `json:"user"`
+	Organization Organization `json:"organization"`
 }
 
 // Routes arma las rutas del servicio.
@@ -59,13 +58,20 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/setup", a.setup)
 	mux.HandleFunc("POST /v1/login", a.login)
 	mux.HandleFunc("GET /v1/me", svc.Authed(a.me))
-	mux.HandleFunc("PUT /v1/settings", svc.Authed(a.updateSettings))
+	mux.HandleFunc("PUT /v1/organization", svc.Authed(a.updateOrganization))
+	mux.HandleFunc("GET /v1/members", svc.Authed(a.members))
+	mux.HandleFunc("GET /v1/roles", svc.Authed(a.roles))
 	mux.HandleFunc("POST /internal/sessions/resolve", a.resolve)
 	mux.HandleFunc("POST /internal/sessions/revoke", a.revoke)
 	mux.HandleFunc("GET /v1/me/tokens", svc.Authed(a.listTokens))
 	mux.HandleFunc("POST /v1/me/tokens", svc.Authed(a.createToken))
 	mux.HandleFunc("DELETE /v1/me/tokens/{id}", svc.Authed(a.deleteToken))
 	mux.HandleFunc("POST /internal/tokens/resolve", a.resolveToken)
+	mux.HandleFunc("GET /internal/orgs/{org}/members/{id}", a.memberIdentity)
+	// El gateway también pasa las rutas de equipos y registro, que solo tiene la nube.
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "Not available in this installation.")
+	})
 	return mux
 }
 
@@ -88,8 +94,18 @@ type setupInput struct {
 	Name         string `json:"name"`
 	Email        string `json:"email"`
 	Password     string `json:"password"`
-	BusinessName string `json:"businessName"`
+	Organization string `json:"organization"`
 	TimeZone     string `json:"timeZone"`
+}
+
+// Largos máximos, en caracteres. Son los mismos que en la nube.
+const (
+	MaxNameLength     = 100
+	MaxPasswordLength = 256
+)
+
+func validName(s string) bool {
+	return s != "" && s == svc.CleanText(s) && utf8.RuneCountInString(s) <= MaxNameLength
 }
 
 func validEmail(s string) bool {
@@ -100,14 +116,14 @@ func validEmail(s string) bool {
 // setup crea la organización y su dueño. Solo funciona en modo local y una vez.
 func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 	if a.Mode != "local" {
-		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Sign-up isn't available in cloud mode yet.")
+		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Sign-up isn't part of this service. Botear's cloud has its own accounts service.")
 		return
 	}
 	var in setupInput
 	if !svc.Decode(w, r, &in) {
 		return
 	}
-	in.Name, in.BusinessName = strings.TrimSpace(in.Name), strings.TrimSpace(in.BusinessName)
+	in.Name, in.Organization = strings.TrimSpace(in.Name), strings.TrimSpace(in.Organization)
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
 	if in.TimeZone == "" {
 		in.TimeZone = "UTC"
@@ -117,17 +133,20 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case in.Name == "":
-		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your name.")
+	case !validName(in.Name):
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your name, up to 100 characters.")
 		return
-	case in.BusinessName == "":
-		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your business name.")
+	case !validName(in.Organization):
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your business name, up to 100 characters.")
 		return
 	case !validEmail(in.Email):
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter a valid email.")
 		return
-	case utf8.RuneCountInString(in.Password) < 8 || len(in.Password) > 256:
+	case utf8.RuneCountInString(in.Password) < 8:
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The password needs at least 8 characters.")
+		return
+	case utf8.RuneCountInString(in.Password) > MaxPasswordLength:
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The password is too long. Use up to 256 characters.")
 		return
 	}
 	hash, err := HashPassword(in.Password)
@@ -153,7 +172,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	orgID, userID := svc.NewID("org"), svc.NewID("u")
-	if _, err := tx.Exec(ctx, `INSERT INTO organizations (id, name, time_zone) VALUES ($1, $2, $3)`, orgID, in.BusinessName, in.TimeZone); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO organizations (id, name, time_zone) VALUES ($1, $2, $3)`, orgID, in.Organization, in.TimeZone); err != nil {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not create the account.")
 		return
 	}
@@ -172,7 +191,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.User = User{ID: userID, Name: in.Name, Email: in.Email, Role: "owner"}
-	s.Settings = Settings{Name: in.BusinessName, TimeZone: in.TimeZone}
+	s.Organization = Organization{Name: in.Organization, TimeZone: in.TimeZone}
 	svc.JSON(w, http.StatusCreated, s)
 }
 
@@ -204,7 +223,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	var u User
 	var hash, orgID string
-	var org Settings
+	var org Organization
 	err := a.DB.QueryRow(ctx, `SELECT u.id, u.name, u.email, u.role, u.password_hash, o.id, o.name, o.time_zone
 		FROM users u JOIN organizations o ON o.id = u.org_id WHERE u.email = $1`, email).
 		Scan(&u.ID, &u.Name, &u.Email, &u.Role, &hash, &orgID, &org.Name, &org.TimeZone)
@@ -233,7 +252,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not sign in.")
 		return
 	}
-	s.User, s.Settings = u, org
+	s.User, s.Organization = u, org
 	svc.JSON(w, http.StatusOK, s)
 }
 
@@ -261,6 +280,23 @@ func (a *App) resolve(w http.ResponseWriter, r *http.Request) {
 	svc.JSON(w, http.StatusOK, id)
 }
 
+// memberIdentity dice qué puede hacer una persona de la organización. Lo usa conversations antes de
+// asignarle una conversación. Alguien de otra organización no existe.
+func (a *App) memberIdentity(w http.ResponseWriter, r *http.Request) {
+	var id svc.Identity
+	err := a.DB.QueryRow(r.Context(), `SELECT id, org_id, role FROM users WHERE id = $1 AND org_id = $2`,
+		r.PathValue("id"), r.PathValue("org")).Scan(&id.UserID, &id.OrgID, &id.Role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "That member doesn't exist.")
+		return
+	}
+	if err != nil {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not read the member.")
+		return
+	}
+	svc.JSON(w, http.StatusOK, id)
+}
+
 func (a *App) revoke(w http.ResponseWriter, r *http.Request) {
 	var in tokenInput
 	if !svc.Decode(w, r, &in) {
@@ -275,7 +311,7 @@ func (a *App) revoke(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) me(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	var u User
-	var org Settings
+	var org Organization
 	err := a.DB.QueryRow(r.Context(), `SELECT u.id, u.name, u.email, u.role, o.name, o.time_zone
 		FROM users u JOIN organizations o ON o.id = u.org_id WHERE u.id = $1 AND u.org_id = $2`, id.UserID, id.OrgID).
 		Scan(&u.ID, &u.Name, &u.Email, &u.Role, &org.Name, &org.TimeZone)
@@ -283,21 +319,41 @@ func (a *App) me(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		svc.Error(w, http.StatusUnauthorized, svc.CodeUnauthorized, "Sign in to continue.")
 		return
 	}
-	svc.JSON(w, http.StatusOK, map[string]any{"user": u, "settings": org})
+	svc.JSON(w, http.StatusOK, map[string]any{"user": u, "organization": org})
 }
 
-func (a *App) updateSettings(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+// members son las personas de la organización: en local, solo quien instaló Botear.
+func (a *App) members(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	rows, err := a.DB.Query(r.Context(), `SELECT id, name, email, role FROM users WHERE org_id = $1 ORDER BY id`, id.OrgID)
+	if err != nil {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not read the members.")
+		return
+	}
+	members, err := pgx.CollectRows(rows, pgx.RowToStructByPos[User])
+	if err != nil {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not read the members.")
+		return
+	}
+	svc.JSON(w, http.StatusOK, map[string]any{"members": members})
+}
+
+// roles está vacío en local: el rol de dueño es fijo y no hay otros.
+func (a *App) roles(w http.ResponseWriter, _ *http.Request, _ svc.Identity) {
+	svc.JSON(w, http.StatusOK, map[string]any{"roles": []any{}})
+}
+
+func (a *App) updateOrganization(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if !id.IsOwner() {
 		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Only the owner can change the settings.")
 		return
 	}
-	var in Settings
+	var in Organization
 	if !svc.Decode(w, r, &in) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" {
-		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your business name.")
+	if !validName(in.Name) {
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The organization needs a name of up to 100 characters.")
 		return
 	}
 	if _, err := time.LoadLocation(in.TimeZone); err != nil || in.TimeZone == "" {

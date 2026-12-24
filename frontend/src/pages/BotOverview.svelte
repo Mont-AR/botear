@@ -13,6 +13,7 @@
   const service = $derived(bot ? SERVICES[bot.service] : null);
   const connection = $derived(bot ? CONNECTION_LABELS[bot.connection.status] : null);
   const flowName = $derived(data.flowOptions.find((flow) => flow.id === bot?.flowId)?.name ?? 'Unknown flow');
+  const canSeeConversations = $derived(store.canOnBot('conversations.view', botId));
 
   const lastMessage = (conversationId: string): Message | undefined =>
     data.messages
@@ -39,7 +40,7 @@
       day: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
-      timeZone: data.settings.timeZone,
+      timeZone: data.organization.timeZone,
     }).format(value);
 
   function toggle() {
@@ -54,7 +55,12 @@
 </script>
 
 <div class="page">
-  {#if !bot || !service || !connection}
+  {#if !store.can('bots.view')}
+    <div class="card empty">
+      <h2>You don't have permission to view bots</h2>
+      <p>Ask the organization owner for access.</p>
+    </div>
+  {:else if !bot || !service || !connection}
     <div class="card empty">
       <h2>We couldn't find this bot</h2>
       <a class="btn" href="#/bots">Go to bots</a>
@@ -65,15 +71,19 @@
         <h1>{bot.name}</h1>
         <p>{service.label}{botAddress(bot) ? ` · ${botAddress(bot)}` : ''} · Flow: {flowName}</p>
       </div>
-      <button class={bot.status === 'active' ? 'btn warn' : 'btn primary'} onclick={toggle}>
-        {bot.status === 'active' ? 'Pause bot' : 'Resume bot'}
-      </button>
+      {#if store.isOwner}
+        <button class={bot.status === 'active' ? 'btn warn' : 'btn primary'} onclick={toggle}>
+          {bot.status === 'active' ? 'Pause bot' : 'Resume bot'}
+        </button>
+      {:else}
+        <span class="hint">Only the owner can pause the bot.</span>
+      {/if}
     </div>
 
     {#if bot.connection.status !== 'connected'}
       <p class="notice warn intro">
         This bot isn't connected to {service.provider} yet, so it can't receive messages.
-        <a href={`#/bots/${bot.id}/settings`}>Set up the connection</a>
+        {#if store.can('bots.edit')}<a href={`#/bots/${bot.id}/settings`}>Set up the connection</a>{/if}
       </p>
     {/if}
 
@@ -86,28 +96,32 @@
         <span>Connection</span>
         <span class="badge {connection.tone}"><span class="dot"></span>{connection.label}</span>
       </div>
-      <div class="card metric"><span>Waiting for you</span><strong data-testid="waiting">{waiting}</strong></div>
-      <div class="card metric"><span>With you</span><strong data-testid="with-agent">{withAgent}</strong></div>
-      <div class="card metric"><span>Messages, last 24 hours</span><strong>{messagesToday}</strong></div>
+      {#if canSeeConversations}
+        <div class="card metric"><span>{store.hasTeam ? 'Waiting for an agent' : 'Waiting for you'}</span><strong data-testid="waiting">{waiting}</strong></div>
+        <div class="card metric"><span>{store.hasTeam ? 'With an agent' : 'With you'}</span><strong data-testid="with-agent">{withAgent}</strong></div>
+        <div class="card metric"><span>Messages, last 24 hours</span><strong>{messagesToday}</strong></div>
+      {/if}
     </div>
 
-    <section class="section">
-      <div class="section-head">
-        <h2>Recent conversations</h2>
-        <a class="btn small" href={`#/bots/${bot.id}/conversations`}>View all</a>
-      </div>
-      <div class="card">
-        {#each conversations.slice(0, 5) as { conversation, last } (conversation.id)}
-          <a class="recent" href={`#/bots/${bot.id}/conversations/${conversation.id}`}>
-            <strong>{conversation.contactName}</strong>
-            <span class="preview">{last?.body.split('\n')[0] ?? 'No messages yet'}</span>
-            <span class="when">{last ? time(last.createdAt) : ''}</span>
-          </a>
-        {:else}
-          <p class="none">No conversations yet.</p>
-        {/each}
-      </div>
-    </section>
+    {#if canSeeConversations}
+      <section class="section">
+        <div class="section-head">
+          <h2>Recent conversations</h2>
+          <a class="btn small" href={`#/bots/${bot.id}/conversations`}>View all</a>
+        </div>
+        <div class="card">
+          {#each conversations.slice(0, 5) as { conversation, last } (conversation.id)}
+            <a class="recent" href={`#/bots/${bot.id}/conversations/${conversation.id}`}>
+              <strong>{conversation.contactName}</strong>
+              <span class="preview">{last?.body.split('\n')[0] ?? 'No messages yet'}</span>
+              <span class="when">{last ? time(last.createdAt) : ''}</span>
+            </a>
+          {:else}
+            <p class="none">No conversations yet.</p>
+          {/each}
+        </div>
+      </section>
+    {/if}
   {/if}
 </div>
 

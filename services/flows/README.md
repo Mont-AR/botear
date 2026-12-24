@@ -14,12 +14,12 @@ Flujos de cada organización y flujos de ejemplo. Es dueño del schema `flows`.
 
 | Endpoint | Para qué |
 |---|---|
-| `GET /v1/flows` | `{flows, examples}` de la organización. |
+| `GET /v1/flows` | `{flows, options, examples}`. `flows` solo con `flows.view`; `options` (id y nombre) con `bots.view`, para elegir el flujo de un bot. |
 | `POST /v1/flows` | Crea un flujo con `{name}` y un flujo inicial de dos pasos. |
 | `GET /v1/flows/{id}` | Un flujo propio o de ejemplo. |
 | `PUT /v1/flows/{id}` | Guarda `{name, definition, version?}`. Con `version` (el `updatedAt` que se leyó), si el flujo cambió desde entonces responde 409 y no guarda. Cada guardado sube `updatedAt`. |
 | `POST /v1/flows/{id}/duplicate` | Copia un flujo propio o de ejemplo. |
-| `POST /v1/flows/import` | Solo el dueño. Crea un flujo nuevo con `{name, description, definition}` de un archivo exportado → `{flow, clearedConnections}`. Rechaza lo que no tiene el formato de un flujo (400). Los pasos que apuntan a una conexión que no es de la organización quedan sin conexión. |
+| `POST /v1/flows/import` | Crea un flujo nuevo con `{name, description, definition}` de un archivo exportado → `{flow, clearedConnections}`. Rechaza lo que no tiene el formato de un flujo (400). Los pasos que apuntan a una conexión que no es de la organización quedan sin conexión. |
 | `DELETE /v1/flows/{id}` | Borra si ningún bot lo usa (409 si alguno lo usa). |
 | `POST /v1/flows/validate` | `{definition}` → `{issues}`. |
 | `POST /v1/flows/simulate` | Chat de prueba: `{definition, state, input, apiMode}`. No guarda nada. |
@@ -27,6 +27,8 @@ Flujos de cada organización y flujos de ejemplo. Es dueño del schema `flows`.
 | `GET /internal/orgs/{org}/flows/{id}` | Para `bots` y `conversations`. Solo flujos propios de esa organización. |
 | `GET /internal/orgs/{org}/api-connections/{id}/usage` | Para `integrations`: `{flow}` con el nombre de un flujo que usa la conexión, o vacío. |
 | `GET /internal/orgs/{org}/ai-connections/{id}/usage` | Lo mismo para `ai`, con los pasos de IA. |
+
+Permisos: ver, validar y probar piden `flows.view`; crear, duplicar e importar, `flows.create`; guardar, `flows.edit`; borrar, `flows.delete`. El asistente con IA es solo del dueño.
 
 La definición se guarda tal como la manda el frontend (formato en `contracts/flow/v1.md`).
 

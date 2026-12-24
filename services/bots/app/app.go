@@ -100,13 +100,32 @@ func scanBot(row pgx.Row) (Bot, error) {
 	return b, err
 }
 
-// view completa la URL del webhook, y la esconde junto con su token a quien no es dueño.
-func (a *App) view(b Bot, id svc.Identity) Bot {
-	b.Connection.WebhookURL = a.webhookURL(b.ID)
-	if !id.IsOwner() {
-		b.Connection.WebhookToken, b.Connection.WebhookURL = "", ""
+// view arma el bot como lo puede ver esa persona. Quien ve bots lo ve entero, salvo la URL y el
+// token del webhook, que son solo para quien puede editarlo. Quien solo ve las conversaciones de
+// ese bot lo ve sin los datos de la conexión. Si no puede ninguna de las dos, false.
+func (a *App) view(b Bot, id svc.Identity) (Bot, bool) {
+	switch {
+	case id.Can("bots.view"):
+		b.Connection.WebhookURL = a.webhookURL(b.ID)
+		if !id.Can("bots.edit") {
+			b.Connection.WebhookToken, b.Connection.WebhookURL = "", ""
+		}
+		return b, true
+	case id.CanOnBot("conversations.view", b.ID):
+		b.Connection = Connection{Values: map[string]string{}, SecretsSet: []string{}, Status: b.Connection.Status}
+		return b, true
 	}
-	return b
+	return Bot{}, false
+}
+
+// respond contesta con el bot como lo puede ver esa persona, o 404 si no lo puede ver.
+func (a *App) respond(w http.ResponseWriter, status int, b Bot, id svc.Identity) {
+	b, ok := a.view(b, id)
+	if !ok {
+		dbError(w, pgx.ErrNoRows)
+		return
+	}
+	svc.JSON(w, status, b)
 }
 
 func (a *App) find(ctx context.Context, orgID, botID string) (Bot, error) {
@@ -124,15 +143,6 @@ func dbError(w http.ResponseWriter, err error) bool {
 		return true
 	}
 	return false
-}
-
-// requireOwner: por ahora solo el dueño cambia bots. Los roles con permisos vienen después.
-func requireOwner(w http.ResponseWriter, id svc.Identity) bool {
-	if !id.IsOwner() {
-		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Only the owner can change bots.")
-		return false
-	}
-	return true
 }
 
 func cleanName(w http.ResponseWriter, name string) (string, bool) {
@@ -183,7 +193,9 @@ func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		if dbError(w, err) {
 			return
 		}
-		bots = append(bots, a.view(b, id))
+		if b, ok := a.view(b, id); ok {
+			bots = append(bots, b)
+		}
 	}
 	if dbError(w, rows.Err()) {
 		return
@@ -196,11 +208,11 @@ func (a *App) get(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusOK, a.view(b, id))
+	a.respond(w, http.StatusOK, b, id)
 }
 
 func (a *App) create(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	if !requireOwner(w, id) {
+	if !svc.Allowed(w, id, "bots.create") {
 		return
 	}
 	var req struct {
@@ -228,11 +240,11 @@ func (a *App) create(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusCreated, a.view(b, id))
+	a.respond(w, http.StatusCreated, b, id)
 }
 
 func (a *App) update(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	if !requireOwner(w, id) {
+	if !svc.Allowed(w, id, "bots.edit") {
 		return
 	}
 	current, err := a.find(r.Context(), id.OrgID, r.PathValue("id"))
@@ -255,12 +267,12 @@ func (a *App) update(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusOK, a.view(b, id))
+	a.respond(w, http.StatusOK, b, id)
 }
 
 // saveConnection guarda lo que carga el usuario. Un secreto vacío conserva el anterior.
 func (a *App) saveConnection(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	if !requireOwner(w, id) {
+	if !svc.Allowed(w, id, "bots.edit") {
 		return
 	}
 	current, err := a.find(r.Context(), id.OrgID, r.PathValue("id"))
@@ -337,7 +349,7 @@ func (a *App) saveConnection(w http.ResponseWriter, r *http.Request, id svc.Iden
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusOK, a.view(b, id))
+	a.respond(w, http.StatusOK, b, id)
 }
 
 // config arma lo que se le manda al conector: valores, secretos y campos generados.
@@ -375,7 +387,7 @@ func (a *App) webhookURL(botID string) string {
 }
 
 func (a *App) testConnection(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	if !requireOwner(w, id) {
+	if !svc.Allowed(w, id, "bots.edit") {
 		return
 	}
 	b, err := a.find(r.Context(), id.OrgID, r.PathValue("id"))
@@ -405,9 +417,12 @@ func (a *App) testConnection(w http.ResponseWriter, r *http.Request, id svc.Iden
 	err = a.Connectors.Client(b.Service).Do(ctx, http.MethodPost, "/v1/connect", nil,
 		map[string]any{"config": cfg, "webhookUrl": a.webhookURL(b.ID)}, &res)
 	if err != nil {
-		_, _ = a.DB.Exec(r.Context(), `UPDATE bots SET conn_status = 'untested', conn_mode = NULL, updated_at = now() WHERE id = $1`, b.ID)
 		var call *svc.CallError
-		if errors.As(err, &call) && call.Code != svc.CodeUnavailable && call.Message != "" {
+		// Una falla pasajera no dice nada de las credenciales: un bot conectado sigue atendiendo.
+		if !errors.As(err, &call) || !call.Retryable {
+			_, _ = a.DB.Exec(r.Context(), `UPDATE bots SET conn_status = 'untested', conn_mode = NULL, updated_at = now() WHERE id = $1`, b.ID)
+		}
+		if call != nil && call.Code != svc.CodeUnavailable && call.Message != "" {
 			svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The connection failed: "+call.Message)
 			return
 		}
@@ -426,11 +441,12 @@ func (a *App) testConnection(w http.ResponseWriter, r *http.Request, id svc.Iden
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusOK, a.view(b, id))
+	a.respond(w, http.StatusOK, b, id)
 }
 
+// setStatus pausa o activa un bot entero: solo el dueño, como en la demo.
 func (a *App) setStatus(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	if !requireOwner(w, id) {
+	if !svc.OwnerOnly(w, id) {
 		return
 	}
 	var req struct {
@@ -448,11 +464,11 @@ func (a *App) setStatus(w http.ResponseWriter, r *http.Request, id svc.Identity)
 	if dbError(w, err) {
 		return
 	}
-	svc.JSON(w, http.StatusOK, a.view(b, id))
+	a.respond(w, http.StatusOK, b, id)
 }
 
 func (a *App) delete(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	if !requireOwner(w, id) {
+	if !svc.Allowed(w, id, "bots.delete") {
 		return
 	}
 	b, err := a.find(r.Context(), id.OrgID, r.PathValue("id"))

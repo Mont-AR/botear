@@ -29,6 +29,8 @@ type CallError struct {
 	Status  int
 	Code    string
 	Message string
+	// Retryable: el conector avisa que la falla es pasajera, o el servicio no contestó.
+	Retryable bool
 }
 
 func (e *CallError) Error() string {
@@ -37,6 +39,17 @@ func (e *CallError) Error() string {
 
 // MaxAnswerBytes es lo más largo que lee Do de una respuesta que hay que decodificar.
 const MaxAnswerBytes = 4 << 20
+
+// HeaderClientIP lleva la IP de quien pidió, para los límites de users. Lo pone el gateway, que
+// borra cualquier X-Botear-* que llegue de afuera.
+const HeaderClientIP = "X-Botear-Client-IP"
+
+type clientIPKey struct{}
+
+// WithClientIP hace que Do pase la IP de quien pidió en HeaderClientIP.
+func WithClientIP(ctx context.Context, ip string) context.Context {
+	return context.WithValue(ctx, clientIPKey{}, ip)
+}
 
 // RawJSON es un cuerpo que ya es JSON: Do lo manda tal cual, sin volver a codificarlo.
 type RawJSON []byte
@@ -66,13 +79,14 @@ func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body
 		req.Header.Set(HeaderInternalToken, c.Token)
 	}
 	if id != nil {
-		req.Header.Set(HeaderUser, id.UserID)
-		req.Header.Set(HeaderOrg, id.OrgID)
-		req.Header.Set(HeaderRole, id.Role)
+		SetIdentity(req.Header, *id)
+	}
+	if ip, ok := ctx.Value(clientIPKey{}).(string); ok && ip != "" {
+		req.Header.Set(HeaderClientIP, ip)
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		return &CallError{Status: http.StatusBadGateway, Code: CodeUnavailable, Message: "A Botear service is not available."}
+		return &CallError{Status: http.StatusBadGateway, Code: CodeUnavailable, Message: "A Botear service is not available.", Retryable: true}
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, MaxAnswerBytes+1))
@@ -82,15 +96,16 @@ func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body
 	if res.StatusCode >= 300 {
 		var e struct {
 			Error struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
+				Code      string `json:"code"`
+				Message   string `json:"message"`
+				Retryable bool   `json:"retryable"`
 			} `json:"error"`
 		}
 		_ = json.Unmarshal(raw, &e)
 		if e.Error.Code == "" && len(raw) > MaxAnswerBytes && res.StatusCode < 500 {
 			return &CallError{Status: res.StatusCode, Code: CodeInvalid, Message: "The answer was too large to read."}
 		}
-		return &CallError{Status: res.StatusCode, Code: e.Error.Code, Message: e.Error.Message}
+		return &CallError{Status: res.StatusCode, Code: e.Error.Code, Message: e.Error.Message, Retryable: e.Error.Retryable}
 	}
 	if out != nil && len(raw) > MaxAnswerBytes {
 		// Cortada no se puede decodificar: mejor decirlo que dar un error confuso.

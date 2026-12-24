@@ -32,7 +32,7 @@ func do(t *testing.T, h http.Handler, method, path, body string, id *svc.Identit
 	return rec.Code, out
 }
 
-const owner = `{"name":"Fabricio","email":"Owner@Example.com","password":"una-clave-larga","businessName":"MontAR","timeZone":"America/Argentina/Buenos_Aires"}`
+const owner = `{"name":"Fabricio","email":"Owner@Example.com","password":"una-clave-larga","organization":"MontAR","timeZone":"America/Argentina/Buenos_Aires"}`
 
 func TestPasswordHash(t *testing.T) {
 	hash, err := HashPassword("secreto123")
@@ -47,7 +47,7 @@ func TestSetupCreatesOwnerOnce(t *testing.T) {
 		t.Fatalf("setup = %v", out)
 	}
 	code, out := do(t, h, "POST", "/v1/setup", owner, nil)
-	if code != 201 || out["token"] == "" || out["settings"].(map[string]any)["name"] != "MontAR" || out["user"].(map[string]any)["email"] != "owner@example.com" {
+	if code != 201 || out["token"] == "" || out["organization"].(map[string]any)["name"] != "MontAR" || out["user"].(map[string]any)["email"] != "owner@example.com" {
 		t.Fatalf("got %d %v", code, out)
 	}
 	if _, out := do(t, h, "GET", "/v1/setup", "", nil); out["needsSetup"] != false {
@@ -134,18 +134,45 @@ func TestMeAndSettings(t *testing.T) {
 	if code, _ := do(t, h, "GET", "/v1/me", "", nil); code != 401 {
 		t.Fatalf("anonymous me got %d", code)
 	}
-	if _, out := do(t, h, "GET", "/v1/me", "", id); out["settings"].(map[string]any)["name"] != "MontAR" {
+	if _, out := do(t, h, "GET", "/v1/me", "", id); out["organization"].(map[string]any)["name"] != "MontAR" {
 		t.Fatalf("me = %v", out)
 	}
-	if code, _ := do(t, h, "GET", "/v1/members", "", id); code != 404 && code != 405 {
-		t.Fatalf("members got %d, want it gone", code)
-	}
-	if code, out := do(t, h, "PUT", "/v1/settings", `{"name":"Mont AR","timeZone":"UTC"}`, id); code != 200 || out["name"] != "Mont AR" {
+	if code, out := do(t, h, "PUT", "/v1/organization", `{"name":"Mont AR","timeZone":"UTC"}`, id); code != 200 || out["name"] != "Mont AR" {
 		t.Fatalf("got %d %v", code, out)
 	}
 	agent := *id
 	agent.Role = "agent"
-	if code, _ := do(t, h, "PUT", "/v1/settings", `{"name":"X","timeZone":"UTC"}`, &agent); code != 403 {
+	if code, _ := do(t, h, "PUT", "/v1/organization", `{"name":"X","timeZone":"UTC"}`, &agent); code != 403 {
 		t.Fatalf("agent got %d", code)
+	}
+}
+
+// Lo que piden los otros servicios según contracts/accounts/v1.md.
+func TestContratoDeCuentas(t *testing.T) {
+	h := newApp(t, "local")
+	_, s := do(t, h, "POST", "/v1/setup", owner, nil)
+	_, id := do(t, h, "POST", "/internal/sessions/resolve", `{"token":"`+s["token"].(string)+`"}`, nil)
+	path := "/internal/orgs/" + id["orgId"].(string) + "/members/"
+	if code, out := do(t, h, "GET", path+id["userId"].(string), "", nil); code != 200 || out["role"] != "owner" || out["orgId"] != id["orgId"] {
+		t.Fatalf("miembro: %d %v", code, out)
+	}
+	if code, _ := do(t, h, "GET", path+"otro", "", nil); code != 404 {
+		t.Fatalf("miembro desconocido: %d", code)
+	}
+	if code, _ := do(t, h, "GET", "/internal/orgs/otra/members/"+id["userId"].(string), "", nil); code != 404 {
+		t.Fatalf("miembro de otra organización: %d", code)
+	}
+	who := &svc.Identity{UserID: id["userId"].(string), OrgID: id["orgId"].(string), Role: "owner"}
+	if code, out := do(t, h, "GET", "/v1/members", "", who); code != 200 || len(out["members"].([]any)) != 1 || out["members"].([]any)[0].(map[string]any)["role"] != "owner" {
+		t.Fatalf("miembros: %d %v", code, out)
+	}
+	if code, out := do(t, h, "GET", "/v1/members", "", &svc.Identity{UserID: "x", OrgID: "otra", Role: "owner"}); code != 200 || len(out["members"].([]any)) != 0 {
+		t.Fatalf("miembros de otra organización: %d %v", code, out)
+	}
+	if code, out := do(t, h, "GET", "/v1/roles", "", who); code != 200 || len(out["roles"].([]any)) != 0 {
+		t.Fatalf("roles: %d %v", code, out)
+	}
+	if code, out := do(t, h, "POST", "/v1/signup", `{}`, nil); code != 404 || out["error"] == nil {
+		t.Fatalf("ruta de la nube: %d %v", code, out)
 	}
 }

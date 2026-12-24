@@ -3,6 +3,7 @@
   import { onDestroy } from 'svelte';
   import { api } from '../lib/api';
   import { REAL_API } from '../lib/config';
+  import Combobox from '../lib/components/Combobox.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import MoreMenu from '../lib/components/MoreMenu.svelte';
   import { router } from '../lib/router.svelte';
@@ -16,8 +17,9 @@
   let inbound = $state('');
   let thread = $state<HTMLDivElement>();
   let confirmingDelete = $state(false);
-  // Por quién atiende y por contacto.
+  // Por quién atiende, por asesor y por contacto.
   let handlerFilter = $state<'all' | ConversationHandler>('all');
+  let agentFilter = $state('all');
   let search = $state('');
 
   const org = $derived(store.data);
@@ -28,6 +30,8 @@
       (a, b) => (lastMessage(b.id)?.createdAt ?? Infinity) - (lastMessage(a.id)?.createdAt ?? Infinity),
     ),
   );
+  const matchesAgent = (item: Conversation) =>
+    agentFilter === 'all' || (agentFilter === 'unassigned' ? !item.assignedTo : item.assignedTo === agentFilter);
   const matchesSearch = (item: Conversation) => {
     const query = search.trim().toLowerCase();
     if (!query) return true;
@@ -35,14 +39,14 @@
     return item.contactName.toLowerCase().includes(query) || (digits !== '' && item.contact.includes(digits));
   };
   // Las pestañas cuentan según los otros filtros, para que el número coincida con lo que se ve al elegirla.
-  const filtered = $derived(allConversations.filter(matchesSearch));
+  const filtered = $derived(allConversations.filter((item) => matchesAgent(item) && matchesSearch(item)));
   const conversations = $derived(filtered.filter((item) => handlerFilter === 'all' || item.handledBy === handlerFilter));
-  const tabs: { id: 'all' | ConversationHandler; label: string }[] = [
+  const tabs: { id: 'all' | ConversationHandler; label: string }[] = $derived([
     { id: 'all', label: 'All' },
     { id: 'waiting', label: 'Waiting' },
-    { id: 'agent', label: 'You' },
+    { id: 'agent', label: store.hasTeam ? 'Agent' : 'You' },
     { id: 'bot', label: 'Bot' },
-  ];
+  ]);
   const countFor = (id: 'all' | ConversationHandler) =>
     id === 'all' ? filtered.length : filtered.filter((item) => item.handledBy === id).length;
   // La conversación abierta sigue abierta aunque los filtros la oculten de la lista.
@@ -56,7 +60,15 @@
           .sort((a, b) => a.createdAt - b.createdAt)
       : [],
   );
+  const canView = $derived(store.canOnBot('conversations.view', botId));
+  // Los permisos son por bot.
+  const canReply = $derived(store.canOnBot('conversations.create', botId));
+  const canManage = $derived(store.canOnBot('conversations.edit', botId));
+  const canDelete = $derived(store.canOnBot('conversations.delete', botId));
   const botPaused = $derived(bot?.status === 'paused');
+  const agents = $derived(store.agentsFor(botId));
+  const agentName = (id: string | null) =>
+    id ? (org?.members.find((user) => user.id === id)?.name ?? 'Former member') : 'Unassigned';
   const outsideWindow = $derived(
     !!current &&
       !!service?.replyWindowMs &&
@@ -66,7 +78,7 @@
   // Con la API real, los mensajes llegan de afuera: se vuelve a leer cada pocos segundos.
   const poll = REAL_API
     ? setInterval(() => {
-        if (!document.hidden) store.refresh().catch(() => {});
+        if (!document.hidden) void store.refreshQuietly();
       }, 4000)
     : undefined;
   onDestroy(() => clearInterval(poll));
@@ -83,12 +95,12 @@
       day: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
-      timeZone: org?.settings.timeZone,
+      timeZone: org?.organization.timeZone,
     }).format(value);
 
   const stateOf = (conversation: Conversation) => {
-    if (conversation.handledBy === 'waiting') return { label: 'Waiting for you', tone: 'warn' };
-    if (conversation.handledBy === 'agent') return { label: 'With you', tone: 'agent' };
+    if (conversation.handledBy === 'waiting') return { label: store.hasTeam ? 'Waiting for agent' : 'Waiting for you', tone: 'warn' };
+    if (conversation.handledBy === 'agent') return { label: store.hasTeam ? 'With agent' : 'With you', tone: 'agent' };
     if (bot?.status === 'paused') return { label: 'Bot paused', tone: 'warn' };
     return { label: 'With bot', tone: '' };
   };
@@ -100,6 +112,12 @@
   };
 
   const preview = (id: string) => lastMessage(id)?.body.split('\n')[0] ?? 'No messages yet';
+
+  function assign(value: string) {
+    if (!current) return;
+    const id = current.id;
+    void store.run(() => api.assignConversation(id, value || null), value ? `Assigned to ${agentName(value)}.` : 'Conversation unassigned.');
+  }
 
   async function takeOver() {
     if (!current) return;
@@ -145,7 +163,14 @@
   }
 </script>
 
-{#if !bot}
+{#if !canView}
+  <div class="page">
+    <div class="card empty">
+      <h2>You don't have permission to view conversations</h2>
+      <p>Ask the organization owner for access.</p>
+    </div>
+  </div>
+{:else if !bot}
   <div class="page">
     <div class="card empty">
       <h2>We couldn't find this bot</h2>
@@ -172,7 +197,20 @@
             </button>
           {/each}
         </div>
-        <input bind:value={search} type="search" placeholder="Search contact" aria-label="Search contact" />
+        <div class="filter-row" class:alone={!store.hasTeam}>
+          <input bind:value={search} type="search" placeholder="Search contact" aria-label="Search contact" />
+          {#if store.hasTeam}
+            <Combobox
+              bind:value={agentFilter}
+              ariaLabel="Filter by agent"
+              options={[
+                { value: 'all', label: 'All agents' },
+                { value: 'unassigned', label: 'Unassigned' },
+                ...agents.map((agent) => ({ value: agent.id, label: agent.name })),
+              ]}
+            />
+          {/if}
+        </div>
       </div>
       <ul>
         {#each conversations as conversation (conversation.id)}
@@ -184,6 +222,10 @@
                 <span class="badge {state.tone}">{state.label}</span>
               </span>
               <span class="preview">{preview(conversation.id)}</span>
+              <!-- Las que atiende el bot no necesitan asesor: no se marca "Unassigned". -->
+              {#if store.hasTeam && (conversation.handledBy !== 'bot' || conversation.assignedTo)}
+                <span class="assignee" class:unassigned={!conversation.assignedTo}>{agentName(conversation.assignedTo)}</span>
+              {/if}
             </a>
           </li>
         {:else}
@@ -203,27 +245,51 @@
             <p>{bot.service === 'whatsapp' && /^\d+$/.test(current.contact) ? `+${current.contact}` : current.contact} · {bot.name}</p>
           </div>
           <span class="badge {stateOf(current).tone} head-state">{stateOf(current).label}</span>
-          {#if current.handledBy === 'bot'}
-            <button class="btn" onclick={takeOver}>Take over</button>
-          {:else}
-            {#if current.handledBy === 'waiting'}
-              <button class="btn primary" onclick={takeOver}>Take over</button>
+          {#if canManage}
+            {#if store.hasTeam}
+              <span class="assign">
+                <Combobox
+                  value={current.assignedTo ?? ''}
+                  ariaLabel="Assigned agent"
+                  options={[{ value: '', label: 'Unassigned' }, ...agents.map((agent) => ({ value: agent.id, label: agent.name }))]}
+                  onchange={assign}
+                />
+              </span>
             {/if}
-            <button class="btn" onclick={handBack}>Hand back to bot</button>
+            {#if current.handledBy === 'bot'}
+              <button class="btn" onclick={takeOver}>Take over</button>
+            {:else}
+              {#if current.handledBy === 'waiting'}
+                <button class="btn primary" onclick={takeOver}>Take over</button>
+              {/if}
+              <button class="btn" onclick={handBack}>Hand back to bot</button>
+            {/if}
+          {:else}
+            <span class="hint">{agentName(current.assignedTo)}</span>
           {/if}
-          <MoreMenu><button onclick={() => (confirmingDelete = true)}>Delete conversation</button></MoreMenu>
+          {#if canDelete}
+            <MoreMenu><button onclick={() => (confirmingDelete = true)}>Delete conversation</button></MoreMenu>
+          {/if}
         </header>
 
         {#if current.handledBy === 'waiting'}
           <p class="notice warn banner">
-            The contact asked to talk to a person. The bot won't answer in the meantime.
+            {#if store.hasTeam}
+              The contact asked for an agent{current.assignedTo ? `, and ${agentName(current.assignedTo)} is assigned` : ''}. The bot won't answer in the meantime.
+            {:else}
+              The contact asked to talk to a person. The bot won't answer in the meantime.
+            {/if}
           </p>
         {:else if current.handledBy === 'agent'}
           <p class="notice banner">
-            You're handling this conversation. The bot won't answer until you hand it back.
+            {#if store.hasTeam}
+              {current.assignedTo ? `${agentName(current.assignedTo)} is handling this conversation.` : 'An agent is handling this conversation.'} The bot won't answer until it's handed back.
+            {:else}
+              You're handling this conversation. The bot won't answer until you hand it back.
+            {/if}
           </p>
         {:else if botPaused}
-          <p class="notice warn banner">The whole bot is paused, so it isn't answering any conversation.</p>
+          <p class="notice warn banner">{store.hasTeam ? 'The owner paused the whole bot' : 'The whole bot is paused'}, so it isn't answering any conversation.</p>
         {/if}
 
         <div class="thread" bind:this={thread} data-testid="thread">
@@ -243,17 +309,23 @@
         </div>
 
         <div class="composer">
-          {#if outsideWindow}
-            <p class="notice danger">
-              More than 24 hours have passed since the contact last wrote, so {service?.provider} will reject free-form text.
-            </p>
-          {/if}
-          <form onsubmit={sendReply}>
-            <input bind:value={reply} placeholder={`Reply to ${current.contactName}`} aria-label="Reply" />
-            <button class="btn primary" disabled={!reply.trim()}>Send</button>
-          </form>
-          {#if current.handledBy === 'bot' && !botPaused}
-            <p class="hint">Replying takes this conversation over from the bot.</p>
+          {#if store.can('conversations.create') && !canReply}
+            <p class="notice">Your role can read conversations on {bot.name}, but not reply.</p>
+          {:else if !canReply}
+            <p class="notice">You don't have permission to reply to conversations.</p>
+          {:else}
+            {#if outsideWindow}
+              <p class="notice danger">
+                More than 24 hours have passed since the contact last wrote, so {service?.provider} will reject free-form text.
+              </p>
+            {/if}
+            <form onsubmit={sendReply}>
+              <input bind:value={reply} placeholder={`Reply to ${current.contactName}`} aria-label="Reply" />
+              <button class="btn primary" disabled={!reply.trim()}>Send</button>
+            </form>
+            {#if current.handledBy === 'bot' && !botPaused}
+              <p class="hint">Replying takes this conversation over from the bot.</p>
+            {/if}
           {/if}
         </div>
 
@@ -309,7 +381,12 @@
   .tabs button { padding: 0.28rem 0.1rem; border: 0; border-radius: 6px; background: none; color: var(--text-2); font: 500 0.76rem var(--body); cursor: pointer; white-space: nowrap; }
   .tabs button span { color: var(--text-3); font-weight: 400; }
   .tabs button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(28 24 54 / 12%); }
-  .filters input { padding-block: 0.3rem; font-size: 0.82rem; }
+  .filter-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.4rem; }
+  .filter-row.alone { grid-template-columns: minmax(0, 1fr); }
+  .filter-row input, .filter-row :global(.combo input) { padding-block: 0.3rem; font-size: 0.82rem; }
+  .assignee { font-size: 0.76rem; font-weight: 500; color: var(--text-2); }
+  .assignee.unassigned { color: var(--warn-text); }
+  .assign { display: block; width: 170px; }
   .chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; background: var(--surface); border-bottom: 1px solid var(--line); }
   .who { flex: 1; min-width: 150px; }

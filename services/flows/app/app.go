@@ -76,6 +76,12 @@ func (a *App) Routes() *http.ServeMux {
 	return mux
 }
 
+// FlowOption es un flujo para elegir en un bot: solo su id y su nombre.
+type FlowOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 const columns = `id, is_example, name, description, definition, created_by, updated_at`
 
 func scanFlow(row pgx.Row) (Flow, error) {
@@ -106,15 +112,6 @@ func notFound(w http.ResponseWriter, err error) bool {
 	return false
 }
 
-// requireOwner: por ahora solo el dueño cambia flujos. Los roles con permisos vienen después.
-func requireOwner(w http.ResponseWriter, id svc.Identity) bool {
-	if !id.IsOwner() {
-		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Only the owner can change flows.")
-		return false
-	}
-	return true
-}
-
 func cleanName(w http.ResponseWriter, name string) (string, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -136,20 +133,30 @@ func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		return
 	}
 	defer rows.Close()
+	// Quien no ve flujos recibe solo los ejemplos y, si ve bots, el nombre de cada flujo para
+	// saber cuál usa cada bot.
 	out := struct {
-		Flows    []Flow `json:"flows"`
-		Examples []Flow `json:"examples"`
-	}{Flows: []Flow{}, Examples: []Flow{}}
+		Flows    []Flow       `json:"flows"`
+		Options  []FlowOption `json:"options"`
+		Examples []Flow       `json:"examples"`
+	}{Flows: []Flow{}, Options: []FlowOption{}, Examples: []Flow{}}
+	seeFlows, seeOptions := id.Can("flows.view"), id.Can("bots.view")
 	for rows.Next() {
 		f, err := scanFlow(rows)
 		if err != nil {
 			svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not read the flows.")
 			return
 		}
-		if f.IsExample {
+		switch {
+		case f.IsExample:
 			out.Examples = append(out.Examples, f)
-		} else {
-			out.Flows = append(out.Flows, f)
+		default:
+			if seeFlows {
+				out.Flows = append(out.Flows, f)
+			}
+			if seeOptions {
+				out.Options = append(out.Options, FlowOption{ID: f.ID, Name: f.Name})
+			}
 		}
 	}
 	if rows.Err() != nil {
@@ -160,6 +167,9 @@ func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 }
 
 func (a *App) get(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	if !svc.Allowed(w, id, "flows.view") {
+		return
+	}
 	f, err := a.find(r.Context(), id.OrgID, r.PathValue("id"))
 	if notFound(w, err) {
 		return
@@ -179,7 +189,7 @@ func (a *App) insert(ctx context.Context, id svc.Identity, name, description str
 }
 
 func (a *App) create(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	if !requireOwner(w, id) {
+	if !svc.Allowed(w, id, "flows.create") {
 		return
 	}
 	var req struct {
@@ -295,7 +305,7 @@ func (a *App) save(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Example flows are read-only.")
 		return
 	}
-	if !requireOwner(w, id) {
+	if !svc.Allowed(w, id, "flows.edit") {
 		return
 	}
 	var req struct {
@@ -338,7 +348,7 @@ func (a *App) save(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 }
 
 func (a *App) duplicate(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	if !requireOwner(w, id) {
+	if !svc.Allowed(w, id, "flows.create") {
 		return
 	}
 	source, err := a.find(r.Context(), id.OrgID, r.PathValue("id"))
@@ -366,7 +376,7 @@ func (a *App) delete(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		svc.Error(w, http.StatusForbidden, svc.CodeForbidden, "Example flows can't be deleted.")
 		return
 	}
-	if !requireOwner(w, id) {
+	if !svc.Allowed(w, id, "flows.delete") {
 		return
 	}
 	if a.BotUsage != nil {
@@ -388,6 +398,9 @@ func (a *App) delete(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 }
 
 func (a *App) validate(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	if !svc.Allowed(w, id, "flows.view") {
+		return
+	}
 	var req struct {
 		Definition json.RawMessage `json:"definition"`
 	}
@@ -405,6 +418,9 @@ func (a *App) validate(w http.ResponseWriter, r *http.Request, id svc.Identity) 
 // simulate es el chat de prueba: nunca llama a APIs ni guarda nada. Los pasos de IA sí
 // responden con el modelo de la conexión, salvo cuando se simula un fallo.
 func (a *App) simulate(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	if !svc.Allowed(w, id, "flows.view") {
+		return
+	}
 	var req struct {
 		Definition json.RawMessage `json:"definition"`
 		State      json.RawMessage `json:"state"`

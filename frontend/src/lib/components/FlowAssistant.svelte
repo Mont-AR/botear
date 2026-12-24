@@ -133,7 +133,7 @@
   {#if connections.length === 0}
     <p class="notice">
       Connect an AI first: Claude, ChatGPT, DeepSeek, Gemini, Groq, OpenRouter, or a model in LM Studio.
-      <a href="#/settings/ai" onclick={onclose}>Go to AI connections</a>
+      <a href="#/organization/ai" onclick={onclose}>Go to AI connections</a>
     </p>
   {:else}
     <div class="layout">

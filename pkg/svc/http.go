@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -26,6 +27,7 @@ const (
 	HeaderUser          = "X-Botear-User"
 	HeaderOrg           = "X-Botear-Org"
 	HeaderRole          = "X-Botear-Role"
+	HeaderAccess        = "X-Botear-Access"
 	HeaderInternalToken = "X-Botear-Internal-Token"
 )
 
@@ -44,6 +46,12 @@ func NewID(prefix string) string {
 	return prefix + "_" + hex.EncodeToString(b)
 }
 
+// HeaderPrefix es el de los encabezados internos de Botear.
+const HeaderPrefix = "X-Botear-"
+
+// CleanText quita el carácter nulo, que PostgreSQL no guarda en un texto.
+func CleanText(s string) string { return strings.ReplaceAll(s, "\x00", "") }
+
 // JSON escribe una respuesta JSON.
 func JSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -61,6 +69,7 @@ const (
 	CodeConflict     = "conflict"
 	CodeUnauthorized = "unauthorized"
 	CodeUnavailable  = "unavailable"
+	CodeRateLimited  = "rate_limited"
 )
 
 // Error escribe un error con la forma {"error":{"code","message"}}.
@@ -88,15 +97,113 @@ type Identity struct {
 	UserID string `json:"userId"`
 	OrgID  string `json:"orgId"`
 	Role   string `json:"role"`
+	// Access son los permisos de su rol. El dueño no los necesita: puede todo.
+	Access Access `json:"access"`
 }
 
-// IsOwner indica si es el dueño de la organización.
-func (i Identity) IsOwner() bool { return i.Role == "owner" }
+// OwnerRole es el rol de quien creó la organización: puede todo.
+const OwnerRole = "owner"
 
-// IdentityFrom lee la identidad que agregó el gateway.
+// IsOwner indica si es el dueño de la organización.
+func (i Identity) IsOwner() bool { return i.Role == OwnerRole }
+
+// Can dice si tiene el permiso. Para los de conversaciones alcanza con tenerlo en algún bot;
+// para actuar sobre una conversación se usa CanOnBot.
+func (i Identity) Can(permission string) bool {
+	if i.IsOwner() {
+		return true
+	}
+	if !IsConversationPermission(permission) {
+		return contains(i.Access.Permissions, permission)
+	}
+	if contains(i.Access.ConversationDefault, permission) {
+		return true
+	}
+	for _, list := range i.Access.ConversationOverrides {
+		if contains(list, permission) {
+			return true
+		}
+	}
+	return false
+}
+
+// CanOnBot dice si tiene el permiso de conversaciones en ese bot.
+func (i Identity) CanOnBot(permission, botID string) bool {
+	if i.IsOwner() {
+		return true
+	}
+	if list, ok := i.Access.ConversationOverrides[botID]; ok {
+		return contains(list, permission)
+	}
+	return contains(i.Access.ConversationDefault, permission)
+}
+
+// BotsWith reparte los bots según el permiso: si vale por defecto, devuelve los bots donde no
+// vale (excluded); si no, los únicos donde vale (only). Sirve para filtrar en la base de datos.
+func (i Identity) BotsWith(permission string) (byDefault bool, ids []string) {
+	byDefault = i.IsOwner() || contains(i.Access.ConversationDefault, permission)
+	ids = []string{}
+	if i.IsOwner() {
+		return byDefault, ids
+	}
+	for bot, list := range i.Access.ConversationOverrides {
+		if contains(list, permission) != byDefault {
+			ids = append(ids, bot)
+		}
+	}
+	return byDefault, ids
+}
+
+// Allowed responde 403 si no tiene el permiso.
+func Allowed(w http.ResponseWriter, id Identity, permission string) bool {
+	if id.Can(permission) {
+		return true
+	}
+	Error(w, http.StatusForbidden, CodeForbidden, "You don't have permission to do this.")
+	return false
+}
+
+// AllowedOnBot responde 403 si no tiene el permiso de conversaciones en ese bot.
+func AllowedOnBot(w http.ResponseWriter, id Identity, permission, botID string) bool {
+	if id.CanOnBot(permission, botID) {
+		return true
+	}
+	Error(w, http.StatusForbidden, CodeForbidden, "You don't have permission to do this on this bot.")
+	return false
+}
+
+// OwnerOnly responde 403 si no es el dueño.
+func OwnerOnly(w http.ResponseWriter, id Identity) bool {
+	if id.IsOwner() {
+		return true
+	}
+	Error(w, http.StatusForbidden, CodeForbidden, "Only the organization owner can do this.")
+	return false
+}
+
+// IdentityFrom lee la identidad que agregó el gateway. Si los permisos no se pueden leer, no tiene ninguno.
 func IdentityFrom(r *http.Request) (Identity, bool) {
 	id := Identity{UserID: r.Header.Get(HeaderUser), OrgID: r.Header.Get(HeaderOrg), Role: r.Header.Get(HeaderRole)}
+	if raw := r.Header.Get(HeaderAccess); raw != "" && !id.IsOwner() {
+		var access Access
+		if json.Unmarshal([]byte(raw), &access) == nil {
+			id.Access = access.Normalize()
+		}
+	}
 	return id, id.UserID != "" && id.OrgID != ""
+}
+
+// SetIdentity pone la identidad en los encabezados de un pedido a otro servicio.
+func SetIdentity(h http.Header, id Identity) {
+	h.Set(HeaderUser, id.UserID)
+	h.Set(HeaderOrg, id.OrgID)
+	h.Set(HeaderRole, id.Role)
+	h.Del(HeaderAccess)
+	if !id.IsOwner() {
+		if raw, err := json.Marshal(id.Access); err == nil {
+			h.Set(HeaderAccess, string(raw))
+		}
+	}
 }
 
 // Authed exige identidad en el pedido.

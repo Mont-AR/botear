@@ -7,6 +7,7 @@ package app
 
 import (
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
@@ -32,6 +33,9 @@ type Limits struct {
 	MaxHeapBytes uint64
 	// Concurrent es cuántas corridas puede haber a la vez.
 	Concurrent int
+	// PerOrg es cuántas de esas corridas puede tener una misma organización en esta
+	// instancia, así una no ocupa todos los lugares.
+	PerOrg int
 	// QueueWait es lo que espera una corrida a que se libere un lugar.
 	QueueWait time.Duration
 }
@@ -45,6 +49,7 @@ func DefaultLimits() Limits {
 		MaxOutputBytes: 100 << 10,
 		MaxHeapBytes:   192 << 20,
 		Concurrent:     4,
+		PerOrg:         2,
 		QueueWait:      10 * time.Second,
 	}
 }
@@ -64,6 +69,8 @@ type App struct {
 
 	clients map[string]*svc.Client
 	slots   chan struct{}
+	orgMu   sync.Mutex
+	orgRuns map[string]*orgSlots
 }
 
 // Routes arma las rutas. /mcp solo recibe pedidos del gateway, con la identidad ya resuelta.
@@ -89,6 +96,9 @@ func (a *App) Routes() http.Handler {
 	if l.Concurrent <= 0 {
 		l.Concurrent = d.Concurrent
 	}
+	if l.PerOrg <= 0 {
+		l.PerOrg = d.PerOrg
+	}
 	if l.QueueWait <= 0 {
 		l.QueueWait = d.QueueWait
 	}
@@ -96,6 +106,7 @@ func (a *App) Routes() http.Handler {
 		a.Sandbox = sandboxCommand()
 	}
 	a.slots = make(chan struct{}, a.Limits.Concurrent)
+	a.orgRuns = map[string]*orgSlots{}
 	a.clients = map[string]*svc.Client{}
 	for name, url := range map[string]string{"flows": a.Upstreams.Flows, "bots": a.Upstreams.Bots, "integrations": a.Upstreams.Integrations, "ai": a.Upstreams.AI, "conversations": a.Upstreams.Conversations} {
 		// Sin tiempo propio: lo corta el contexto de la corrida.

@@ -2,6 +2,7 @@
 //
 //	e2e -fase crear      instala, crea la cuenta, el flujo, el bot y lo conecta a Telegram
 //	e2e -fase verificar  después de reiniciar los servicios: el flujo y el bot siguen guardados y el bot responde
+//	e2e -fase whatsapp   con una URL pública: conecta un bot a WhatsApp y le escribe
 package main
 
 import (
@@ -170,7 +171,7 @@ func crear() {
 		if !s.NeedsSetup {
 			return fmt.Errorf("la instalación ya tenía una cuenta; la prueba necesita una base nueva")
 		}
-		r := api("POST", "/setup", map[string]any{"name": "Ana Dueña", "businessName": "Peluquería Prueba", "email": email, "password": password, "timeZone": "America/Argentina/Buenos_Aires"})
+		r := api("POST", "/setup", map[string]any{"name": "Ana Dueña", "organization": "Peluquería Prueba", "email": email, "password": password, "timeZone": "America/Argentina/Buenos_Aires"})
 		if r.Code != 200 && r.Code != 201 {
 			return expect(r, 201, "POST /api/setup")
 		}
@@ -1047,22 +1048,21 @@ func conectarWhatsApp() {
 	})
 }
 
+// fases son los recorridos que se eligen con -fase. Otra versión de Botear agrega los suyos desde un
+// archivo más de este paquete, con init.
+var fases = map[string]func(){"crear": crear, "verificar": verificar, "whatsapp": conectarWhatsApp}
+
 func main() {
-	fase := flag.String("fase", "crear", "crear, verificar o whatsapp")
+	fase := flag.String("fase", "crear", "qué recorrer")
 	flag.Parse()
 	jar, _ := cookiejar.New(nil)
 	client = &http.Client{Jar: jar, Timeout: 20 * time.Second}
-	switch *fase {
-	case "crear":
-		crear()
-	case "verificar":
-		verificar()
-	case "whatsapp":
-		conectarWhatsApp()
-	default:
+	recorrer, ok := fases[*fase]
+	if !ok {
 		fmt.Println("fase desconocida:", *fase)
 		os.Exit(2)
 	}
+	recorrer()
 	if fallas > 0 {
 		os.Exit(1)
 	}

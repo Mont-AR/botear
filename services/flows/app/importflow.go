@@ -21,7 +21,7 @@ const MaxDescriptionLength = 500
 // Un flujo importado puede tener problemas para resolver en el editor (por ejemplo, un paso
 // sin conexión), pero tiene que tener el formato de un flujo.
 func (a *App) importFlow(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	if !requireOwner(w, id) {
+	if !svc.Allowed(w, id, "flows.create") {
 		return
 	}
 	var req struct {

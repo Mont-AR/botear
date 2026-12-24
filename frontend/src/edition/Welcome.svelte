@@ -5,7 +5,7 @@
   let { mode }: { mode: 'setup' | 'login' | 'offline' } = $props();
 
   let name = $state('');
-  let businessName = $state('');
+  let organization = $state('');
   let email = $state('');
   let password = $state('');
   let busy = $state(false);
@@ -19,14 +19,21 @@
     error = '';
     try {
       if (mode === 'setup') {
-        await auth.setup({ name, businessName, email, password, timeZone });
+        await auth.setup({ name, organization, email, password, timeZone });
       } else {
         await auth.login(email, password);
       }
-      password = '';
-      await store.enter();
     } catch (failure) {
       error = failure instanceof ApiError ? failure.message : 'Something went wrong. Please try again.';
+      busy = false;
+      return;
+    }
+    password = '';
+    try {
+      await store.enter();
+    } catch {
+      // La cuenta ya está: lo que falló es cargar los datos. Se arranca de nuevo, sin repetir el formulario.
+      await store.init();
     } finally {
       busy = false;
     }
@@ -53,7 +60,7 @@
           </label>
           <label class="field">
             <span>Business name</span>
-            <input bind:value={businessName} autocomplete="organization" required />
+            <input bind:value={organization} autocomplete="organization" required />
           </label>
         {/if}
         <label class="field">

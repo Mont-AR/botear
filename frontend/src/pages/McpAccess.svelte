@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { edition } from '$edition';
   import { api } from '../lib/api';
   import { ApiError } from '../lib/errors';
   import Combobox from '../lib/components/Combobox.svelte';
@@ -22,10 +23,15 @@
   const clients = $derived(mcpClients(url, created?.value));
   const client = $derived(clients.find((item) => item.id === clientId) ?? clients[0]);
 
+  // ChatGPT, Claude web y otras apps se pueden conectar con OAuth, sin copiar un token, si la
+  // edición lo ofrece.
+  let oauth = $state(false);
+
   async function load() {
     const result = await store.run(() => api.listTokens());
     tokens = result?.tokens ?? [];
   }
+
   onMount(load);
 
   const date = (value: string) => new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -108,11 +114,20 @@
           <button class="btn small" onclick={() => copy(url)}>Copy</button>
         </span>
       </div>
-      <p class="hint pad">
-        The tool has to reach this address. With Botear on your computer, that works for tools that run there too, like Claude Code, Gemini CLI, Codex or Cursor. ChatGPT and Claude on the web need a public HTTPS address.
-      </p>
+      {#if oauth}
+        <p class="hint pad">
+          In ChatGPT, Claude on the web and other apps that support it, add a custom connector with this URL. The app sends you
+          here to approve it, so you don't need a token. Tools that ask for a header, like Claude Code, use a token.
+        </p>
+      {:else}
+        <p class="hint pad">
+          The tool has to reach this address. With Botear on your computer, that works for tools that run there too, like Claude Code, Gemini CLI, Codex or Cursor. ChatGPT and Claude on the web need a public HTTPS address.
+        </p>
+      {/if}
     </div>
   </section>
+
+  {#if edition.McpApps}<edition.McpApps bind:available={oauth} />{/if}
 
   <section class="section">
     <div class="section-head"><h2>Tokens</h2></div>

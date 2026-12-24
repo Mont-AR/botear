@@ -19,7 +19,7 @@ const testKey = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1
 
 var (
 	owner = &svc.Identity{UserID: "u1", OrgID: "o1", Role: "owner"}
-	agent = &svc.Identity{UserID: "u2", OrgID: "o1", Role: "agent"}
+	agent = &svc.Identity{UserID: "u2", OrgID: "o1", Role: "r_agent", Access: svc.Access{Permissions: []string{"flows.view"}}}
 	other = &svc.Identity{UserID: "u9", OrgID: "o2", Role: "owner"}
 )
 
@@ -53,9 +53,7 @@ func (h *harness) do(method, path string, id *svc.Identity, body any, out any) (
 	}
 	req := httptest.NewRequest(method, path, &buf)
 	if id != nil {
-		req.Header.Set(svc.HeaderUser, id.UserID)
-		req.Header.Set(svc.HeaderOrg, id.OrgID)
-		req.Header.Set(svc.HeaderRole, id.Role)
+		svc.SetIdentity(req.Header, *id)
 	}
 	rec := httptest.NewRecorder()
 	h.app.Routes().ServeHTTP(rec, req)
@@ -159,6 +157,10 @@ func TestCrearListarYValidar(t *testing.T) {
 	_, body := h.do("GET", "/v1/ai-connections", agent, nil, nil)
 	if strings.Contains(body, "sk-ant-secreta") || !strings.Contains(body, c.ID) {
 		t.Fatalf("lista: %s", body)
+	}
+	// Sin ver flujos, la lista viene vacía.
+	if code, body := h.do("GET", "/v1/ai-connections", &svc.Identity{UserID: "u3", OrgID: "o1", Role: "r_bots", Access: svc.Access{Permissions: []string{"bots.view"}}}, nil, nil); code != 200 || strings.Contains(body, c.ID) {
+		t.Fatalf("sin ver flujos: %d %s", code, body)
 	}
 	if code, _ := h.do("GET", "/v1/ai-connections", other, nil, nil); code != 200 {
 		t.Fatal("otra organización no puede listar")

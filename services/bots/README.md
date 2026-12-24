@@ -31,13 +31,13 @@ El formulario de conexión sale del manifiesto de cada conector (`GET /v1/servic
 | Endpoint | Para qué |
 |---|---|
 | `GET /v1/services` | Manifiestos de los conectores que responden. |
-| `GET /v1/bots`, `GET /v1/bots/{id}` | Bots de la organización. |
-| `POST /v1/bots` | `{name, flowId, service}`. El flujo tiene que ser propio. |
-| `PUT /v1/bots/{id}` | `{name, flowId}`. |
-| `PUT /v1/bots/{id}/connection` | `{values, secrets}`. |
-| `POST /v1/bots/{id}/connection/test` | Prueba y deja el bot conectado. |
-| `PUT /v1/bots/{id}/status` | `active` o `paused`. |
-| `DELETE /v1/bots/{id}` | Borra el bot y avisa a `conversations`. |
+| `GET /v1/bots`, `GET /v1/bots/{id}` | Con `bots.view`, los bots de la organización (el token del webhook, solo con `bots.edit`). Sin él, solo los bots donde puede ver conversaciones, sin los datos de conexión. |
+| `POST /v1/bots` | `{name, flowId, service}`. El flujo tiene que ser propio. `bots.create`. |
+| `PUT /v1/bots/{id}` | `{name, flowId}`. `bots.edit`. |
+| `PUT /v1/bots/{id}/connection` | `{values, secrets}`. `bots.edit`. |
+| `POST /v1/bots/{id}/connection/test` | Prueba y deja el bot conectado. `bots.edit`. |
+| `PUT /v1/bots/{id}/status` | `active` o `paused`. Solo el dueño. |
+| `DELETE /v1/bots/{id}` | Borra el bot y avisa a `conversations`. `bots.delete`. |
 | `GET /internal/orgs/{org}/flows/{id}/usage` | Para `flows`: cuántos bots usan un flujo. |
 | `GET /internal/bots?mode=polling` | Para `conversations`: bots conectados, con su configuración. Incluye los pausados, para guardar sus mensajes. |
 | `GET /internal/bots/{id}` | Para `conversations`: un bot con su configuración. |

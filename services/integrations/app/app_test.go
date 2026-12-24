@@ -18,7 +18,7 @@ const testKey = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1
 
 var (
 	owner = &svc.Identity{UserID: "u1", OrgID: "o1", Role: "owner"}
-	agent = &svc.Identity{UserID: "u2", OrgID: "o1", Role: "agent"}
+	agent = &svc.Identity{UserID: "u2", OrgID: "o1", Role: "r_agent", Access: svc.Access{Permissions: []string{"flows.view"}}}
 	other = &svc.Identity{UserID: "u9", OrgID: "o2", Role: "owner"}
 )
 
@@ -52,9 +52,7 @@ func (h *harness) do(method, path string, id *svc.Identity, body any, out any) (
 	}
 	req := httptest.NewRequest(method, path, &buf)
 	if id != nil {
-		req.Header.Set(svc.HeaderUser, id.UserID)
-		req.Header.Set(svc.HeaderOrg, id.OrgID)
-		req.Header.Set(svc.HeaderRole, id.Role)
+		svc.SetIdentity(req.Header, *id)
 	}
 	rec := httptest.NewRecorder()
 	h.app.Routes().ServeHTTP(rec, req)
@@ -85,6 +83,10 @@ func TestCrearYListarSinSecreto(t *testing.T) {
 	code, body := h.do("GET", "/v1/api-connections", agent, nil, nil)
 	if code != 200 || strings.Contains(body, "s3creto") || !strings.Contains(body, c.ID) {
 		t.Fatalf("listar: %d %s", code, body)
+	}
+	// Sin ver flujos, la lista viene vacía.
+	if code, body := h.do("GET", "/v1/api-connections", &svc.Identity{UserID: "u3", OrgID: "o1", Role: "r_bots", Access: svc.Access{Permissions: []string{"bots.view"}}}, nil, nil); code != 200 || strings.Contains(body, c.ID) {
+		t.Fatalf("sin ver flujos: %d %s", code, body)
 	}
 	if _, body := h.do("GET", "/v1/api-connections", other, nil, nil); strings.Contains(body, c.ID) {
 		t.Fatal("otra organización ve la conexión")

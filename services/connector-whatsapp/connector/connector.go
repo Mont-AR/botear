@@ -18,8 +18,8 @@ import (
 const Version = "0.1.0"
 
 const (
-	// maxBodyBytes deja lugar a un webhook de 1 MB en base64.
-	maxBodyBytes = 2 << 20
+	// maxBodyBytes deja lugar a un webhook de 3 MB en base64.
+	maxBodyBytes = 5 << 20
 	// maxWebhookURL es lo más largo que acepta Meta.
 	maxWebhookURL = 200
 )
@@ -217,9 +217,13 @@ func (s server) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := ""
-	for _, message := range whatsapp.Messages(req.Message.Text, req.Message.Options) {
+	for i, message := range whatsapp.Messages(req.Message.Text, req.Message.Options) {
 		var err error
 		if id, err = s.client.Send(r.Context(), cred, phoneID, req.To, message); err != nil {
+			if i > 0 {
+				partialError(w, err)
+				return
+			}
 			serviceError(w, err)
 			return
 		}
@@ -275,6 +279,16 @@ func serviceError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeError(w, http.StatusBadGateway, "service_error", "WhatsApp request failed.", true)
+}
+
+// partialError avisa que el contacto ya recibió una parte. No conviene reintentar: la repetiría.
+func partialError(w http.ResponseWriter, err error) {
+	reason := "WhatsApp request failed."
+	var apiErr *whatsapp.APIError
+	if errors.As(err, &apiErr) {
+		reason = apiErr.Description
+	}
+	writeError(w, http.StatusBadGateway, "service_error", "The text was sent, but its options were not: "+reason, false)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

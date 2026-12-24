@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
@@ -43,6 +44,56 @@ func permanent(err error) bool {
 	return errors.As(err, &call) && call.Status >= 400 && call.Status < 500
 }
 
+// MaxWebhookBytes es lo más que puede pesar un webhook: Meta manda hasta 3 MB.
+const MaxWebhookBytes = 3 << 20
+
+// eventTimeout es lo máximo que se atiende un evento. El motor tiene su propio límite, más corto.
+const eventTimeout = 2 * time.Minute
+
+// errBusy: otro pedido está atendiendo ese mismo mensaje.
+var errBusy = errors.New("ese mensaje ya se está atendiendo")
+
+// clean quita de un evento los caracteres que la base no guarda.
+func (ev *Event) clean() {
+	for _, s := range []*string{&ev.ExternalID, &ev.Contact.ID, &ev.Contact.Name, &ev.Contact.Handle, &ev.Text} {
+		*s = svc.CleanText(*s)
+	}
+}
+
+// clean hace lo mismo con lo que devuelve el motor: una API puede dejar cualquier cosa en una variable.
+func (s *stepResult) clean() {
+	if s.State.NodeID != nil {
+		*s.State.NodeID = svc.CleanText(*s.State.NodeID)
+	}
+	for i := range s.Replies {
+		s.Replies[i] = svc.CleanText(s.Replies[i])
+	}
+	for i := range s.Options {
+		s.Options[i] = svc.CleanText(s.Options[i])
+	}
+	if vars, ok := cleanValue(s.State.Variables).(map[string]any); ok {
+		s.State.Variables = vars
+	}
+}
+
+func cleanValue(v any) any {
+	switch v := v.(type) {
+	case string:
+		return svc.CleanText(v)
+	case []any:
+		for i := range v {
+			v[i] = cleanValue(v[i])
+		}
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			out[svc.CleanText(k)] = cleanValue(item)
+		}
+		return out
+	}
+	return v
+}
+
 func (a *App) connector(bot RuntimeBot) *svc.Client {
 	c := svc.NewClient(bot.ConnectorURL, a.ConnectorToken)
 	c.Bearer = true
@@ -71,10 +122,21 @@ func (a *App) send(ctx context.Context, bot RuntimeBot, to, text string, options
 
 // Process atiende un evento: guarda el mensaje, calcula la respuesta y la envía.
 // Un evento repetido se descarta. Si devuelve un error, no se guardó nada y se puede reintentar.
+// Termina aunque se cancele ctx: cortar a la mitad dejaría respuestas enviadas y sin guardar, que
+// el reintento volvería a mandar.
 func (a *App) Process(ctx context.Context, bot RuntimeBot, ev Event) error {
+	ev.clean()
 	if (ev.Type != "message" && ev.Type != "unsupported") || ev.Contact.ID == "" || ev.ExternalID == "" {
 		return nil
 	}
+	// Un reintento que llega antes de terminar no espera ocupando una conexión a la base.
+	key := bot.ID + "\x00" + ev.ExternalID
+	if _, busy := a.busy.LoadOrStore(key, true); busy {
+		return errBusy
+	}
+	defer a.busy.Delete(key)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), eventTimeout)
+	defer cancel()
 	tx, err := a.DB.Begin(ctx)
 	if err != nil {
 		return err
@@ -132,6 +194,11 @@ func (a *App) Process(ctx context.Context, bot RuntimeBot, ev Event) error {
 		}
 		return err
 	}
+	res.clean()
+	// El motor puede tardar: si mientras tanto pausaron el bot, el mensaje queda guardado sin responder.
+	if now, err := a.Deps.Bot(ctx, bot.ID); permanent(err) || err == nil && !now.Active {
+		return tx.Commit(ctx)
+	}
 	for i, text := range res.Replies {
 		var options []string
 		if i == len(res.Replies)-1 {
@@ -177,14 +244,15 @@ func (a *App) webhook(w http.ResponseWriter, r *http.Request) {
 		svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "Unknown bot.")
 		return
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, svc.MaxBodyBytes))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxWebhookBytes))
 	if err != nil {
 		svc.Error(w, http.StatusRequestEntityTooLarge, svc.CodeInvalid, "Too large.")
 		return
 	}
 	headers := map[string]string{}
 	for k, v := range r.Header {
-		if len(v) > 0 {
+		// Los internos los pone el gateway y no son para el conector.
+		if len(v) > 0 && !strings.HasPrefix(k, svc.HeaderPrefix) {
 			headers[k] = v[0]
 		}
 	}
@@ -220,6 +288,10 @@ func (a *App) webhook(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, ev := range res.Events {
 		if err := a.Process(ctx, bot, ev); err != nil {
+			if errors.Is(err, errBusy) {
+				svc.Error(w, http.StatusServiceUnavailable, svc.CodeUnavailable, "Try again later.")
+				return
+			}
 			slog.Error("conversations: webhook", "bot", bot.ID, "error", err)
 			// El servicio vuelve a mandar el webhook; los mensajes ya atendidos se descartan.
 			svc.Error(w, http.StatusServiceUnavailable, svc.CodeUnavailable, "Try again later.")
@@ -290,10 +362,18 @@ func (a *App) RunPoller(ctx context.Context, every time.Duration) {
 	}
 }
 
-// ServiceDeps llama a bots y flows por HTTP.
+// ServiceDeps llama a bots, flows y users por HTTP.
 type ServiceDeps struct {
 	Bots  *svc.Client
 	Flows *svc.Client
+	Users *svc.Client
+}
+
+// Member implementa Deps.
+func (d ServiceDeps) Member(ctx context.Context, orgID, userID string) (svc.Identity, error) {
+	var id svc.Identity
+	err := d.Users.Do(ctx, http.MethodGet, "/internal/orgs/"+url.PathEscape(orgID)+"/members/"+url.PathEscape(userID), nil, nil, &id)
+	return id, err
 }
 
 // Bot implementa Deps.
