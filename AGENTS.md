@@ -52,7 +52,7 @@ Antes de abrir un PR, corre `npm test` y `npm run check` si tocaste el frontend.
 - Los secretos de bots y de APIs se guardan cifrados y nunca se devuelven en una respuesta ni en un registro.
 - `integrations` y `ai` controlan la dirección después de resolver el DNS (SSRF), con límites de tiempo y de tamaño y sin seguir redirecciones. Nunca llama a loopback ni a link-local (metadatos de la nube). La red privada y http solo se permiten en modo local (`svc.Outbound`).
 - Valida los permisos en el backend, nunca solo en la interfaz.
-- `/mcp` solo acepta como Bearer un token personal (`btr_…`) o, en la nube, un token de acceso de OAuth (`boa_…`, de una app que la persona aprobó), nunca la cookie. `users` guarda solo el hash. OAuth exige PKCE S256 y direcciones de vuelta registradas. El servicio `mcp` llama a los otros servicios con la identidad del token y solo por las rutas de su lista: nada de conexiones nuevas, claves ni el token de un canal.
+- `/mcp` solo acepta como Bearer un token de acceso de OAuth (`boa_…`, de una app que la persona aprobó en el navegador) o un token personal (`btr_…`), nunca la cookie. `users` guarda solo el hash. OAuth (`pkg/svc/oauth`, común a las dos versiones) exige PKCE S256 y direcciones de vuelta registradas. La dirección que publica sale del `Host` solo si es loopback y en local; si no, de `BOTEAR_PUBLIC_URL`. El servicio `mcp` llama a los otros servicios con la identidad del token y solo por las rutas de su lista: nada de conexiones nuevas, claves ni el token de un canal.
 
 ## Dónde mirar
 

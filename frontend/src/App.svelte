@@ -2,10 +2,13 @@
   import { onMount } from 'svelte';
   import { edition } from '$edition';
   import Shell from './lib/components/Shell.svelte';
+  import { REAL_API } from './lib/config';
+  import { isAuthorizeRoute } from './lib/oauth';
   import { router } from './lib/router.svelte';
   import { store } from './lib/store.svelte';
   import AiConnections from './pages/AiConnections.svelte';
   import ApiConnections from './pages/ApiConnections.svelte';
+  import Authorize from './pages/Authorize.svelte';
   import BotOverview from './pages/BotOverview.svelte';
   import BotSettings from './pages/BotSettings.svelte';
   import BotTemplates from './pages/BotTemplates.svelte';
@@ -48,6 +51,10 @@
 {:else if screen?.needsSession && store.ready}
   {#key user}
     <screen.component />
+  {/key}
+{:else if REAL_API && isAuthorizeRoute(section) && store.ready}
+  {#key user}
+    <Authorize />
   {/key}
 {:else if store.ready}
   <Shell>

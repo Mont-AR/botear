@@ -292,6 +292,7 @@ func crear() {
 	asistente(aiID)
 	importarFlujo(flowID)
 	mcpModoCodigo(flowID)
+	oauthLocal()
 	volverAlInicio()
 	guardadoConVersion()
 }

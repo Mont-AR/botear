@@ -3,6 +3,7 @@
 import type { Api, SetupInput, SetupStatus } from './api';
 import { withDetectedEndpoints, withEndpoint, withoutEndpoint } from './apiEndpoints';
 import { ApiError } from './errors';
+import type { AuthorizeInfo, AuthorizeRequest, ConnectedApp } from './oauth';
 import { OWNER_ROLE } from './types';
 import type { AiConnection, ApiConnection, ApiEndpoint, Bot, Conversation, Flow, Message, Organization, Role, Snapshot, User } from './types';
 
@@ -83,6 +84,18 @@ export const auth = {
   },
   logout: async () => {
     await request('POST', '/logout');
+  },
+  /** Valida el pedido de una app que quiere conectarse por OAuth y dice cuál es. */
+  checkAuthorization: (input: AuthorizeRequest) => request<AuthorizeInfo>('POST', '/oauth/check', input),
+  /** Aprueba la conexión, para esa organización o la de la sesión. Devuelve adónde volver, con el código. */
+  approveAuthorization: (input: AuthorizeRequest & { orgId: string }) => request<{ redirectTo: string }>('POST', '/oauth/approve', input),
+  /** Rechaza la conexión. Devuelve adónde volver, con el error para la app. */
+  denyAuthorization: (input: AuthorizeRequest) => request<{ redirectTo: string }>('POST', '/oauth/deny', input),
+  /** Las apps conectadas por OAuth. `available`: si se ofrece OAuth en esta dirección. */
+  connectedApps: () => request<{ apps: ConnectedApp[]; available: boolean }>('GET', '/me/apps'),
+  /** Desconecta una app: sus tokens dejan de andar. */
+  disconnectApp: async (appId: string) => {
+    await request('DELETE', `/me/apps/${encodeURIComponent(appId)}`);
   },
 };
 

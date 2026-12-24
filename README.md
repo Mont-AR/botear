@@ -145,16 +145,25 @@ El asistente no borra nada, no activa ni pausa bots y no ve claves: cuando una A
 
 Botear tiene un servidor MCP en modo código: Claude Code, Gemini CLI, Codex, Cursor y otros pueden crear, editar, probar, importar y exportar flujos y manejar bots escribiendo JavaScript contra una API `botear`, en lugar de llamar a una herramienta por cada cosa.
 
-1. En **Settings → MCP access**, tocá **Create token**. El token se ve una sola vez: copialo.
-2. En la misma pantalla está cómo conectar cada harness. Por ejemplo, en Claude Code:
+1. Agregá Botear a tu harness. Por ejemplo, en OpenCode:
 
    ```sh
-   claude mcp add --transport http botear http://localhost:8080/mcp --header "Authorization: Bearer <tu token>"
+   opencode mcp add botear --url http://localhost:8080/mcp --global
+   opencode mcp auth botear
    ```
 
+   O en Claude Code, y después `/mcp` adentro para entrar:
+
+   ```sh
+   claude mcp add --transport http botear http://localhost:8080/mcp
+   ```
+
+2. Se abre el navegador (si no, usá el enlace que muestra el harness): entrá con tu cuenta de Botear y tocá **Approve**. No hay ningún token para copiar.
 3. Pedile al harness lo que necesites ("armá un flujo de reservas y probalo"). Primero lee la herramienta `docs` y después corre código con `execute`.
 
-El token actúa como vos: borralo en la misma pantalla si ya no lo usás. El código corre en un sandbox sin red ni archivos, con límites de tiempo, de llamadas y de memoria, y no puede tocar las claves de las conexiones ni el token de Telegram. ChatGPT y Claude en la web necesitan una dirección pública con HTTPS y OAuth, que hoy no tiene Botear local. El detalle está en `contracts/mcp/v1.md`.
+En **Settings → MCP access** está cómo conectar cada harness y la lista de apps conectadas, para desconectar la que ya no uses. Si una herramienta no puede abrir el navegador (un script, un servidor), ahí mismo creás un token personal y lo mandás como `Authorization: Bearer <tu token>`. El token se ve una sola vez.
+
+Una app conectada y un token actúan como vos. El código corre en un sandbox sin red ni archivos, con límites de tiempo, de llamadas y de memoria, y no puede tocar las claves de las conexiones ni el token de Telegram. ChatGPT y Claude en la web necesitan llegar a tu Botear por una dirección pública con HTTPS, puesta en `BOTEAR_PUBLIC_URL`. El detalle está en `contracts/mcp/v1.md`.
 
 ## Prueba de punta a punta
 

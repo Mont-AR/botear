@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Mont-AR/botear/pkg/svc"
+	"github.com/Mont-AR/botear/pkg/svc/oauth"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -50,6 +51,16 @@ type session struct {
 	Organization Organization `json:"organization"`
 }
 
+// OAuth deja que una app use el MCP después de que la persona entra y la aprueba en el navegador. La
+// dirección la pone el gateway en cada pedido.
+func (a *App) OAuth() *oauth.Server {
+	return &oauth.Server{
+		DB:          a.DB,
+		BaseURL:     func(r *http.Request) string { return r.Header.Get(svc.HeaderBaseURL) },
+		MemberQuery: `SELECT 1 FROM users WHERE id = $1 AND org_id = $2`,
+	}
+}
+
 // Routes arma las rutas del servicio.
 func (a *App) Routes() *http.ServeMux {
 	mux := http.NewServeMux()
@@ -68,6 +79,7 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("DELETE /v1/me/tokens/{id}", svc.Authed(a.deleteToken))
 	mux.HandleFunc("POST /internal/tokens/resolve", a.resolveToken)
 	mux.HandleFunc("GET /internal/orgs/{org}/members/{id}", a.memberIdentity)
+	a.OAuth().Routes(mux)
 	// El gateway también pasa las rutas de equipos y registro, que solo tiene la nube.
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "Not available in this installation.")

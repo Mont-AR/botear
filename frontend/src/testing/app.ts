@@ -24,6 +24,7 @@ const defaults: Answers = {
   '/api-connections': { connections: [] },
   '/ai-connections': { connections: [] },
   '/me/tokens': { tokens: [] },
+  '/me/apps': { apps: [], available: true },
 };
 
 /** Abre la app de verdad contra un servidor falso, en la ruta dada. La prueba tiene que simular `config` con `REAL_API: true`. */

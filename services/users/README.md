@@ -22,6 +22,11 @@ Este servicio cumple el [contrato de cuentas](../../contracts/accounts/v1.md). L
 | `GET /v1/members`, `GET /v1/roles` | La única persona y ningún rol: el de dueño es fijo. La interfaz es la misma que con equipo. |
 | `POST /internal/sessions/resolve` | Lo usa el gateway: convierte un token en identidad. |
 | `POST /internal/sessions/revoke` | Cierra una sesión. |
+| `GET`, `POST /v1/me/tokens`, `DELETE /v1/me/tokens/{id}` | Tokens personales para el MCP. |
+| `POST /internal/tokens/resolve` | Lo usa el gateway: convierte un token personal o de una app conectada en identidad. |
+| `POST /v1/oauth/register`, `POST /v1/oauth/token` | OAuth del MCP (`pkg/svc/oauth`): registro de apps y tokens. |
+| `POST /v1/oauth/check`, `/v1/oauth/approve`, `/v1/oauth/deny` | La pantalla de aprobar una app, con la sesión. |
+| `GET /v1/me/apps`, `DELETE /v1/me/apps/{id}` | Apps conectadas y desconectar una. |
 | `GET /internal/orgs/{org}/members/{id}` | Lo usa `conversations` al asignar: qué puede hacer esa persona. |
 
 - Contraseñas con PBKDF2-SHA256 (600.000 iteraciones), de la biblioteca estándar.

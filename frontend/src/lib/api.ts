@@ -4,6 +4,8 @@ import type { DetectResult, OpenApiSource } from './apiEndpoints';
 import type { FlowImport } from './flowFile';
 import { REAL_API } from './config';
 import { backend } from './mock/backend';
+import { ApiError } from './errors';
+import type { AuthorizeInfo, AuthorizeRequest, ConnectedApp } from './oauth';
 import { auth as realAuth, realApi } from './realApi';
 import type {
   AiConnection,
@@ -214,7 +216,11 @@ export interface SetupInput {
   timeZone: string;
 }
 
-/** Cuenta y sesión. En la demo no hay: siempre se entra. */
+const noServer = (): never => {
+  throw new ApiError('invalid', 'Connecting apps needs a Botear server. The demo has none.');
+};
+
+/** Cuenta, sesión y apps conectadas. En la demo no hay: siempre se entra. */
 export const auth = REAL_API
   ? realAuth
   : {
@@ -222,6 +228,11 @@ export const auth = REAL_API
       setup: async (_input: SetupInput) => undefined,
       login: async (_email: string, _password: string) => undefined,
       logout: async () => undefined,
+      checkAuthorization: async (_input: AuthorizeRequest): Promise<AuthorizeInfo> => noServer(),
+      approveAuthorization: async (_input: AuthorizeRequest & { orgId: string }): Promise<{ redirectTo: string }> => noServer(),
+      denyAuthorization: async (_input: AuthorizeRequest): Promise<{ redirectTo: string }> => noServer(),
+      connectedApps: async (): Promise<{ apps: ConnectedApp[]; available: boolean }> => ({ apps: [], available: false }),
+      disconnectApp: async (_appId: string): Promise<void> => noServer(),
     };
 
 /** En el producto real, los problemas los devuelve `POST /api/flows/validate`. */

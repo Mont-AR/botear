@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Mont-AR/botear/pkg/svc"
+	"github.com/Mont-AR/botear/pkg/svc/oauth"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -132,7 +133,7 @@ func (a *App) deleteToken(w http.ResponseWriter, r *http.Request, id svc.Identit
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// resolveToken da la identidad de un token personal vigente. El rol es el que la persona tiene hoy.
+// resolveToken da la identidad de un token personal o de una app conectada, si está vigente. El rol es el que la persona tiene hoy.
 func (a *App) resolveToken(w http.ResponseWriter, r *http.Request) {
 	var in tokenInput
 	if !svc.Decode(w, r, &in) {
@@ -140,17 +141,27 @@ func (a *App) resolveToken(w http.ResponseWriter, r *http.Request) {
 	}
 	var id svc.Identity
 	err := errors.New("not a token")
-	if strings.HasPrefix(in.Token, TokenPrefix) {
+	known := true
+	switch {
+	case strings.HasPrefix(in.Token, TokenPrefix):
 		err = a.DB.QueryRow(r.Context(), `UPDATE api_tokens t SET last_used_at = now() FROM users u
 			WHERE t.token_hash = $1 AND u.id = t.user_id AND (t.expires_at IS NULL OR t.expires_at > now())
 			RETURNING u.id, u.org_id, u.role`, hashToken(in.Token)).Scan(&id.UserID, &id.OrgID, &id.Role)
+	case strings.HasPrefix(in.Token, oauth.AccessTokenPrefix):
+		var userID, orgID string
+		if userID, orgID, err = a.OAuth().Resolve(r.Context(), in.Token); err == nil {
+			err = a.DB.QueryRow(r.Context(), `SELECT id, org_id, role FROM users WHERE id = $1 AND org_id = $2`, userID, orgID).
+				Scan(&id.UserID, &id.OrgID, &id.Role)
+		}
+	default:
+		known = false
 	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) && strings.HasPrefix(in.Token, TokenPrefix) {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) && known {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not check the token.")
 		return
 	}
 	if err != nil {
-		svc.Error(w, http.StatusUnauthorized, svc.CodeUnauthorized, "The token is not valid or has expired. Create a new one in Botear's settings.")
+		svc.Error(w, http.StatusUnauthorized, svc.CodeUnauthorized, "The token is not valid or has expired. Connect again, or create a new token in Botear's settings.")
 		return
 	}
 	svc.JSON(w, http.StatusOK, id)

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Failure, openApp } from './testing/app';
+import { Failure, openApp, owner } from './testing/app';
 
 vi.mock('./lib/config', () => ({ REAL_API: true }));
 
@@ -74,6 +74,57 @@ describe('la edición local', () => {
     document.querySelector<HTMLButtonElement>('button')!.click();
     await app.see('Your flows');
     expect(app.calls.filter((call) => call === 'POST /setup')).toHaveLength(1);
+  });
+
+  describe('una app pide conectarse al MCP', () => {
+    const request =
+      'authorize?response_type=code&client_id=cli_1&redirect_uri=http%3A%2F%2F127.0.0.1%3A19876%2Fcallback' +
+      '&code_challenge=abc&code_challenge_method=S256&state=xyz&resource=http%3A%2F%2Flocalhost%3A8080%2Fmcp';
+    const button = (label: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === label)!;
+
+    it('pide entrar con la cuenta, después aprobar y vuelve a la app', async () => {
+      let signedIn = false;
+      const assign = vi.spyOn(location, 'assign').mockImplementation(() => undefined);
+      app = await openApp(request, {
+        '/me': () => (signedIn ? { user: owner, organization: { name: 'La Espiga', timeZone: 'UTC' } } : new Failure(401, 'unauthorized')),
+        'POST /login': () => {
+          signedIn = true;
+          return {};
+        },
+        'POST /oauth/check': { clientName: 'OpenCode', redirectHost: '127.0.0.1:19876' },
+        'POST /oauth/approve': { redirectTo: 'http://127.0.0.1:19876/callback?code=c' },
+      });
+      await app.see('Sign in to continue.');
+      expect(app.calls).not.toContain('POST /oauth/check');
+      app.submit();
+      await app.see('OpenCode wants to use Botear as you');
+      expect(app.text()).toContain('127.0.0.1:19876');
+      expect(app.text()).not.toContain('Organization');
+      expect(app.calls).not.toContain('POST /oauth/approve');
+      button('Approve').click();
+      await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('http://127.0.0.1:19876/callback?code=c'));
+      assign.mockRestore();
+    });
+
+    it('muestra por qué no se puede y no ofrece aprobar', async () => {
+      app = await openApp(request, { 'POST /oauth/check': new Failure(400, 'invalid', "This app isn't registered") });
+      await app.see("This app isn't registered");
+      expect(button('Approve')).toBeUndefined();
+      await app.close();
+      app = await openApp('authorize');
+      await app.see("This link isn't a complete connection request.");
+    });
+  });
+
+  it('en MCP access explica cómo entrar con la cuenta, o con un token si no se puede', async () => {
+    app = await openApp('organization/mcp');
+    await app.see("there's no token to copy");
+    expect(app.text()).toContain('claude mcp add --transport http botear');
+    expect(app.text()).not.toContain('Authorization: Bearer');
+    await app.close();
+    app = await openApp('organization/mcp', { '/me/apps': { apps: [], available: false } });
+    await app.see('Replace the marker with your token.');
+    expect(app.text()).not.toContain('No connected apps');
   });
 
   it('vuelve a pedir la entrada si la sesión vence con las conversaciones abiertas', async () => {

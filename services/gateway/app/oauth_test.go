@@ -5,25 +5,68 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/Mont-AR/botear/pkg/svc"
 )
 
 func cloudHarness(t *testing.T) *harness {
 	return newHarnessWith(t, func(a *App) { a.Mode, a.PublicURL = "cloud", "https://botear.example" })
 }
 
-func TestOAuthSoloEnLaNube(t *testing.T) {
+// En la computadora de la persona no hace falta configurar nada: los metadatos dicen la misma
+// dirección con la que entró la app, aunque haya una pública.
+func TestOAuthEnLocal(t *testing.T) {
+	for _, public := range []string{"", "https://tunel.example"} {
+		h := newHarnessWith(t, func(a *App) { a.Mode, a.PublicURL = "local", public })
+		for _, host := range []string{"localhost:8080", "127.0.0.1:8080", "[::1]:8080", "localhost"} {
+			rec := h.reqHost(host, "POST", "/mcp", "{}", nil)
+			if want := `resource_metadata="http://` + host + `/.well-known/oauth-protected-resource/mcp"`; rec.Code != 401 || !strings.Contains(rec.Header().Get("WWW-Authenticate"), want) {
+				t.Errorf("%s: %d %q", host, rec.Code, rec.Header().Get("WWW-Authenticate"))
+			}
+			var meta map[string]any
+			_ = json.Unmarshal(h.reqHost(host, "GET", "/.well-known/oauth-protected-resource/mcp", "", nil).Body.Bytes(), &meta)
+			if meta["resource"] != "http://"+host+"/mcp" {
+				t.Errorf("recurso en %s: %v", host, meta)
+			}
+			h.users = nil
+			// La dirección la dice el gateway: la que manda quien pide se descarta.
+			h.reqHost(host, "POST", "/oauth/token", "", map[string]string{svc.HeaderBaseURL: "https://evil.example"})
+			if len(h.users) != 1 || h.users[0].Base != "http://"+host {
+				t.Errorf("dirección para users en %s: %+v", host, h.users)
+			}
+		}
+		// Por otro nombre solo vale la dirección pública: el Host lo elige quien pide.
+		for _, host := range []string{"evil.example", "localhost.evil.example:8080", "evil@localhost:8080", "localhost/x", "10.0.0.5:8080", ""} {
+			rec := h.reqHost(host, "GET", "/.well-known/oauth-authorization-server", "", nil)
+			if public == "" && rec.Code != 404 {
+				t.Errorf("%q sin dirección pública: %d", host, rec.Code)
+			}
+			if public != "" && (rec.Code != 200 || !strings.Contains(rec.Body.String(), `"issuer":"`+public+`"`)) {
+				t.Errorf("%q con dirección pública: %d %s", host, rec.Code, rec.Body.String())
+			}
+		}
+	}
+}
+
+// Sin una dirección conocida no hay OAuth, y el 401 no manda a buscar metadatos.
+func TestOAuthSinDireccion(t *testing.T) {
 	h := newHarness(t)
 	for _, p := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server", "/oauth/authorize?client_id=x"} {
 		if rec := h.req("GET", p, "", nil); rec.Code != 404 {
-			t.Errorf("%s en local: %d", p, rec.Code)
+			t.Errorf("%s: %d", p, rec.Code)
 		}
 	}
-	if rec := h.req("POST", "/oauth/token", "grant_type=x", nil); rec.Code != 404 {
-		t.Errorf("tokens en local: %d", rec.Code)
+	h.users = nil
+	if rec := h.req("POST", "/oauth/token", "grant_type=x", map[string]string{svc.HeaderBaseURL: "https://evil.example"}); rec.Code != 404 || len(h.users) != 0 {
+		t.Errorf("tokens: %d", rec.Code)
 	}
-	// Sin OAuth, el 401 del MCP no manda a buscar metadatos.
 	if rec := h.req("POST", "/mcp", "{}", nil); strings.Contains(rec.Header().Get("WWW-Authenticate"), "resource_metadata") {
-		t.Errorf("WWW-Authenticate en local: %q", rec.Header().Get("WWW-Authenticate"))
+		t.Errorf("WWW-Authenticate: %q", rec.Header().Get("WWW-Authenticate"))
+	}
+	// En la nube el Host nunca cuenta.
+	h = cloudHarness(t)
+	if rec := h.reqHost("localhost:8080", "GET", "/.well-known/oauth-authorization-server", "", nil); !strings.Contains(rec.Body.String(), `"issuer":"https://botear.example"`) {
+		t.Errorf("nube por localhost: %s", rec.Body.String())
 	}
 }
 

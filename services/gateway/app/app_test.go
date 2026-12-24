@@ -17,12 +17,12 @@ import (
 
 // seen guarda lo que recibió un servicio falso.
 type seen struct {
-	Path, Query, User, Org, Role, Token, Cookie, Spoof, Access, IP string
+	Path, Query, User, Org, Role, Token, Cookie, Spoof, Access, IP, Base string
 }
 
 func fakeService(t *testing.T, name string, got *[]seen) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*got = append(*got, seen{r.URL.Path, r.URL.RawQuery, r.Header.Get(svc.HeaderUser), r.Header.Get(svc.HeaderOrg), r.Header.Get(svc.HeaderRole), r.Header.Get(svc.HeaderInternalToken), r.Header.Get("Cookie"), r.Header.Get("X-Botear-Extra"), r.Header.Get(svc.HeaderAccess), r.Header.Get(svc.HeaderClientIP)})
+		*got = append(*got, seen{r.URL.Path, r.URL.RawQuery, r.Header.Get(svc.HeaderUser), r.Header.Get(svc.HeaderOrg), r.Header.Get(svc.HeaderRole), r.Header.Get(svc.HeaderInternalToken), r.Header.Get("Cookie"), r.Header.Get("X-Botear-Extra"), r.Header.Get(svc.HeaderAccess), r.Header.Get(svc.HeaderClientIP), r.Header.Get(svc.HeaderBaseURL)})
 		switch r.URL.Path {
 		case "/internal/sessions/resolve":
 			var in struct{ Token string }
@@ -84,7 +84,12 @@ func newHarnessWith(t *testing.T, configure func(*App)) *harness {
 }
 
 func (h *harness) req(method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+	return h.reqHost("example.com", method, path, body, headers)
+}
+
+func (h *harness) reqHost(host, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Host = host
 	for k, v := range headers {
 		r.Header.Set(k, v)
 	}
