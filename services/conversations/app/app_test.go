@@ -135,7 +135,7 @@ func (d *fakeDeps) Bot(_ context.Context, id string) (RuntimeBot, error) {
 func (d *fakeDeps) PollingBots(context.Context) ([]RuntimeBot, error) {
 	out := []RuntimeBot{}
 	for _, b := range d.bots {
-		if b.Mode == "polling" && b.Active && b.Connected {
+		if b.Mode == "polling" && b.Connected {
 			out = append(out, b)
 		}
 	}
@@ -260,6 +260,35 @@ func TestConsultaYRespuesta(t *testing.T) {
 	h.do("GET", "/v1/conversations", &svc.Identity{UserID: "x", OrgID: "o2", Role: "owner"}, nil, nil, &box)
 	if len(box.Conversations) != 0 {
 		t.Fatal("otra organización ve conversaciones ajenas")
+	}
+}
+
+// Con el bot pausado, los mensajes se guardan al llegar y no se responden, tampoco al reanudarlo.
+func TestPausado(t *testing.T) {
+	h := newHarness(t, "polling")
+	ctx := context.Background()
+	activo := func(v bool) {
+		b := h.deps.bots["b1"]
+		b.Active = v
+		h.deps.bots["b1"] = b
+	}
+	activo(false)
+	h.conn.queue = []Event{event("100:1", "100", "hola"), event("100:2", "100", "¿están?")}
+	h.app.PollOnce(ctx)
+	var box inbox
+	h.do("GET", "/v1/conversations", owner, nil, nil, &box)
+	if len(h.conn.sent) != 0 || len(box.Conversations) != 1 || len(box.Messages) != 2 {
+		t.Fatalf("pausado: %+v %+v", h.conn.sent, box)
+	}
+	activo(true)
+	h.app.PollOnce(ctx)
+	if len(h.conn.sent) != 0 {
+		t.Fatalf("al reanudar respondió mensajes viejos: %+v", h.conn.sent)
+	}
+	h.conn.queue = append(h.conn.queue, event("100:3", "100", "hola"))
+	h.app.PollOnce(ctx)
+	if len(h.conn.sent) != 1 {
+		t.Fatalf("no volvió a responder: %+v", h.conn.sent)
 	}
 }
 
