@@ -63,7 +63,7 @@ func (f *openCodeFake) server(t *testing.T) string {
 	return srv.URL
 }
 
-func TestOpenCodeListaLoQueBotearPuedeUsar(t *testing.T) {
+func TestOpenCodeListaTodosSusModelos(t *testing.T) {
 	h := newHarness(t)
 	f := &openCodeFake{}
 	url := f.server(t)
@@ -71,7 +71,7 @@ func TestOpenCodeListaLoQueBotearPuedeUsar(t *testing.T) {
 	// También con la dirección …/zen/v1.
 	for _, base := range []string{url + "/inference", url + "/zen/v1/"} {
 		code, body := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"provider": "opencode", "baseUrl": base, "secret": "sk"}, &out)
-		if code != 200 || ids(out.Models) != "big-pickle,gemini-4-argon,glm-5.3,gpt-6-sol,qwen3.8-flash" || out.Models[0].Name != "big-pickle Free" || out.Models[2].Name != "GLM 5.3" || out.Models[2].MaxTokens != 131072 {
+		if code != 200 || ids(out.Models) != "bge-m3,big-pickle,gemini-4-argon,glm-5.3,gpt-6-sol,qwen3.8-flash,sin-herramientas" || out.Models[3].Name != "GLM 5.3" || out.Models[3].MaxTokens != 131072 {
 			t.Fatalf("%s: %d %s", base, code, body)
 		}
 	}

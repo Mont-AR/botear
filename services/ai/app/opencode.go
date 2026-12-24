@@ -24,26 +24,10 @@ const (
 type openCodeModel struct {
 	ID    string                     `json:"id"`
 	Name  string                     `json:"name"`
-	Type  string                     `json:"type"`
 	API   map[string]json.RawMessage `json:"api"`
 	Limit struct {
 		Output int `json:"output"`
 	} `json:"limit"`
-	Capabilities struct {
-		Tools struct {
-			Supported *bool `json:"supported"`
-		} `json:"tools"`
-	} `json:"capabilities"`
-	Cost struct {
-		Text *struct {
-			Input struct {
-				Price float64 `json:"price"`
-			} `json:"input"`
-			Output struct {
-				Price float64 `json:"price"`
-			} `json:"output"`
-		} `json:"text"`
-	} `json:"cost"`
 }
 
 // format es la forma con la que se le habla al modelo.
@@ -53,11 +37,6 @@ func (m openCodeModel) format() string {
 		return "anthropic"
 	}
 	return "openai"
-}
-
-// free dice si el modelo es gratis. OpenCode puede limitarlos fuera de su app: lo decide su respuesta.
-func (m openCodeModel) free() bool {
-	return m.Cost.Text != nil && m.Cost.Text.Input.Price == 0 && m.Cost.Text.Output.Price == 0
 }
 
 // openCodeURLs son las direcciones de la lista de modelos, de chat completions y de la Messages API,
@@ -78,8 +57,6 @@ func parseOpenCode(raw []byte) ([]openCodeModel, error) {
 	return r.Data, err
 }
 
-// openCodeModels son los modelos que Botear puede usar: los de texto con herramientas, que usa el
-// asistente.
 func openCodeModels(raw []byte) ([]Model, error) {
 	list, err := parseOpenCode(raw)
 	if err != nil {
@@ -87,16 +64,12 @@ func openCodeModels(raw []byte) ([]Model, error) {
 	}
 	out := []Model{}
 	for _, m := range list {
-		tools := m.Capabilities.Tools.Supported
-		if m.ID == "" || m.Type != "chat" || (tools != nil && !*tools) {
+		if m.ID == "" {
 			continue
 		}
 		name := m.Name
 		if name == "" {
 			name = m.ID
-		}
-		if m.free() && !strings.Contains(strings.ToLower(name), "free") {
-			name += " Free"
 		}
 		out = append(out, Model{ID: m.ID, Name: name, MaxTokens: m.Limit.Output, Thinking: []string{}, Efforts: []string{}})
 	}

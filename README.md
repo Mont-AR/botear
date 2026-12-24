@@ -82,7 +82,7 @@ Botear puede usar Claude, ChatGPT, DeepSeek, Gemini, Groq, OpenRouter, OpenCode 
 
 1. En **AI connections**, tocá **Add connection** y elegí el proveedor.
 2. Poné la clave de la API. La URL queda vacía, salvo para LM Studio.
-3. Elegí el modelo de la lista: Botear le pide al proveedor los modelos que ofrece con esa URL y esa clave. Si el proveedor no los lista, escribí el modelo tal como lo muestra (por ejemplo `claude-opus-5-5` o `deepseek-chat`).
+3. Elegí el modelo de la lista: Botear le pide al proveedor los modelos que ofrece con esa URL y esa clave. La lista llega tal como la da el proveedor, así que puede traer modelos que no chatean. Si el proveedor no los lista, escribí el modelo tal como lo muestra (por ejemplo `claude-opus-5-5` o `deepseek-chat`).
 4. Tocá **Test**: el modelo responde una frase corta si la clave y el modelo están bien.
 
 En **Advanced options** podés fijar el máximo de tokens por respuesta (hasta 16.000, pensamiento incluido; vacío, Botear elige según el uso) y, en los modelos que piensan, si piensa y con cuánto esfuerzo. Solo aparece lo que admite el modelo elegido:
@@ -92,7 +92,7 @@ En **Advanced options** podés fijar el máximo de tokens por respuesta (hasta 1
 - **Gemini, Groq, OpenRouter y OpenCode:** cada modelo piensa como lo hace por defecto; Botear todavía no lo deja cambiar.
 - **DeepSeek y LM Studio:** no dejan fijar el pensamiento; depende del modelo (por ejemplo, `deepseek-reasoner` piensa y `deepseek-chat` no).
 
-En **OpenCode**, la clave es la de su [consola](https://opencode.ai/console), y se cobra por uso. Se listan sus modelos de texto: Claude, GPT, Gemini, Grok, GLM, Kimi, DeepSeek, Qwen y otros. OpenCode avisa que los gratuitos son para usar dentro de su app: si no acepta uno, la prueba muestra su motivo y hay que elegir uno pago.
+En **OpenCode**, la clave es la de su [consola](https://opencode.ai/console), y se cobra por uso. OpenCode avisa que los gratuitos son para usar dentro de su app: si no acepta uno, la prueba muestra su motivo y hay que elegir uno pago.
 
 Si el proveedor rechaza una opción, la prueba muestra su motivo.
 

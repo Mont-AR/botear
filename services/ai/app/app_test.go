@@ -497,15 +497,15 @@ func TestListarModelos(t *testing.T) {
 		t.Fatal("otra organización usó la clave de la conexión")
 	}
 
-	// Tipo OpenAI: solo modelos de chat, ordenados; el esfuerzo en los que razonan.
+	// Tipo OpenAI: la lista entera, ordenada; el esfuerzo en los que razonan.
 	var gpt struct{ Models []Model }
-	if code, body := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"provider": "openai", "baseUrl": srv.URL + "/v1", "secret": "sk-oa"}, &gpt); code != 200 || len(gpt.Models) != 2 {
+	if code, body := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"provider": "openai", "baseUrl": srv.URL + "/v1", "secret": "sk-oa"}, &gpt); code != 200 || len(gpt.Models) != 4 || len(gpt.Models[2].Efforts) != 3 {
 		t.Fatalf("modelos de OpenAI: %d %s", code, body)
 	}
 	if !reasons("gpt-5.5") || reasons("gpt-5-chat-latest") || reasons("o1-mini") || !reasons("o3") {
 		t.Fatal("modelos de OpenAI que razonan")
 	}
-	if gpt.Models[0].ID != "gpt-4o" || len(gpt.Models[0].Efforts) != 0 || gpt.Models[1].ID != "gpt-5.5" || len(gpt.Models[1].Efforts) != 3 || fake.auth != "Bearer sk-oa" {
+	if gpt.Models[1].ID != "gpt-4o" || len(gpt.Models[1].Efforts) != 0 || gpt.Models[2].ID != "gpt-5.5" || len(gpt.Models[2].Efforts) != 3 || fake.auth != "Bearer sk-oa" {
 		t.Fatalf("modelos de OpenAI: %+v", gpt.Models)
 	}
 	// LM Studio no pide clave.

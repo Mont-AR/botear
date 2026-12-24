@@ -37,7 +37,7 @@ const (
 	// y no fija el máximo, para que no gaste todo pensando.
 	ThinkingMinTokens = 4096
 	ModelsTimeout     = 15 * time.Second
-	MaxModels         = 500
+	MaxModels         = 2000
 	maxModelPages     = 5
 )
 
@@ -208,41 +208,15 @@ func anthropicModels(raw []byte) ([]Model, bool, string, error) {
 	return out, r.HasMore, r.LastID, nil
 }
 
-// chatModel dice si un modelo de una API tipo OpenAI sirve para chatear. OpenAI también lista
-// modelos de imágenes, audio y embeddings, y LM Studio los de embeddings.
-func chatModel(id string) bool {
-	lower := strings.ToLower(id)
-	for _, word := range []string{"embed", "tts", "whisper", "dall-e", "image", "moderation", "transcribe", "realtime", "audio", "babbage", "davinci", "sora", "rerank"} {
-		if strings.Contains(lower, word) {
-			return false
-		}
-	}
-	return true
-}
-
-// otherModels son palabras de los modelos de cada proveedor que no conversan, además de las de chatModel.
-var otherModels = map[string][]string{
-	"gemini": {"veo", "lyria", "aqa", "-live"},
-	"groq":   {"guard", "orpheus"},
-}
-
-// openRouterChat dice si un modelo de OpenRouter responde en el chat y admite herramientas, que usa
-// el asistente. Los que solo corren en lotes están en la misma lista. Un dato que falta no lo descarta.
-func openRouterChat(endpoints, parameters []string) bool {
-	chat := len(endpoints) == 0 || slices.ContainsFunc(endpoints, func(e string) bool { return strings.HasSuffix(e, "/chat/completions") })
-	return chat && (len(parameters) == 0 || slices.Contains(parameters, "tools"))
-}
-
+// openAIModels lee la lista de una API tipo OpenAI, tal como la da el proveedor.
 func openAIModels(provider string, raw []byte) ([]Model, error) {
 	if provider == "opencode" {
 		return openCodeModels(raw)
 	}
 	var r struct {
 		Data []struct {
-			ID         string   `json:"id"`
-			Name       string   `json:"name"`
-			Endpoints  []string `json:"endpoints"`
-			Parameters []string `json:"supported_parameters"`
+			ID   string `json:"id"`
+			Name string `json:"name"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil {
@@ -250,25 +224,16 @@ func openAIModels(provider string, raw []byte) ([]Model, error) {
 	}
 	out := make([]Model, 0, len(r.Data))
 	for _, d := range r.Data {
-		if d.ID == "" || !chatModel(d.ID) {
+		if d.ID == "" {
 			continue
 		}
-		if slices.ContainsFunc(otherModels[provider], func(word string) bool { return strings.Contains(d.ID, word) }) {
-			continue
-		}
-		m := Model{ID: d.ID, Name: d.ID, Thinking: []string{}, Efforts: []string{}}
-		switch provider {
-		case "gemini":
+		m := Model{ID: d.ID, Name: d.Name, Thinking: []string{}, Efforts: []string{}}
+		if provider == "gemini" {
 			// La lista los trae como models/gemini-…, y el chat los acepta sin el prefijo.
 			m.ID = strings.TrimPrefix(d.ID, "models/")
+		}
+		if m.Name == "" {
 			m.Name = m.ID
-		case "openrouter":
-			if !openRouterChat(d.Endpoints, d.Parameters) {
-				continue
-			}
-			if d.Name != "" {
-				m.Name = d.Name
-			}
 		}
 		if provider == "openai" && reasons(d.ID) {
 			m.Efforts = append(m.Efforts, OpenAIEfforts...)
