@@ -23,7 +23,8 @@ type Provider struct {
 	DefaultURL string `json:"defaultUrl"`
 	// KeyRequired indica si hace falta una clave. LM Studio corre en tu computadora y no la pide.
 	KeyRequired bool `json:"keyRequired"`
-	// format es la forma de la API: "anthropic" (Messages API) u "openai" (chat completions).
+	// format es la forma de la API: "anthropic" (Messages API) u "openai" (chat completions). En
+	// OpenCode depende del modelo (ver route).
 	format string
 	// tokensField es el nombre del límite de salida en el formato openai.
 	tokensField string
@@ -37,6 +38,7 @@ var Providers = []Provider{
 	{ID: "gemini", Name: "Gemini (Google)", DefaultURL: "https://generativelanguage.googleapis.com/v1beta/openai", KeyRequired: true, format: "openai", tokensField: "max_tokens"},
 	{ID: "groq", Name: "Groq", DefaultURL: "https://api.groq.com/openai/v1", KeyRequired: true, format: "openai", tokensField: "max_completion_tokens"},
 	{ID: "openrouter", Name: "OpenRouter", DefaultURL: "https://openrouter.ai/api/v1", KeyRequired: true, format: "openai", tokensField: "max_tokens"},
+	{ID: "opencode", Name: "OpenCode", DefaultURL: "https://opencode.ai/inference", KeyRequired: true, format: "openai", tokensField: "max_tokens"},
 	{ID: "lmstudio", Name: "LM Studio (local)", format: "openai", tokensField: "max_tokens"},
 }
 
@@ -144,6 +146,10 @@ func anthropicBody(model string, maxTokens int, system string, messages any, opt
 
 // Complete le pide una respuesta al proveedor.
 func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model, key string, opts Options, in CompleteRequest) (Answer, error) {
+	p, baseURL, err := route(ctx, out, p, baseURL, model)
+	if err != nil {
+		return Answer{}, err
+	}
 	messages := normalize(in.Messages)
 	var (
 		path string
@@ -213,10 +219,13 @@ func setHeaders(req *http.Request, p Provider, key string) {
 	req.Header.Set("User-Agent", "Botear")
 	if p.format == "anthropic" {
 		req.Header.Set("anthropic-version", AnthropicVersion)
-		if key != "" {
-			req.Header.Set("x-api-key", key)
-		}
-	} else if key != "" {
+	}
+	if key == "" {
+		return
+	}
+	if p.format == "anthropic" && p.ID != "opencode" {
+		req.Header.Set("x-api-key", key)
+	} else {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
 }

@@ -132,7 +132,7 @@
 <Modal title={editing ? 'Edit the flow with AI' : 'Create a flow with AI'} {onclose} wide>
   {#if connections.length === 0}
     <p class="notice">
-      Connect an AI first: Claude, ChatGPT, DeepSeek, Gemini, Groq, OpenRouter, or a model in LM Studio.
+      Connect an AI first: Claude, ChatGPT, DeepSeek, Gemini, Groq, OpenRouter, OpenCode, or a model in LM Studio.
       <a href="#/organization/ai" onclick={onclose}>Go to AI connections</a>
     </p>
   {:else}

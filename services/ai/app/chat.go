@@ -216,7 +216,8 @@ func toolResult(s string) string {
 
 // openAIReplay es lo que un proveedor con la forma de OpenAI pide de vuelta de un turno del modelo.
 type openAIReplay struct {
-	// Reasoning es el razonamiento de DeepSeek en un turno con herramientas.
+	// Reasoning es el razonamiento de DeepSeek y de los modelos de OpenCode en un turno con
+	// herramientas. En OpenCode vuelve solo al modelo que lo escribió (Model).
 	Reasoning string `json:"reasoning_content,omitempty"`
 	// Extra y CallExtra son el extra_content de Gemini, con la firma de su pensamiento: el del
 	// mensaje y el de cada herramienta, por id. Gemini 3 rechaza una herramienta sin su firma.
@@ -261,7 +262,7 @@ func openAIMessages(p Provider, model, system string, messages []ChatMessage) []
 				}
 			}
 			switch {
-			case p.ID == "deepseek" && replay.Reasoning != "":
+			case replay.Reasoning != "" && (p.ID == "deepseek" || p.ID == "opencode" && replay.Model == model):
 				msg["reasoning_content"] = replay.Reasoning
 			case p.ID == "gemini" && jsonObject(replay.Extra):
 				msg["extra_content"] = replay.Extra
@@ -285,6 +286,10 @@ func openAIMessages(p Provider, model, system string, messages []ChatMessage) []
 
 // Chat hace un turno del asistente con herramientas.
 func Chat(ctx context.Context, out svc.Outbound, p Provider, baseURL, model, key string, opts Options, maxTokens int, in ChatRequest) (ChatAnswer, error) {
+	p, baseURL, err := route(ctx, out, p, baseURL, model)
+	if err != nil {
+		return ChatAnswer{}, err
+	}
 	var (
 		path string
 		body map[string]any
@@ -432,6 +437,8 @@ func openAIChat(p Provider, model string, raw []byte) (ChatAnswer, error) {
 	switch {
 	case p.ID == "deepseek" && choice.Message.Reasoning != "" && len(out.ToolCalls) > 0:
 		out.Raw, _ = json.Marshal(openAIReplay{Reasoning: choice.Message.Reasoning})
+	case p.ID == "opencode" && choice.Message.Reasoning != "" && len(out.ToolCalls) > 0:
+		out.Raw, _ = json.Marshal(openAIReplay{Reasoning: choice.Message.Reasoning, Model: model})
 	case p.ID == "gemini" && (jsonObject(choice.Message.Extra) || len(callExtra) > 0):
 		replay := openAIReplay{CallExtra: callExtra}
 		if jsonObject(choice.Message.Extra) {

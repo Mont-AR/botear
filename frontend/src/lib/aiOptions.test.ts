@@ -52,8 +52,8 @@ describe('noOptionsHint', () => {
     expect(noOptionsHint('anthropic', 'claude-x', true, true)).toContain("doesn't have thinking options");
   });
 
-  it('con Gemini, Groq y OpenRouter el pensamiento queda como lo trae el modelo', () => {
-    for (const provider of ['gemini', 'groq', 'openrouter'] as const) {
+  it('con Gemini, Groq, OpenRouter y OpenCode el pensamiento queda como lo trae el modelo', () => {
+    for (const provider of ['gemini', 'groq', 'openrouter', 'opencode'] as const) {
       expect(noOptionsHint(provider, 'x', true, true)).toContain("doesn't set the thinking");
       expect(checkOptions(provider, 'openai/gpt-5.5', 0, '', 'low')).toContain("doesn't let you set the effort");
     }

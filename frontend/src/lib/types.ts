@@ -193,7 +193,7 @@ export interface ApiConnection {
   endpoints: ApiEndpoint[];
 }
 
-export type AiProviderId = 'anthropic' | 'openai' | 'deepseek' | 'gemini' | 'groq' | 'openrouter' | 'lmstudio';
+export type AiProviderId = 'anthropic' | 'openai' | 'deepseek' | 'gemini' | 'groq' | 'openrouter' | 'opencode' | 'lmstudio';
 
 export interface AiProvider {
   id: AiProviderId;
@@ -212,6 +212,7 @@ export const AI_PROVIDERS: AiProvider[] = [
   { id: 'gemini', name: 'Gemini (Google)', defaultUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', keyRequired: true, modelPlaceholder: 'Model name from Google AI Studio' },
   { id: 'groq', name: 'Groq', defaultUrl: 'https://api.groq.com/openai/v1', keyRequired: true, modelPlaceholder: 'openai/gpt-oss-120b' },
   { id: 'openrouter', name: 'OpenRouter', defaultUrl: 'https://openrouter.ai/api/v1', keyRequired: true, modelPlaceholder: 'provider/model, as OpenRouter shows it' },
+  { id: 'opencode', name: 'OpenCode', defaultUrl: 'https://opencode.ai/inference', keyRequired: true, modelPlaceholder: 'glm-5.3' },
   { id: 'lmstudio', name: 'LM Studio (local)', defaultUrl: '', keyRequired: false, modelPlaceholder: 'Model identifier shown in LM Studio' },
 ];
 

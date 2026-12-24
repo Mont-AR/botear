@@ -4,7 +4,7 @@
 //	GET /stock   API de ejemplo de un negocio. Pide "Authorization: Bearer <FAKE_API_KEY>".
 //	POST /anthropic/v1/messages  imita la API de Claude. Pide "x-api-key: <FAKE_API_KEY>".
 //	POST /openai/v1/chat/completions  imita las APIs con la forma de OpenAI (ChatGPT,
-//	   DeepSeek, Gemini, Groq, OpenRouter, LM Studio). Pide "Authorization: Bearer <FAKE_API_KEY>".
+//	   DeepSeek, Gemini, Groq, OpenRouter, OpenCode, LM Studio). Pide "Authorization: Bearer <FAKE_API_KEY>".
 //	GET /anthropic/v1/models y GET /openai/v1/models  listan los modelos simulados, con la
 //	   misma clave que la respuesta.
 //	GET /test/calls  pedidos que recibió, sin los encabezados ni las claves.
@@ -287,6 +287,21 @@ func (s *state) openAIModels(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
+// openCodeModels imita el catálogo de OpenCode: público, pero rechaza una clave mala.
+func (s *state) openCodeModels(w http.ResponseWriter, r *http.Request) {
+	s.record(r, nil)
+	if auth := r.Header.Get("Authorization"); auth != "" && auth != "Bearer "+s.key {
+		reply(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"message": "Invalid credential"}})
+		return
+	}
+	model := func(id, api string) map[string]any {
+		return map[string]any{"id": id, "name": id, "type": "chat", "api": map[string]any{api: map[string]any{}}}
+	}
+	reply(w, http.StatusOK, map[string]any{"object": "list", "data": []map[string]any{
+		model("gpt-6-sol", "responses"), model("claude-haiku-5-5", "messages"), model("glm-5.3", "chat-completions"),
+	}})
+}
+
 func (s *state) stock(w http.ResponseWriter, r *http.Request) {
 	s.record(r, nil)
 	if r.Header.Get("Authorization") != "Bearer "+s.key {
@@ -326,6 +341,13 @@ func Handler(key string) http.Handler {
 	mux.HandleFunc("POST /openai/v1/chat/completions", s.openai)
 	mux.HandleFunc("GET /anthropic/v1/models", s.anthropicModels)
 	mux.HandleFunc("GET /openai/v1/models", s.openAIModels)
+	// OpenCode sirve cada modelo por una de las dos formas, y su catálogo dice cuál.
+	mux.HandleFunc("GET /opencode/v1/models", s.openCodeModels)
+	mux.HandleFunc("POST /opencode/openai/v1/chat/completions", s.openai)
+	mux.HandleFunc("POST /opencode/anthropic/v1/messages", func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("x-api-key", strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		s.anthropic(w, r)
+	})
 	mux.HandleFunc("GET /test/calls", s.list)
 	return mux
 }

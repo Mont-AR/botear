@@ -78,7 +78,7 @@ En modo local (`BOTEAR_MODE=local`) se puede llamar a la red local y a tu comput
 
 ## Conectar la IA
 
-Botear puede usar Claude, ChatGPT, DeepSeek, Gemini, Groq, OpenRouter o un modelo que corra en tu computadora con LM Studio.
+Botear puede usar Claude, ChatGPT, DeepSeek, Gemini, Groq, OpenRouter, OpenCode o un modelo que corra en tu computadora con LM Studio.
 
 1. En **AI connections**, tocá **Add connection** y elegí el proveedor.
 2. Poné la clave de la API. La URL queda vacía, salvo para LM Studio.
@@ -89,8 +89,10 @@ En **Advanced options** podés fijar el máximo de tokens por respuesta (hasta 1
 
 - **Claude:** la lista de modelos dice qué admite cada uno. Algunos (Fable, Mythos, Opus 5.5) siempre piensan, y para que piensen menos se baja el esfuerzo. Sin pensar, el esfuerzo llega hasta High.
 - **ChatGPT:** en los modelos que razonan (o1, o3, o4 y gpt-5) se elige el esfuerzo: Low, Medium o High.
-- **Gemini, Groq y OpenRouter:** cada modelo piensa como lo hace por defecto; Botear todavía no lo deja cambiar.
+- **Gemini, Groq, OpenRouter y OpenCode:** cada modelo piensa como lo hace por defecto; Botear todavía no lo deja cambiar.
 - **DeepSeek y LM Studio:** no dejan fijar el pensamiento; depende del modelo (por ejemplo, `deepseek-reasoner` piensa y `deepseek-chat` no).
+
+En **OpenCode**, la clave es la de su [consola](https://opencode.ai/console), y se cobra por uso. Se listan los modelos abiertos (GLM, Kimi, DeepSeek, Qwen…) y los de Claude. No aparecen los que Botear no puede usar: GPT, Grok y Gemini, que ahí se sirven por otra API, y los gratis, que solo andan dentro de su app. La suscripción OpenCode Go tampoco sirve: es para agentes de programación.
 
 Si el proveedor rechaza una opción, la prueba muestra su motivo.
 

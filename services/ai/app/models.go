@@ -234,6 +234,9 @@ func openRouterChat(endpoints, parameters []string) bool {
 }
 
 func openAIModels(provider string, raw []byte) ([]Model, error) {
+	if provider == "opencode" {
+		return openCodeModels(raw)
+	}
 	var r struct {
 		Data []struct {
 			ID         string   `json:"id"`
@@ -279,6 +282,9 @@ func openAIModels(provider string, raw []byte) ([]Model, error) {
 // ListModels le pide al proveedor los modelos que ofrece con esa URL y esa clave.
 func ListModels(ctx context.Context, out svc.Outbound, p Provider, baseURL, key string) ([]Model, error) {
 	base := strings.TrimRight(baseURL, "/")
+	if p.ID == "opencode" {
+		base = openCodeBase(base) + "/v1"
+	}
 	var all []Model
 	after := ""
 	for page := 0; page < maxModelPages; page++ {

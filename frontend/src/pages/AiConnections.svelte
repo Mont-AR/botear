@@ -211,7 +211,7 @@
     {#if connections.length === 0}
       <div class="card empty">
         <h2>No AI connections yet</h2>
-        <p>Connect Claude, ChatGPT, DeepSeek, Gemini, Groq, OpenRouter or a model running in LM Studio.</p>
+        <p>Connect Claude, ChatGPT, DeepSeek, Gemini, Groq, OpenRouter, OpenCode or a model running in LM Studio.</p>
       </div>
     {:else}
       <div class="connections">

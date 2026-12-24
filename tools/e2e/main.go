@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -545,6 +546,9 @@ func conectarIA() (claudeID string) {
 			{"gemini", "deepseek-chat", apisURL + "/openai/v1", ""},
 			{"groq", "deepseek-chat", apisURL + "/openai/v1", ""},
 			{"openrouter", "deepseek-chat", apisURL + "/openai/v1", ""},
+			// OpenCode habla con Claude de una forma y con los demás de otra, según su catálogo.
+			{"opencode", "claude-haiku-5-5", apisURL + "/opencode", ""},
+			{"opencode", "glm-5.3", apisURL + "/opencode", ""},
 		}
 		for _, c := range conexiones {
 			// El formulario muestra los modelos que ofrece el proveedor con esa URL y esa clave.
@@ -559,13 +563,18 @@ func conectarIA() (claudeID string) {
 				}
 			}
 			r.json(&list)
-			if len(list.Models) == 0 || list.Models[0].ID != c.model {
+			if !slices.ContainsFunc(list.Models, func(m struct {
+				ID      string
+				Efforts []string
+			}) bool {
+				return m.ID == c.model
+			}) {
 				return fmt.Errorf("%s listó %+v", c.provider, list.Models)
 			}
 			if c.provider == "anthropic" && len(list.Models[0].Efforts) != 5 {
 				return fmt.Errorf("Claude no informó los niveles de esfuerzo: %+v", list.Models[0])
 			}
-			r = api("POST", "/ai-connections", map[string]any{"name": "Asistente " + c.provider, "provider": c.provider, "model": c.model, "baseUrl": c.url, "secret": apiKey, "effort": c.effort})
+			r = api("POST", "/ai-connections", map[string]any{"name": "Asistente " + c.provider + " " + c.model, "provider": c.provider, "model": c.model, "baseUrl": c.url, "secret": apiKey, "effort": c.effort})
 			if err := expect(r, 201, "POST /api/ai-connections ("+c.provider+")"); err != nil {
 				return err
 			}
@@ -604,7 +613,7 @@ func conectarIA() (claudeID string) {
 		if err := expect(api("DELETE", "/ai-connections/"+mala.ID, nil), 204, "borrar la conexión"); err != nil {
 			return err
 		}
-		if n := llamadas("/anthropic/v1/messages") + llamadas("/openai/v1/chat/completions"); n != len(conexiones)+1 {
+		if n := llamadas("/anthropic/v1/messages") + llamadas("/openai/v1/chat/completions") + llamadas("/opencode/anthropic/v1/messages") + llamadas("/opencode/openai/v1/chat/completions"); n != len(conexiones)+1 {
 			return fmt.Errorf("los modelos recibieron %d pedidos y se esperaban %d, uno por conexión y el de la clave mala", n, len(conexiones)+1)
 		}
 		return nil
@@ -931,7 +940,7 @@ func verificar() {
 				}
 			}
 			api("GET", "/ai-connections", nil).json(&ia)
-			if len(ia.Connections) != 5 {
+			if len(ia.Connections) != 7 {
 				return fmt.Errorf("las conexiones a la IA no quedaron guardadas: %+v", ia.Connections)
 			}
 			for _, c := range ia.Connections {
