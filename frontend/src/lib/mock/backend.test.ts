@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { accessFrom, toggleAccess, togglePermission } from '../permissions';
-import { ALL_PERMISSIONS, type Permission } from '../types';
+import { ALL_PERMISSIONS, OWNER_ROLE } from '../types';
 import { ApiError, backend } from './backend';
 import { DEMO_OPENAPI } from './seed';
+import { addTeam, grant, setAccess } from './team.fixture';
+import type { FlowDefinition } from '../types';
 
 const OWNER = 'u-ana';
 const MEMBER = 'u-bruno';
 
-const grant = (permissions: Permission[]) => backend.saveRoleAccess(OWNER, { agent: accessFrom(permissions) });
 const code = (run: () => unknown) => {
   try {
     run();
@@ -17,7 +17,10 @@ const code = (run: () => unknown) => {
   return null;
 };
 
-beforeEach(() => backend.reset());
+beforeEach(() => {
+  backend.reset();
+  addTeam();
+});
 
 describe('permisos por rol', () => {
   beforeEach(() => grant([]));
@@ -53,7 +56,7 @@ describe('permisos por rol', () => {
   });
 
   it('cada permiso de bots habilita solo su acción', () => {
-    const input = { name: 'Nuevo', flowId: 'f-cakes', service: 'meta' as const };
+    const input = { name: 'Nuevo', flowId: 'f-cakes', service: 'whatsapp' as const };
     const changes = { name: 'Local', flowId: 'f-cakes' };
 
     grant(['bots.create']);
@@ -86,89 +89,12 @@ describe('permisos por rol', () => {
     expect(code(() => backend.deleteConversation(MEMBER, 'c-sofia'))).toBeNull();
   });
 
-  it('cualquier acción incluye ver', () => {
-    grant(['flows.edit', 'bots.view']);
-    const agent = backend.snapshot(OWNER).roles.find((role) => role.id === 'agent')!;
-    expect(agent.permissions).toEqual(['flows.view', 'flows.edit', 'bots.view']);
-    expect(agent.conversationDefault).toEqual([]);
-  });
-
   it('solo el dueño pausa el bot, aun con todos los permisos', () => {
     grant([...ALL_PERMISSIONS]);
     expect(code(() => backend.setBotStatus(MEMBER, 'b-espiga', 'paused'))).toBe('forbidden');
     expect(code(() => backend.setBotStatus(OWNER, 'b-espiga', 'paused'))).toBeNull();
   });
 
-  it('sin rol no tiene permisos, y el rol nuevo aplica enseguida', () => {
-    backend.setMemberRole(OWNER, MEMBER, null);
-    expect(backend.snapshot(MEMBER).flows).toEqual([]);
-    backend.setMemberRole(OWNER, MEMBER, 'admin');
-    expect(backend.snapshot(MEMBER).flows).not.toEqual([]);
-  });
-
-  it('un cambio en el rol alcanza a todos sus usuarios', () => {
-    backend.setMemberRole(OWNER, 'u-carla', 'agent');
-    grant(['flows.create']);
-    expect(code(() => backend.createFlow(MEMBER, 'A'))).toBeNull();
-    expect(code(() => backend.createFlow('u-carla', 'B'))).toBeNull();
-  });
-
-  it('solo el dueño cambia roles y permisos, y su rol es fijo', () => {
-    expect(code(() => backend.saveRoleAccess(MEMBER, { agent: accessFrom([]) }))).toBe('forbidden');
-    expect(code(() => backend.setMemberRole(MEMBER, 'u-carla', 'agent'))).toBe('forbidden');
-    expect(code(() => backend.setMemberRole(OWNER, OWNER, 'agent'))).toBe('invalid');
-    expect(code(() => backend.setMemberRole(OWNER, MEMBER, 'owner'))).toBe('invalid');
-    expect(code(() => backend.saveRoleAccess(OWNER, { owner: accessFrom([]) }))).toBe('invalid');
-  });
-});
-
-describe('roles propios', () => {
-  const details = { name: 'Flow editor', description: 'Builds flows.' };
-  const roleOf = (id: string) => backend.snapshot(OWNER).roles.find((role) => role.id === id)!;
-
-  it('arranca con Admin y Agent, además del dueño', () => {
-    expect(backend.snapshot(OWNER).roles.map((role) => role.name)).toEqual(['Admin', 'Agent']);
-  });
-
-  it('solo el dueño los crea, cambia y elimina', () => {
-    expect(code(() => backend.createRole(MEMBER, details))).toBe('forbidden');
-    const role = backend.createRole(OWNER, details);
-    expect(code(() => backend.updateRole(MEMBER, role.id, details))).toBe('forbidden');
-    expect(code(() => backend.deleteRole(MEMBER, role.id))).toBe('forbidden');
-    expect(code(() => backend.saveRoleAccess(MEMBER, { [role.id]: accessFrom([]) }))).toBe('forbidden');
-  });
-
-  it('un rol nuevo no puede hacer nada hasta que le asignen permisos', () => {
-    const role = backend.createRole(OWNER, details);
-    backend.setMemberRole(OWNER, 'u-eli', role.id);
-    expect(backend.snapshot('u-eli').flows).toEqual([]);
-    expect(code(() => backend.createFlow('u-eli', 'A'))).toBe('forbidden');
-    backend.saveRoleAccess(OWNER, { [role.id]: accessFrom(['flows.create']) });
-    expect(code(() => backend.createFlow('u-eli', 'A'))).toBeNull();
-    expect(roleOf(role.id).permissions).toEqual(['flows.view', 'flows.create']);
-  });
-
-  it('el nombre es obligatorio, único y no puede ser el del dueño', () => {
-    expect(code(() => backend.createRole(OWNER, { ...details, name: ' ' }))).toBe('invalid');
-    expect(code(() => backend.createRole(OWNER, { ...details, name: 'a'.repeat(41) }))).toBe('invalid');
-    expect(code(() => backend.createRole(OWNER, { ...details, name: 'agent' }))).toBe('conflict');
-    expect(code(() => backend.createRole(OWNER, { ...details, name: 'OWNER' }))).toBe('conflict');
-    expect(code(() => backend.updateRole(OWNER, 'agent', { ...details, name: 'Agent' }))).toBeNull();
-    expect(code(() => backend.updateRole(OWNER, 'agent', { ...details, name: 'Admin' }))).toBe('conflict');
-  });
-
-  it('no se elimina un rol con miembros', () => {
-    expect(code(() => backend.deleteRole(OWNER, 'agent'))).toBe('conflict');
-    backend.setMemberRole(OWNER, MEMBER, null);
-    expect(code(() => backend.deleteRole(OWNER, 'agent'))).toBeNull();
-    expect(backend.snapshot(OWNER).roles.map((role) => role.id)).toEqual(['admin']);
-  });
-
-  it('un miembro solo recibe un rol que existe', () => {
-    expect(code(() => backend.setMemberRole(OWNER, MEMBER, 'inventado'))).toBe('invalid');
-    expect(code(() => backend.addMember(OWNER, { name: 'N', email: 'n@example.com', role: 'inventado' }))).toBe('invalid');
-    expect(code(() => backend.saveRoleAccess(OWNER, { inventado: accessFrom([]) }))).toBe('invalid');
-  });
 });
 
 describe('conversaciones por cada bot', () => {
@@ -176,8 +102,6 @@ describe('conversaciones por cada bot', () => {
   const inFrontDesk = 'c-lucia';
   const inSales = 'c-sofia';
   const agentRole = () => backend.snapshot(OWNER).roles.find((role) => role.id === 'agent')!;
-  const on = (botId: string, permissions: Permission[]) =>
-    backend.saveRoleAccess(OWNER, { agent: { conversationOverrides: { ...agentRole().conversationOverrides, [botId]: permissions } } });
 
   it('responde en su bot y en otro no', () => {
     expect(code(() => backend.reply(MEMBER, inSales, 'Hola'))).toBeNull();
@@ -196,24 +120,17 @@ describe('conversaciones por cada bot', () => {
   it('los permisos de bots valen para todos los bots', () => {
     const changes = { name: 'Local', flowId: 'f-cakes' };
     expect(code(() => backend.updateBot(MEMBER, 'b-sales', changes))).toBe('forbidden');
-    backend.saveRoleAccess(OWNER, { agent: { permissions: ['flows.view', 'bots.edit'] } });
+    setAccess({ permissions: ['flows.view', 'bots.view', 'bots.edit'] });
     for (const botId of ['b-sales', 'b-espiga', 'b-support']) {
       expect(code(() => backend.updateBot(MEMBER, botId, changes)), botId).toBeNull();
     }
-    expect(agentRole().permissions).toContain('bots.view');
     expect(backend.snapshot(MEMBER).bots).toHaveLength(3);
     expect(backend.snapshot(MEMBER).bots.every((bot) => bot.connection.webhookToken !== '')).toBe(true);
     expect(backend.snapshot(MEMBER).templates.length).toBeGreaterThan(0);
   });
 
-  it('un permiso de bots no se guarda como permiso de un bot', () => {
-    on('b-sales', ['bots.edit', 'conversations.view']);
-    expect(agentRole().conversationOverrides['b-sales']).toEqual(['conversations.view']);
-    expect(code(() => backend.updateBot(MEMBER, 'b-sales', { name: 'X', flowId: 'f-cakes' }))).toBe('forbidden');
-  });
-
   it('sin ver las conversaciones de un bot no las recibe', () => {
-    backend.saveRoleAccess(OWNER, { agent: { conversationDefault: [] } });
+    setAccess({ conversationDefault: [] });
     const snapshot = backend.snapshot(MEMBER);
     expect(snapshot.conversations.every((item) => item.botId === 'b-sales')).toBe(true);
     const ids = snapshot.conversations.map((item) => item.id);
@@ -222,7 +139,7 @@ describe('conversaciones por cada bot', () => {
   });
 
   it('sin ver bots, recibe solo el nombre de aquellos cuyas conversaciones ve', () => {
-    backend.saveRoleAccess(OWNER, { agent: { permissions: [], conversationDefault: [] } });
+    setAccess({ permissions: [], conversationDefault: [] });
     const { bots } = backend.snapshot(MEMBER);
     expect(bots.map((bot) => bot.id)).toEqual(['b-sales']);
     expect(bots[0].connection.values).toEqual({});
@@ -230,16 +147,15 @@ describe('conversaciones por cada bot', () => {
   });
 
   it('un bot sin permisos propios usa los de todos los bots, también si es nuevo', () => {
-    const bot = backend.createBot(OWNER, { name: 'Nuevo', flowId: 'f-cakes', service: 'meta' });
+    const bot = backend.createBot(OWNER, { name: 'Nuevo', flowId: 'f-cakes', service: 'whatsapp' });
     const contact = backend.simulateNewContact(bot.id);
     expect(code(() => backend.takeOverConversation(MEMBER, contact.id))).toBe('forbidden');
-    backend.saveRoleAccess(OWNER, { agent: { conversationDefault: ['conversations.edit'] } });
+    setAccess({ conversationDefault: ['conversations.view', 'conversations.edit'] });
     expect(code(() => backend.takeOverConversation(MEMBER, contact.id))).toBeNull();
-    expect(agentRole().conversationDefault).toEqual(['conversations.view', 'conversations.edit']);
   });
 
   it('los permisos propios pueden ser menos que los de todos los bots', () => {
-    backend.saveRoleAccess(OWNER, { agent: { conversationDefault: ['conversations.create'], conversationOverrides: { 'b-espiga': [] } } });
+    setAccess({ conversationDefault: ['conversations.view', 'conversations.create'], conversationOverrides: { 'b-espiga': [] } });
     expect(code(() => backend.reply(MEMBER, inSales, 'Hola'))).toBeNull();
     expect(code(() => backend.reply(MEMBER, inFrontDesk, 'Hola'))).toBe('forbidden');
     expect(conversationOf(inFrontDesk, MEMBER)).toBeUndefined();
@@ -248,26 +164,6 @@ describe('conversaciones por cada bot', () => {
   it('solo se asigna a quien responde en ese bot', () => {
     expect(code(() => backend.assignConversation(OWNER, inFrontDesk, MEMBER))).toBe('invalid');
     expect(code(() => backend.assignConversation(OWNER, inSales, MEMBER))).toBeNull();
-  });
-
-  it('no acepta bots que no existen', () => {
-    expect(code(() => on('b-nada', []))).toBe('invalid');
-  });
-
-  it('si el asesor pierde el permiso en ese bot, sus conversaciones vuelven a esperar', () => {
-    on('b-sales', ['conversations.view']);
-    expect(conversationOf('c-julian')).toMatchObject({ handledBy: 'waiting', assignedTo: null });
-  });
-
-  it('si cambia de rol, también', () => {
-    backend.setMemberRole(OWNER, MEMBER, null);
-    expect(conversationOf('c-julian')).toMatchObject({ handledBy: 'waiting', assignedTo: null });
-  });
-
-  it('una conversación con el bot no pasa a esperar al perder al asignado', () => {
-    backend.assignConversation(OWNER, inSales, MEMBER);
-    backend.setMemberRole(OWNER, MEMBER, null);
-    expect(conversationOf(inSales)).toMatchObject({ handledBy: 'bot', assignedTo: null });
   });
 
   it('eliminar un bot borra sus permisos propios', () => {
@@ -280,48 +176,6 @@ describe('conversaciones por cada bot', () => {
     expect(code(() => backend.deleteBot(OWNER, 'b-sales'))).toBeNull();
   });
 
-  it('solo el dueño cambia los permisos por bot', () => {
-    expect(code(() => backend.saveRoleAccess(MEMBER, { agent: { conversationOverrides: {} } }))).toBe('forbidden');
-  });
-});
-
-describe('toggleAccess', () => {
-  const access = { permissions: [] as Permission[], conversationDefault: ['conversations.view'] as Permission[], conversationOverrides: {} };
-
-  it('en un bot crea sus permisos a partir de los de todos los bots', () => {
-    const next = toggleAccess(access, 'b1', 'conversations.create', true);
-    expect(next.conversationOverrides).toEqual({ b1: ['conversations.view', 'conversations.create'] });
-    expect(next.conversationDefault).toEqual(['conversations.view']);
-  });
-
-  it('los permisos de bots no dependen del bot elegido', () => {
-    const next = toggleAccess(access, 'b1', 'bots.edit', true);
-    expect(next.permissions).toEqual(['bots.view', 'bots.edit']);
-    expect(next.conversationOverrides).toEqual({});
-  });
-});
-
-describe('equipo', () => {
-  const input = { name: 'Nueva', email: 'Nueva@Example.com', role: 'agent' };
-
-  it('el dueño suma miembros con un rol', () => {
-    expect(code(() => backend.addMember(MEMBER, input))).toBe('forbidden');
-    backend.addMember(OWNER, input);
-    const added = backend.snapshot(OWNER).members.find((user) => user.email === 'nueva@example.com');
-    expect(added?.role).toBe('agent');
-  });
-
-  it('valida el correo y que no se repita', () => {
-    expect(code(() => backend.addMember(OWNER, { ...input, email: 'nada' }))).toBe('invalid');
-    expect(code(() => backend.addMember(OWNER, { ...input, email: 'ana@laespiga.demo' }))).toBe('conflict');
-    expect(code(() => backend.addMember(OWNER, { ...input, role: 'owner' }))).toBe('invalid');
-  });
-
-  it('no se puede quitar al dueño', () => {
-    expect(code(() => backend.removeMember(OWNER, OWNER))).toBe('invalid');
-    backend.removeMember(OWNER, MEMBER);
-    expect(backend.snapshot(OWNER).members.map((user) => user.id)).not.toContain(MEMBER);
-  });
 });
 
 describe('conexión del bot', () => {
@@ -332,13 +186,13 @@ describe('conexión del bot', () => {
   const bot = () => backend.snapshot(OWNER).bots.find((item) => item.id === 'b-support')!;
 
   it('un bot nuevo arranca sin conectar y con su servicio', () => {
-    const created = backend.createBot(OWNER, { name: 'Nuevo', flowId: 'f-cakes', service: 'meta' });
-    expect(created.service).toBe('meta');
+    const created = backend.createBot(OWNER, { name: 'Nuevo', flowId: 'f-cakes', service: 'whatsapp' });
+    expect(created.service).toBe('whatsapp');
     expect(created.connection.status).toBe('not_configured');
   });
 
   it('un bot no puede usar un flujo de ejemplo', () => {
-    const input = { name: 'Nuevo', flowId: 'ex-salon', service: 'meta' as const };
+    const input = { name: 'Nuevo', flowId: 'ex-salon', service: 'whatsapp' as const };
     expect(code(() => backend.createBot(OWNER, input))).toBe('invalid');
   });
 
@@ -365,8 +219,8 @@ describe('conexión del bot', () => {
   });
 
   it('el token del webhook lo genera Botear y no se puede cambiar', () => {
-    const created = backend.createBot(OWNER, { name: 'Nuevo', flowId: 'f-cakes', service: 'meta' });
-    const other = backend.createBot(OWNER, { name: 'Otro', flowId: 'f-cakes', service: 'meta' });
+    const created = backend.createBot(OWNER, { name: 'Nuevo', flowId: 'f-cakes', service: 'whatsapp' });
+    const other = backend.createBot(OWNER, { name: 'Otro', flowId: 'f-cakes', service: 'whatsapp' });
     expect(created.connection.webhookToken).toMatch(/^[0-9a-f]{48}$/);
     expect(other.connection.webhookToken).not.toBe(created.connection.webhookToken);
     backend.saveBotConnection(OWNER, created.id, { values: { ...complete.values, webhookToken: 'mio' }, secrets: complete.secrets });
@@ -406,6 +260,18 @@ describe('conexión del bot', () => {
   });
 });
 
+describe('edición local', () => {
+  it('arranca con una sola persona, que es la dueña y puede todo', () => {
+    backend.reset();
+    const snapshot = backend.snapshot(OWNER);
+    expect(snapshot.members).toEqual([snapshot.user]);
+    expect(snapshot.user.role).toBe(OWNER_ROLE);
+    expect(snapshot.roles).toEqual([]);
+    expect(code(() => backend.setBotStatus(OWNER, 'b-espiga', 'paused'))).toBeNull();
+    expect(code(() => backend.reply(OWNER, 'c-lucia', 'Hola'))).toBeNull();
+  });
+});
+
 describe('organización', () => {
   it('solo el dueño cambia su configuración', () => {
     const changes = { name: 'Otro nombre', timeZone: 'UTC' };
@@ -413,20 +279,6 @@ describe('organización', () => {
     expect(code(() => backend.updateOrganization(OWNER, { ...changes, name: ' ' }))).toBe('invalid');
     backend.updateOrganization(OWNER, changes);
     expect(backend.snapshot(MEMBER).organization).toEqual(changes);
-  });
-});
-
-describe('togglePermission', () => {
-  it('marcar una acción suma ver', () => {
-    expect(togglePermission([], 'bots.edit', true)).toEqual(['bots.view', 'bots.edit']);
-  });
-
-  it('quitar ver quita las acciones de ese recurso y nada más', () => {
-    expect(togglePermission(['flows.view', 'bots.view', 'bots.edit'], 'bots.view', false)).toEqual(['flows.view']);
-  });
-
-  it('quitar una acción conserva ver', () => {
-    expect(togglePermission(['bots.view', 'bots.edit'], 'bots.edit', false)).toEqual(['bots.view']);
   });
 });
 
@@ -450,11 +302,25 @@ describe('quién atiende y asignación', () => {
     expect(conversationOf('c-ramiro').handledBy).toBe('bot');
   });
 
+  it('quien toma sin poder responder la deja esperando si nadie la tiene', () => {
+    grant(['conversations.view', 'conversations.edit']);
+    backend.takeOverConversation(MEMBER, 'c-sofia');
+    expect(conversationOf('c-sofia')).toMatchObject({ handledBy: 'waiting', assignedTo: null });
+  });
+
   it('asignar no cambia quién atiende', () => {
     backend.assignConversation(OWNER, 'c-sofia', MEMBER);
     expect(conversationOf('c-sofia')).toMatchObject({ handledBy: 'bot', assignedTo: MEMBER });
     backend.assignConversation(OWNER, 'c-sofia', null);
     expect(conversationOf('c-sofia').assignedTo).toBeNull();
+  });
+
+  it('asignar una que esperaba la pone en manos de quien la tiene, y sacarla la deja esperando', () => {
+    backend.takeOverConversation(OWNER, 'c-sofia');
+    backend.assignConversation(OWNER, 'c-sofia', null);
+    expect(conversationOf('c-sofia')).toMatchObject({ handledBy: 'waiting', assignedTo: null });
+    backend.assignConversation(OWNER, 'c-sofia', MEMBER);
+    expect(conversationOf('c-sofia')).toMatchObject({ handledBy: 'agent', assignedTo: MEMBER });
   });
 
   it('solo se asigna a quien puede responder', () => {
@@ -478,9 +344,83 @@ describe('quién atiende y asignación', () => {
     expect(backend.snapshot(OWNER).messages.length).toBe(before + 2);
   });
 
-  it('eliminar un miembro libera sus conversaciones', () => {
-    backend.removeMember(OWNER, MEMBER);
-    expect(conversationOf('c-julian')).toMatchObject({ handledBy: 'waiting', assignedTo: null });
+});
+
+describe('conexiones a la IA', () => {
+  const input = { name: 'Asistente', provider: 'anthropic' as const, model: 'claude-opus-5-5', baseUrl: '', secret: 'sk-ant-secreta' };
+
+  it('solo el dueño las administra y la clave nunca se devuelve', () => {
+    expect(code(() => backend.saveAiConnection(MEMBER, null, input))).toBe('forbidden');
+    const saved = backend.saveAiConnection(OWNER, null, input);
+    expect(saved).toMatchObject({ baseUrl: 'https://api.anthropic.com', secretSet: true });
+    expect(JSON.stringify(backend.snapshot(OWNER).aiConnections)).not.toContain('sk-ant');
+    expect(backend.snapshot('u-eli').aiConnections).toEqual([]);
+  });
+
+  it('pide modelo, clave y, para LM Studio, la URL', () => {
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, model: '' }))).toBe('invalid');
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, model: 'claude opus' }))).toBe('invalid');
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, secret: '' }))).toBe('invalid');
+    const local = { ...input, provider: 'lmstudio' as const, model: 'qwen3-4b', secret: '' };
+    expect(code(() => backend.saveAiConnection(OWNER, null, local))).toBe('invalid');
+    const saved = backend.saveAiConnection(OWNER, null, { ...local, baseUrl: 'http://host.docker.internal:1234/v1' });
+    expect(saved.secretSet).toBe(false);
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...local, baseUrl: 'http://lm.example.com/v1' }))).toBe('invalid');
+  });
+
+  it('Gemini, Groq, OpenRouter y OpenCode usan su URL y piden clave', () => {
+    for (const [provider, host] of [['gemini', 'googleapis.com'], ['groq', 'api.groq.com'], ['openrouter', 'openrouter.ai'], ['opencode', 'opencode.ai/inference']] as const) {
+      expect(backend.saveAiConnection(OWNER, null, { ...input, provider, model: 'openai/gpt-oss-120b' }).baseUrl).toContain(host);
+      expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, provider, model: 'x', secret: '' }))).toBe('invalid');
+    }
+  });
+
+  it('cambiar de URL pide de nuevo la clave', () => {
+    const saved = backend.saveAiConnection(OWNER, null, input);
+    const moved = { ...input, baseUrl: 'https://proxy.example.com', secret: '' };
+    expect(code(() => backend.saveAiConnection(OWNER, saved.id, moved))).toBe('invalid');
+    expect(code(() => backend.saveAiConnection(OWNER, saved.id, { ...input, name: 'Otro', secret: '' }))).toBeNull();
+  });
+
+  it('no se elimina si un flujo propio la usa', () => {
+    const saved = backend.saveAiConnection(OWNER, null, input);
+    const flow = backend.createFlow(OWNER, 'Con IA');
+    const definition = {
+      start: 'ia',
+      nodes: {
+        ia: { kind: 'ai' as const, connectionId: saved.id, message: 'Hola', instructions: '', knowledge: '', options: [], onError: 'fin', position: { x: 0, y: 0 } },
+        fin: { message: 'Chau', options: [], position: { x: 0, y: 0 } },
+      },
+    };
+    backend.saveFlow(OWNER, flow.id, { name: flow.name, definition });
+    expect(code(() => backend.deleteAiConnection(OWNER, saved.id))).toBe('conflict');
+    backend.deleteFlow(OWNER, flow.id);
+    expect(code(() => backend.deleteAiConnection(OWNER, saved.id))).toBeNull();
+  });
+
+  it('guarda las opciones avanzadas y valida lo que admite cada proveedor', () => {
+    const saved = backend.saveAiConnection(OWNER, null, { ...input, model: 'claude-opus-5', maxTokens: 3000, thinking: 'off', effort: 'high' });
+    expect(saved).toMatchObject({ maxTokens: 3000, thinking: 'off', effort: 'high' });
+    expect(backend.saveAiConnection(OWNER, null, input)).toMatchObject({ maxTokens: 0, thinking: '', effort: '' });
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, thinking: 'off' }))).toBe('invalid');
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...input, maxTokens: 50 }))).toBe('invalid');
+    const deepseek = { ...input, provider: 'deepseek' as const, model: 'deepseek-chat' };
+    expect(code(() => backend.saveAiConnection(OWNER, null, { ...deepseek, effort: 'low' }))).toBe('invalid');
+  });
+
+  it('la demo lista modelos de Claude y DeepSeek, y para el resto pide escribirlo', () => {
+    const claude = backend.listAiModels(OWNER, { id: null, provider: 'anthropic', baseUrl: '', secret: '' });
+    expect(claude.models.map((item) => item.id)).toContain('claude-opus-5-5');
+    expect(code(() => backend.listAiModels(OWNER, { id: null, provider: 'openai', baseUrl: '', secret: 'k' }))).toBe('invalid');
+  });
+
+  it('la demo no llama al proveedor', () => {
+    const saved = backend.saveAiConnection(OWNER, null, input);
+    expect(code(() => backend.testAiConnection(OWNER, saved.id))).toBe('invalid');
+    const messages = [{ role: 'user' as const, content: 'Una pizzería' }];
+    expect(code(() => backend.flowAssistant(OWNER, saved.id, messages, null))).toBe('invalid');
+    expect(code(() => backend.flowAssistant(MEMBER, saved.id, messages, null))).toBe('forbidden');
+    expect(code(() => backend.deleteAiConnection(OWNER, saved.id))).toBeNull();
   });
 });
 
@@ -533,7 +473,7 @@ describe('conexiones a APIs', () => {
     it('solo el dueño los cambia', () => {
       expect(code(() => backend.saveApiEndpoint(MEMBER, 'api-catalog', null, manual))).toBe('forbidden');
       expect(code(() => backend.deleteApiEndpoint(MEMBER, 'api-catalog', 'ep-zones'))).toBe('forbidden');
-      expect(code(() => backend.detectApiEndpoints(MEMBER, 'api-catalog', DEMO_OPENAPI))).toBe('forbidden');
+      expect(code(() => backend.detectApiEndpoints(MEMBER, 'api-catalog', { document: DEMO_OPENAPI }))).toBe('forbidden');
     });
 
     it('de un ejemplo guarda los tipos y nunca los valores', () => {
@@ -568,15 +508,15 @@ describe('conexiones a APIs', () => {
     });
 
     it('detectar reemplaza lo detectado y conserva lo cargado a mano', () => {
-      const result = backend.detectApiEndpoints(OWNER, 'api-catalog', DEMO_OPENAPI);
-      expect(result).toEqual({ detected: 2, skipped: 1 });
+      const result = backend.detectApiEndpoints(OWNER, 'api-catalog', { document: DEMO_OPENAPI });
+      expect(result).toEqual({ detected: 2, skipped: 1, url: null });
       expect(pathsOf().sort()).toEqual(['GET /properties', 'GET /zones', 'POST /contacts']);
       expect(endpoints().find((item) => item.path === '/zones')?.source).toBe('manual');
     });
 
     it('editar uno detectado lo vuelve propio y detectar ya no lo pisa', () => {
       backend.saveApiEndpoint(OWNER, 'api-catalog', 'ep-search', { method: 'GET', path: '/properties', description: 'Mía', responseExample: '[]' });
-      backend.detectApiEndpoints(OWNER, 'api-catalog', DEMO_OPENAPI);
+      backend.detectApiEndpoints(OWNER, 'api-catalog', { document: DEMO_OPENAPI });
       const own = endpoints().filter((item) => item.path === '/properties');
       expect(own).toHaveLength(1);
       expect(own[0]).toMatchObject({ description: 'Mía', source: 'manual' });
@@ -584,9 +524,16 @@ describe('conexiones a APIs', () => {
 
     it('un documento inválido no borra nada', () => {
       const before = pathsOf();
-      expect(code(() => backend.detectApiEndpoints(OWNER, 'api-catalog', 'nope'))).toBe('invalid');
-      expect(code(() => backend.detectApiEndpoints(OWNER, 'api-catalog', '{"a":1}'))).toBe('invalid');
+      expect(code(() => backend.detectApiEndpoints(OWNER, 'api-catalog', { document: 'nope' }))).toBe('invalid');
+      expect(code(() => backend.detectApiEndpoints(OWNER, 'api-catalog', { document: '{"a":1}' }))).toBe('invalid');
+      expect(code(() => backend.detectApiEndpoints(OWNER, 'api-catalog', { url: 'https://pokeapi.co/api/v2' }))).toBe('not_found');
       expect(pathsOf()).toEqual(before);
+    });
+
+    it('detecta desde la URL de la conexión', () => {
+      const result = backend.detectApiEndpoints(OWNER, 'api-catalog', { url: '' });
+      expect(result).toEqual({ detected: 2, skipped: 1, url: 'https://api.example.com/openapi.json' });
+      expect(pathsOf()).toContain('GET /properties');
     });
 
     it('una conexión nueva arranca sin endpoints y los conserva al editarla', () => {
@@ -596,6 +543,29 @@ describe('conexiones a APIs', () => {
       backend.saveApiConnection(OWNER, saved.id, { ...input, name: 'Otro', secret: '' });
       expect(backend.snapshot(OWNER).apiConnections.find((item) => item.id === saved.id)?.endpoints).toHaveLength(1);
     });
+  });
+});
+
+describe('importar flujos', () => {
+  it('crea un flujo nuevo y deja sin conexión los pasos que no son de acá', () => {
+    const definition = {
+      start: 'a',
+      nodes: {
+        a: { message: 'Hola', options: [{ label: 'x', next: 'b' }], position: { x: 0, y: 0 } },
+        b: { kind: 'api', connectionId: 'api-catalog', method: 'GET', path: '/properties', position: { x: 1, y: 0 } },
+        c: { kind: 'api', connectionId: 'api-de-otro', method: 'GET', path: '/x', position: { x: 2, y: 0 } },
+      },
+    } as unknown as FlowDefinition;
+    const before = backend.snapshot(OWNER).flows.length;
+    const { flow, clearedConnections } = backend.importFlow(OWNER, { name: ' Ventas ', description: 'D', definition });
+    expect(flow).toMatchObject({ name: 'Ventas', description: 'D', isExample: false });
+    expect(clearedConnections).toBe(1);
+    const nodes = flow.definition.nodes as Record<string, { connectionId?: string }>;
+    expect(nodes.b.connectionId).toBe('api-catalog');
+    expect(nodes.c.connectionId).toBe('');
+    expect(backend.snapshot(OWNER).flows).toHaveLength(before + 1);
+    expect(code(() => backend.importFlow(OWNER, { name: 'X', description: '', definition: {} as FlowDefinition }))).toBe('invalid');
+    expect(code(() => backend.importFlow(OWNER, { name: ' ', description: '', definition }))).toBe('invalid');
   });
 });
 
@@ -651,5 +621,44 @@ describe('templates', () => {
   it('un aprobado no cambia de categoría', () => {
     const { header, body, footer, samples, buttons } = input;
     expect(code(() => backend.updateTemplate(OWNER, 't-order-ready', { category: 'marketing', header, body, footer, samples, buttons }))).toBe('invalid');
+  });
+});
+
+describe('tokens del servidor MCP', () => {
+  it('muestra el valor solo al crearlo y deja borrarlo', () => {
+    const { token, value } = backend.createToken(MEMBER, { name: ' Claude Code ', expiresInDays: 30 });
+    expect(value).toMatch(/^btr_[A-Za-z0-9_-]{43}$/);
+    expect(token.name).toBe('Claude Code');
+    expect(token.prefix).toBe(value.slice(0, 8));
+    expect(JSON.stringify(backend.listTokens(MEMBER))).not.toContain(value);
+    expect(() => backend.createToken(MEMBER, { name: ' ', expiresInDays: 0 })).toThrow('name');
+    expect(() => backend.createToken(MEMBER, { name: 'x', expiresInDays: 400 })).toThrow('365');
+    // Cualquier rol tiene sus tokens; nadie ve ni borra los de otra persona.
+    expect(backend.listTokens(OWNER).tokens.some((item) => item.id === token.id)).toBe(false);
+    expect(() => backend.deleteToken(OWNER, token.id)).toThrow();
+    backend.deleteToken(MEMBER, token.id);
+    expect(backend.listTokens(MEMBER).tokens.some((item) => item.id === token.id)).toBe(false);
+    expect(() => backend.deleteToken(MEMBER, token.id)).toThrow();
+    // Al reiniciar los datos de la demo, los tokens se van.
+    backend.createToken(MEMBER, { name: 'Otro', expiresInDays: 0 });
+    backend.reset();
+    addTeam();
+    expect(backend.listTokens(MEMBER).tokens).toEqual([]);
+  });
+});
+
+describe('guardar flujos con versión', () => {
+  beforeEach(() => backend.reset());
+
+  it('no guarda sobre una versión vieja y la versión siempre sube', () => {
+    const flow = backend.createFlow(OWNER, 'Versiones');
+    // El backend simulado devuelve el mismo objeto: se guardan los números.
+    const v0 = flow.updatedAt;
+    const v1 = backend.saveFlow(OWNER, flow.id, { name: 'A', definition: flow.definition, version: v0 }).updatedAt;
+    const v2 = backend.saveFlow(OWNER, flow.id, { name: 'B', definition: flow.definition, version: v1 }).updatedAt;
+    expect(v1).toBeGreaterThan(v0);
+    expect(v2).toBeGreaterThan(v1);
+    expect(code(() => backend.saveFlow(OWNER, flow.id, { name: 'C', definition: flow.definition, version: v1 }))).toBe('conflict');
+    expect(backend.saveFlow(OWNER, flow.id, { name: 'D', definition: flow.definition }).name).toBe('D');
   });
 });

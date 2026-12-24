@@ -2,7 +2,9 @@
   import { untrack } from 'svelte';
   import { api } from '../lib/api';
   import Modal from '../lib/components/Modal.svelte';
+  import Combobox from '../lib/components/Combobox.svelte';
   import { router } from '../lib/router.svelte';
+  import { REAL_API } from '../lib/config';
   import { CONNECTION_LABELS, SERVICES } from '../lib/services';
   import { store } from '../lib/store.svelte';
 
@@ -29,9 +31,14 @@
         field.secret ? !!secrets[field.id]?.trim() : (values[field.id] ?? '') !== (bot.connection.values[field.id] ?? ''),
       ),
   );
-  const webhookUrl = $derived(service ? `${location.origin}${service.webhookPath(botId)}` : '');
-  const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const webhookUrl = $derived(bot?.connection.webhookUrl || (service ? `${location.origin}${service.webhookPath(botId)}` : ''));
+  const isLocal = $derived(!!webhookUrl && ['localhost', '127.0.0.1'].includes(new URL(webhookUrl).hostname));
   const connection = $derived(bot ? CONNECTION_LABELS[bot.connection.status] : null);
+  const receivingLabel = $derived.by(() => {
+    const mode = bot?.connection.mode;
+    if (bot?.connection.status !== 'connected') return 'Test the connection first';
+    return mode === 'webhook' ? 'Webhook (public HTTPS address)' : 'Checking every few seconds';
+  });
 
   async function saveGeneral() {
     await store.run(() => api.updateBot(botId, { name, flowId }), 'Bot settings saved.');
@@ -49,7 +56,10 @@
   }
 
   function testConnection() {
-    void store.run(() => api.testBotConnection(botId), `Demo: connection marked as working. No request was sent to ${service?.provider}.`);
+    void store.run(
+      () => api.testBotConnection(botId),
+      REAL_API ? `Connected to ${service?.provider}.` : `Demo: connection marked as working. No request was sent to ${service?.provider}.`,
+    );
   }
 
   async function copy(text: string) {
@@ -104,11 +114,7 @@
         <label class="row">
           <span class="row-text">Flow</span>
           <span class="row-control">
-            <select bind:value={flowId} disabled={!canEdit}>
-              {#each flows as flow (flow.id)}
-                <option value={flow.id}>{flow.name}</option>
-              {/each}
-            </select>
+            <Combobox bind:value={flowId} disabled={!canEdit} options={flows.map((flow) => ({ value: flow.id, label: flow.name }))} />
           </span>
         </label>
         <label class="row">
@@ -129,7 +135,9 @@
         <span class="badge {connection.tone}"><span class="dot"></span>{connection.label}</span>
         <p class="hint">{service.setupHelp}</p>
       </div>
-      <p class="notice warn demo-note">Demo: nothing connects to {service.provider}, and secrets aren't stored. Don't enter real credentials here.</p>
+      {#if !REAL_API}
+        <p class="notice warn demo-note">Demo: nothing connects to {service.provider}, and secrets aren't stored. Don't enter real credentials here.</p>
+      {/if}
       <div class="card">
         {#each service.fields as field (field.id)}
           <label class="row">
@@ -170,6 +178,19 @@
       </div>
     </section>
 
+    {#if service.webhookAuto}
+      <section class="section">
+        <div class="section-head"><h2>Receiving messages</h2><p class="hint">{service.webhookHelp}</p></div>
+        <div class="card">
+          <div class="row">
+            <span class="row-text" id="mode-label">How messages arrive</span>
+            <span class="row-control">
+              <input value={receivingLabel} readonly aria-labelledby="mode-label" />
+            </span>
+          </div>
+        </div>
+      </section>
+    {:else}
     <section class="section">
       <div class="section-head"><h2>Webhook</h2><p class="hint">{service.webhookHelp}</p></div>
       <div class="card">
@@ -189,9 +210,10 @@
         </div>
       </div>
       {#if isLocal}
-        <p class="notice warn after">{service.provider} can't reach localhost. Publish this instance or use a tunnel, then use that public HTTPS address.</p>
+        <p class="notice warn after">{service.provider} can't reach localhost. Publish this instance or use a tunnel, and set its public HTTPS address in <code>BOTEAR_PUBLIC_URL</code>.</p>
       {/if}
     </section>
+    {/if}
 
     {#if canDelete}
       <section class="section">

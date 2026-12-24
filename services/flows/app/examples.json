@@ -1,0 +1,139 @@
+[
+  {
+    "id": "ex-salon",
+    "name": "Hair salon appointments",
+    "description": "Multi-step booking with a path that is reused.",
+    "definition": {
+      "start": "start",
+      "nodes": {
+        "start": {
+          "message": "Hello, welcome to the hair salon. What do you need?",
+          "position": {
+            "x": 0,
+            "y": 110
+          },
+          "options": [
+            {
+              "label": "Book an appointment",
+              "next": "service"
+            },
+            {
+              "label": "See prices",
+              "next": "prices"
+            }
+          ]
+        },
+        "service": {
+          "message": "Which service would you like?",
+          "position": {
+            "x": 340,
+            "y": 0
+          },
+          "options": [
+            {
+              "label": "Haircut",
+              "next": "time"
+            },
+            {
+              "label": "Color",
+              "next": "time"
+            }
+          ]
+        },
+        "prices": {
+          "message": "Haircut: $30. Color: from $80.",
+          "position": {
+            "x": 340,
+            "y": 240
+          },
+          "options": [
+            {
+              "label": "Book an appointment",
+              "next": "service"
+            }
+          ]
+        },
+        "time": {
+          "message": "What time of day works best for you?",
+          "position": {
+            "x": 680,
+            "y": 0
+          },
+          "options": [
+            {
+              "label": "Morning",
+              "next": "done"
+            },
+            {
+              "label": "Afternoon",
+              "next": "done"
+            }
+          ]
+        },
+        "done": {
+          "message": "All set. We'll message you here to confirm the day and time.",
+          "position": {
+            "x": 1020,
+            "y": 40
+          },
+          "options": []
+        }
+      }
+    }
+  },
+  {
+    "id": "ex-store",
+    "name": "Online store FAQ",
+    "description": "Quick answers to the most common questions.",
+    "definition": {
+      "start": "start",
+      "nodes": {
+        "start": {
+          "message": "Thanks for writing to us! What is your question about?",
+          "position": {
+            "x": 0,
+            "y": 120
+          },
+          "options": [
+            {
+              "label": "My shipment",
+              "next": "shipping"
+            },
+            {
+              "label": "Returns and exchanges",
+              "next": "returns"
+            },
+            {
+              "label": "Payment methods",
+              "next": "payments"
+            }
+          ]
+        },
+        "shipping": {
+          "message": "You can track your shipment with the code we emailed you. Delivery takes 3 to 5 business days.",
+          "position": {
+            "x": 340,
+            "y": 0
+          },
+          "options": []
+        },
+        "returns": {
+          "message": "You have 30 days to exchange your purchase, with the tag on and your receipt.",
+          "position": {
+            "x": 340,
+            "y": 140
+          },
+          "options": []
+        },
+        "payments": {
+          "message": "We accept cards, bank transfers, and cash in store.",
+          "position": {
+            "x": 340,
+            "y": 280
+          },
+          "options": []
+        }
+      }
+    }
+  }
+]

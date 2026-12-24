@@ -1,6 +1,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { onDestroy } from 'svelte';
   import { api } from '../lib/api';
+  import { REAL_API } from '../lib/config';
+  import Combobox from '../lib/components/Combobox.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import MoreMenu from '../lib/components/MoreMenu.svelte';
   import { router } from '../lib/router.svelte';
@@ -14,7 +17,7 @@
   let inbound = $state('');
   let thread = $state<HTMLDivElement>();
   let confirmingDelete = $state(false);
-  // Como en la webapp de Rizzo: por quién atiende, por asesor y por contacto.
+  // Por quién atiende, por asesor y por contacto.
   let handlerFilter = $state<'all' | ConversationHandler>('all');
   let agentFilter = $state('all');
   let search = $state('');
@@ -38,12 +41,12 @@
   // Las pestañas cuentan según los otros filtros, para que el número coincida con lo que se ve al elegirla.
   const filtered = $derived(allConversations.filter((item) => matchesAgent(item) && matchesSearch(item)));
   const conversations = $derived(filtered.filter((item) => handlerFilter === 'all' || item.handledBy === handlerFilter));
-  const tabs: { id: 'all' | ConversationHandler; label: string }[] = [
+  const tabs: { id: 'all' | ConversationHandler; label: string }[] = $derived([
     { id: 'all', label: 'All' },
     { id: 'waiting', label: 'Waiting' },
-    { id: 'agent', label: 'Agent' },
+    { id: 'agent', label: store.hasTeam ? 'Agent' : 'You' },
     { id: 'bot', label: 'Bot' },
-  ];
+  ]);
   const countFor = (id: 'all' | ConversationHandler) =>
     id === 'all' ? filtered.length : filtered.filter((item) => item.handledBy === id).length;
   // La conversación abierta sigue abierta aunque los filtros la oculten de la lista.
@@ -72,6 +75,14 @@
       (current.lastInboundAt === null || Date.now() - current.lastInboundAt > service.replyWindowMs),
   );
 
+  // Con la API real, los mensajes llegan de afuera: se vuelve a leer cada pocos segundos.
+  const poll = REAL_API
+    ? setInterval(() => {
+        if (!document.hidden) void store.refreshQuietly();
+      }, 4000)
+    : undefined;
+  onDestroy(() => clearInterval(poll));
+
   $effect(() => {
     void messages.length;
     void conversationId;
@@ -88,8 +99,8 @@
     }).format(value);
 
   const stateOf = (conversation: Conversation) => {
-    if (conversation.handledBy === 'waiting') return { label: 'Waiting for agent', tone: 'warn' };
-    if (conversation.handledBy === 'agent') return { label: 'With agent', tone: 'agent' };
+    if (conversation.handledBy === 'waiting') return { label: store.hasTeam ? 'Waiting for agent' : 'Waiting for you', tone: 'warn' };
+    if (conversation.handledBy === 'agent') return { label: store.hasTeam ? 'With agent' : 'With you', tone: 'agent' };
     if (bot?.status === 'paused') return { label: 'Bot paused', tone: 'warn' };
     return { label: 'With bot', tone: '' };
   };
@@ -174,7 +185,9 @@
           <h1>Conversations</h1>
           <p class="hint">{bot.name} · {service?.shortLabel}</p>
         </div>
-        <button class="btn small" onclick={newContact}>+ Test contact</button>
+        {#if !REAL_API}
+          <button class="btn small" onclick={newContact}>+ Test contact</button>
+        {/if}
       </div>
       <div class="filters">
         <div class="tabs" role="group" aria-label="Filter by who is handling">
@@ -184,15 +197,19 @@
             </button>
           {/each}
         </div>
-        <div class="filter-row">
+        <div class="filter-row" class:alone={!store.hasTeam}>
           <input bind:value={search} type="search" placeholder="Search contact" aria-label="Search contact" />
-          <select bind:value={agentFilter} aria-label="Filter by agent">
-            <option value="all">All agents</option>
-            <option value="unassigned">Unassigned</option>
-            {#each agents as agent (agent.id)}
-              <option value={agent.id}>{agent.name}</option>
-            {/each}
-          </select>
+          {#if store.hasTeam}
+            <Combobox
+              bind:value={agentFilter}
+              ariaLabel="Filter by agent"
+              options={[
+                { value: 'all', label: 'All agents' },
+                { value: 'unassigned', label: 'Unassigned' },
+                ...agents.map((agent) => ({ value: agent.id, label: agent.name })),
+              ]}
+            />
+          {/if}
         </div>
       </div>
       <ul>
@@ -206,7 +223,7 @@
               </span>
               <span class="preview">{preview(conversation.id)}</span>
               <!-- Las que atiende el bot no necesitan asesor: no se marca "Unassigned". -->
-              {#if conversation.handledBy !== 'bot' || conversation.assignedTo}
+              {#if store.hasTeam && (conversation.handledBy !== 'bot' || conversation.assignedTo)}
                 <span class="assignee" class:unassigned={!conversation.assignedTo}>{agentName(conversation.assignedTo)}</span>
               {/if}
             </a>
@@ -225,16 +242,20 @@
           <a class="back" href={`#/bots/${botId}/conversations`} aria-label="Back to the list">←</a>
           <div class="who">
             <h2>{current.contactName}</h2>
-            <p>+{current.contact} · {bot.name}</p>
+            <p>{bot.service === 'whatsapp' && /^\d+$/.test(current.contact) ? `+${current.contact}` : current.contact} · {bot.name}</p>
           </div>
           <span class="badge {stateOf(current).tone} head-state">{stateOf(current).label}</span>
           {#if canManage}
-            <select class="assign" value={current.assignedTo ?? ''} aria-label="Assigned agent" onchange={(event) => assign(event.currentTarget.value)}>
-              <option value="">Unassigned</option>
-              {#each agents as agent (agent.id)}
-                <option value={agent.id}>{agent.name}</option>
-              {/each}
-            </select>
+            {#if store.hasTeam}
+              <span class="assign">
+                <Combobox
+                  value={current.assignedTo ?? ''}
+                  ariaLabel="Assigned agent"
+                  options={[{ value: '', label: 'Unassigned' }, ...agents.map((agent) => ({ value: agent.id, label: agent.name }))]}
+                  onchange={assign}
+                />
+              </span>
+            {/if}
             {#if current.handledBy === 'bot'}
               <button class="btn" onclick={takeOver}>Take over</button>
             {:else}
@@ -253,14 +274,22 @@
 
         {#if current.handledBy === 'waiting'}
           <p class="notice warn banner">
-            The contact asked for an agent{current.assignedTo ? `, and ${agentName(current.assignedTo)} is assigned` : ''}. The bot won't answer in the meantime.
+            {#if store.hasTeam}
+              The contact asked for an agent{current.assignedTo ? `, and ${agentName(current.assignedTo)} is assigned` : ''}. The bot won't answer in the meantime.
+            {:else}
+              The contact asked to talk to a person. The bot won't answer in the meantime.
+            {/if}
           </p>
         {:else if current.handledBy === 'agent'}
           <p class="notice banner">
-            {current.assignedTo ? `${agentName(current.assignedTo)} is handling this conversation.` : 'An agent is handling this conversation.'} The bot won't answer until it's handed back.
+            {#if store.hasTeam}
+              {current.assignedTo ? `${agentName(current.assignedTo)} is handling this conversation.` : 'An agent is handling this conversation.'} The bot won't answer until it's handed back.
+            {:else}
+              You're handling this conversation. The bot won't answer until you hand it back.
+            {/if}
           </p>
         {:else if botPaused}
-          <p class="notice warn banner">The owner paused the whole bot, so it isn't answering any conversation.</p>
+          <p class="notice warn banner">{store.hasTeam ? 'The owner paused the whole bot' : 'The whole bot is paused'}, so it isn't answering any conversation.</p>
         {/if}
 
         <div class="thread" bind:this={thread} data-testid="thread">
@@ -300,15 +329,17 @@
           {/if}
         </div>
 
-        <form class="simulate" onsubmit={sendInbound}>
-          <span class="tag">Demo</span>
-          <input bind:value={inbound} placeholder="Simulate a message from the contact" aria-label="Simulate contact message" />
-          <button class="btn small" disabled={!inbound.trim()}>Simulate</button>
-        </form>
+        {#if !REAL_API}
+          <form class="simulate" onsubmit={sendInbound}>
+            <span class="tag">Demo</span>
+            <input bind:value={inbound} placeholder="Simulate a message from the contact" aria-label="Simulate contact message" />
+            <button class="btn small" disabled={!inbound.trim()}>Simulate</button>
+          </form>
+        {/if}
       {:else}
         <div class="pick">
           <h2>Choose a conversation</h2>
-          <p>You'll be able to see its history, assign an agent, and reply.</p>
+          <p>You'll be able to see its history, take it over from the bot, and reply.</p>
         </div>
       {/if}
     </section>
@@ -351,10 +382,11 @@
   .tabs button span { color: var(--text-3); font-weight: 400; }
   .tabs button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(28 24 54 / 12%); }
   .filter-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.4rem; }
-  .filter-row input, .filter-row select { padding-block: 0.3rem; font-size: 0.82rem; }
+  .filter-row.alone { grid-template-columns: minmax(0, 1fr); }
+  .filter-row input, .filter-row :global(.combo input) { padding-block: 0.3rem; font-size: 0.82rem; }
   .assignee { font-size: 0.76rem; font-weight: 500; color: var(--text-2); }
   .assignee.unassigned { color: var(--warn-text); }
-  .assign { width: auto; max-width: 170px; }
+  .assign { display: block; width: 170px; }
   .chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; background: var(--surface); border-bottom: 1px solid var(--line); }
   .who { flex: 1; min-width: 150px; }

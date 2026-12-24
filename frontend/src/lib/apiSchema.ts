@@ -165,8 +165,50 @@ const OTHER_METHODS = ['put', 'patch', 'delete'];
 
 export type DetectedEndpoint = Pick<ApiEndpoint, 'method' | 'path' | 'description' | 'response'>;
 
+/** Dónde está el documento y a qué URL base llama la conexión, para ajustar las rutas. */
+export interface OpenApiPlace {
+  baseUrl?: string;
+  documentUrl?: string;
+}
+
+const trimSlash = (path: string) => path.replace(/\/+$/, '');
+
+function parseUrl(raw: string, base?: string): URL | null {
+  try {
+    return base ? new URL(raw, base) : new URL(raw);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Las rutas del documento son relativas a su servidor (`servers` en OpenAPI 3, `basePath` en
+ * OpenAPI 2). Los pasos de API las suman a la URL base de la conexión, así que se pasan a rutas
+ * relativas a esa URL. Devuelve una función que da la ruta ajustada.
+ */
+function pathAdjuster(document: Record<string, unknown>, place: OpenApiPlace): (path: string) => string {
+  const base = place.baseUrl ? parseUrl(place.baseUrl) : null;
+  if (!base) return (path) => path;
+  const basePath = trimSlash(base.pathname);
+  let serverPath: string | null = null;
+  const servers = Array.isArray(document.servers) ? document.servers : [];
+  const first = servers.find((item) => isRecord(item) && typeof item.url === 'string');
+  if (isRecord(first) && typeof first.url === 'string' && !first.url.includes('{')) {
+    const server = parseUrl(first.url, place.documentUrl ?? base.href);
+    if (server && server.host === base.host) serverPath = trimSlash(server.pathname);
+  } else if (typeof document.basePath === 'string' && document.basePath.startsWith('/')) {
+    serverPath = trimSlash(document.basePath);
+  }
+  return (path) => {
+    const full = (serverPath ?? '') + path;
+    if (basePath && full.startsWith(basePath + '/')) return full.slice(basePath.length);
+    if (serverPath !== null && (basePath === '' || serverPath === basePath)) return full.slice(basePath.length);
+    return path;
+  };
+}
+
 /** Lee un documento OpenAPI en JSON. Los flujos solo llaman GET y POST: el resto se cuenta aparte. */
-export function detectOpenApi(text: string): { endpoints: DetectedEndpoint[]; skipped: number } {
+export function detectOpenApi(text: string, place: OpenApiPlace = {}): { endpoints: DetectedEndpoint[]; skipped: number } {
   if (new TextEncoder().encode(text).length > MAX_DOCUMENT_BYTES) throw new Error('The document is larger than 1 MB.');
   let document: unknown;
   try {
@@ -178,10 +220,12 @@ export function detectOpenApi(text: string): { endpoints: DetectedEndpoint[]; sk
     throw new Error("This doesn't look like an OpenAPI document.");
   }
   const root = document;
+  const adjust = pathAdjuster(document, place);
   const budget = { nodes: MAX_SCHEMA_NODES };
   const endpoints: DetectedEndpoint[] = [];
   let skipped = 0;
-  for (const [path, item] of Object.entries(document.paths as Record<string, unknown>)) {
+  for (const [documentPath, item] of Object.entries(document.paths as Record<string, unknown>)) {
+    const path = adjust(documentPath);
     if (!isRecord(item) || validateEndpointPath(path)) continue;
     skipped += OTHER_METHODS.filter((method) => isRecord(item[method])).length;
     for (const method of ['get', 'post'] as const) {

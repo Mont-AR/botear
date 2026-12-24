@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ApiNode, FlowDefinition, MessageNode } from '../types';
-import { buildBody, buildPath, fillTemplate, renderNode, stepFlow, validateFlow } from './engine';
+import type { AiNode, ApiNode, FlowDefinition, MessageNode } from '../types';
+import { DEMO_AI_REPLY, MAX_KNOWLEDGE_LENGTH, buildBody, buildPath, fillTemplate, renderNode, stepFlow, validateFlow } from './engine';
 
 const position = { x: 0, y: 0 };
 const message = (flow: FlowDefinition, id: string) => flow.nodes[id] as MessageNode;
@@ -208,5 +208,153 @@ describe('llamadas a APIs', () => {
   it('un nodo final con derivación vuelve a empezar al devolverla', () => {
     const flow = apiFlow();
     expect(stepFlow(flow, { nodeId: 'fail', variables: { zone: 'x' } }, 'hola').state).toEqual({ nodeId: 'start', variables: {} });
+  });
+});
+
+const aiFlow = (): FlowDefinition => ({
+  start: 'ia',
+  nodes: {
+    ia: {
+      kind: 'ai',
+      connectionId: 'ai_1',
+      message: '¿En qué te ayudo?',
+      instructions: 'Respondé corto.',
+      knowledge: 'Abrimos de 9 a 18.',
+      options: [{ label: 'Hablar con un asesor', next: 'asesor' }],
+      onError: 'falla',
+      position,
+    } satisfies AiNode,
+    asesor: { message: 'Te paso con una persona.', options: [], handoff: true, position },
+    falla: { message: 'No pude responder.', options: [], position },
+  },
+});
+
+describe('pasos de IA', () => {
+  it('un flujo que empieza con la IA es válido', () => {
+    expect(validateFlow(aiFlow())).toEqual([]);
+  });
+
+  it('pide conexión, mensaje, salidas completas y respeta los límites', () => {
+    const flow = aiFlow();
+    const node = flow.nodes.ia as AiNode;
+    node.connectionId = '';
+    node.message = ' ';
+    node.knowledge = 'x'.repeat(MAX_KNOWLEDGE_LENGTH + 1);
+    node.options = [{ label: '', next: 'nada' }];
+    node.onError = null;
+    const text = validateFlow(flow).map((issue) => issue.message).join('\n');
+    expect(text).toContain('Choose an AI connection.');
+    expect(text).toContain('starts the conversation');
+    expect(text).toContain('information is over');
+    expect(text).toContain('Option 1 has no text.');
+    expect(text).toContain('Option 1 has no connected reply.');
+    expect(text).toContain('“Failed” has no next step.');
+  });
+
+  it('una opción elegida por número o texto no pasa por la IA', () => {
+    const flow = aiFlow();
+    const first = stepFlow(flow, { nodeId: null, variables: {} }, '');
+    expect(first.replies[0]).toContain('¿En qué te ayudo?');
+    expect(first.state.nodeId).toBe('ia');
+    const byNumber = stepFlow(flow, first.state, '1');
+    expect(byNumber).toMatchObject({ state: { nodeId: 'asesor' }, handoff: true, trace: [] });
+    expect(stepFlow(flow, first.state, 'hablar con un asesor').state.nodeId).toBe('asesor');
+  });
+
+  it('el resto lo responde la IA y se queda en el paso', () => {
+    const flow = aiFlow();
+    const result = stepFlow(flow, { nodeId: 'ia', variables: {} }, '¿Qué horario tienen?');
+    expect(result).toMatchObject({ state: { nodeId: 'ia' }, replies: [DEMO_AI_REPLY], handoff: false, trace: ['AI → sample answer'] });
+    expect(result.options).toEqual(['Hablar con un asesor']);
+  });
+
+  it('si la IA falla sigue por “Failed”', () => {
+    const result = stepFlow(aiFlow(), { nodeId: 'ia', variables: {} }, 'hola', 'error');
+    expect(result.state.nodeId).toBe('falla');
+    expect(result.replies).toEqual(['No pude responder.']);
+    expect(result.trace[0]).toBe('AI → simulated failure');
+  });
+});
+
+describe('flujos con campos opcionales sin completar', () => {
+  const definition = {
+    start: 'inicio',
+    nodes: {
+      inicio: { message: 'Hola', options: [{ label: 'Ver', next: 'buscar' }], position: { x: 0, y: 0 } },
+      buscar: {
+        kind: 'api',
+        connectionId: 'c1',
+        method: 'GET',
+        path: '/items',
+        saveAs: 'r',
+        listPath: '.',
+        itemTemplate: '{{name}}',
+        sampleResponse: '[{"name":"Uno"},{"name":"Dos"}]',
+        onSuccess: 'fin',
+        onEmpty: 'fin',
+        onError: 'fin',
+        position: { x: 0, y: 0 },
+      },
+      fin: { message: 'Hay {{r.count}}', options: [], position: { x: 0, y: 0 } },
+    },
+  } as unknown as FlowDefinition;
+
+  it('valida un paso de API sin body sin fallar', () => {
+    expect(() => validateFlow(definition)).not.toThrow();
+    expect(validateFlow(definition)).toEqual([]);
+  });
+
+  it('lo recorre en el chat de prueba', () => {
+    const first = stepFlow(definition, { nodeId: null }, 'hola');
+    const result = stepFlow(definition, first.state, '1');
+    expect(result.replies.at(-1)).toContain('Hay 2');
+  });
+});
+
+describe('vuelta al inicio', () => {
+  const gotoFlow = (mode: 'start' | 'restart', text = ''): FlowDefinition => ({
+    start: 'inicio',
+    nodes: {
+      inicio: { message: 'Hola {{nombre}}', options: [{ label: 'Empezar', next: 'nombre' }], position },
+      nombre: { message: '¿Cómo te llamás?', options: [], saveAs: 'nombre', freeText: { next: 'menu' }, position },
+      menu: { message: 'Listo {{nombre}}', options: [{ label: 'Volver', next: 'volver' }], position },
+      volver: { kind: 'goto', mode, message: text, position },
+    },
+  });
+  const talk = (flow: FlowDefinition, ...inputs: string[]) => {
+    let result = stepFlow(flow, { nodeId: null, variables: {} }, '');
+    for (const input of inputs) result = stepFlow(flow, result.state, input);
+    return result;
+  };
+
+  it('es válida con los dos modos y pide elegir uno', () => {
+    expect(validateFlow(gotoFlow('start'))).toEqual([]);
+    expect(validateFlow(gotoFlow('restart'))).toEqual([]);
+    const broken = gotoFlow('start');
+    (broken.nodes.volver as { mode: string }).mode = '';
+    expect(validateFlow(broken).map((issue) => issue.message)).toContain('Choose whether to keep the saved answers.');
+    expect(validateFlow({ ...gotoFlow('start'), start: 'volver' }).map((issue) => issue.message)).toContain('The flow has to start with a message.');
+    expect(validateFlow(gotoFlow('start', 'Chau {{apodo}}')).map((issue) => issue.message)).toContain('No step saves the variable “apodo”.');
+  });
+
+  it('volver al inicio conserva lo guardado', () => {
+    const result = talk(gotoFlow('start', 'Volvemos, {{nombre}}'), '1', 'Ana', '1');
+    expect(result.state).toEqual({ nodeId: 'inicio', variables: { nombre: 'Ana' } });
+    expect(result.replies).toEqual(['Volvemos, Ana', 'Hola Ana\n\n1. Empezar']);
+    expect(result.trace).toEqual(['↩ Back to start']);
+  });
+
+  it('empezar de nuevo borra lo guardado', () => {
+    const result = talk(gotoFlow('restart', 'Chau {{nombre}}'), '1', 'Ana', '1');
+    expect(result.state).toEqual({ nodeId: 'inicio', variables: {} });
+    expect(result.replies).toEqual(['Chau Ana', 'Hola \n\n1. Empezar']);
+    expect(result.trace).toEqual(['↺ Start over: saved answers cleared']);
+  });
+
+  it('sin mensaje solo envía el inicio, y un inicio que vuelve no se cuelga', () => {
+    expect(talk(gotoFlow('start'), '1', 'Ana', '1').replies).toHaveLength(1);
+    const loop = stepFlow({ ...gotoFlow('start', 'Otra vez'), start: 'volver' }, { nodeId: null, variables: {} }, '');
+    expect(loop.state.nodeId).toBeNull();
+    expect(loop.replies).toEqual(['Otra vez']);
   });
 });

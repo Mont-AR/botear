@@ -1,7 +1,8 @@
 import { inferSchema } from '../apiSchema';
-import { defaultRoles } from '../permissions';
+import { extendSeed } from '$edition/demo';
 import { OWNER_ROLE } from '../types';
 import type {
+  AiConnection,
   ApiConnection,
   Bot,
   Conversation,
@@ -26,6 +27,7 @@ export interface MockDb {
   conversations: Conversation[];
   messages: Message[];
   apiConnections: ApiConnection[];
+  aiConnections: AiConnection[];
   templates: MessageTemplate[];
 }
 
@@ -246,6 +248,9 @@ const propertySearch: FlowDefinition = {
   },
 };
 
+/** El servidor de la API de ejemplo. La demo encuentra ahí su documento OpenAPI. */
+export const DEMO_API_HOST = 'api.example.com';
+
 /** Para probar la detección de endpoints sin tener un documento a mano. */
 export const DEMO_OPENAPI = JSON.stringify(
   {
@@ -306,12 +311,7 @@ export const DEMO_OPENAPI = JSON.stringify(
 );
 
 export function createSeed(now = Date.now()): MockDb {
-  const users: User[] = [
-    { id: 'u-ana', name: 'Ana Ferreyra', email: 'ana@laespiga.demo', role: OWNER_ROLE },
-    { id: 'u-bruno', name: 'Bruno Sosa', email: 'bruno@laespiga.demo', role: 'agent' },
-    { id: 'u-carla', name: 'Carla Paz', email: 'carla@laespiga.demo', role: 'admin' },
-    { id: 'u-eli', name: 'Eli Rojas', email: 'eli@laespiga.demo', role: null },
-  ];
+  const users: User[] = [{ id: 'u-ana', name: 'Ana Ferreyra', email: 'ana@laespiga.demo', role: OWNER_ROLE }];
 
   const flows: Flow[] = [
     {
@@ -329,7 +329,7 @@ export function createSeed(now = Date.now()): MockDb {
       name: 'Cakes and catering',
       description: 'Questions about special orders.',
       definition: cakes,
-      createdBy: 'u-bruno',
+      createdBy: 'u-ana',
       updatedAt: now - 30 * HOUR,
     },
     {
@@ -365,7 +365,7 @@ export function createSeed(now = Date.now()): MockDb {
     {
       id: 'b-espiga',
       name: 'Front desk',
-      service: 'meta',
+      service: 'whatsapp',
       flowId: 'f-bakery',
       status: 'active',
       connection: {
@@ -382,7 +382,7 @@ export function createSeed(now = Date.now()): MockDb {
     {
       id: 'b-sales',
       name: 'Sales',
-      service: 'meta',
+      service: 'whatsapp',
       flowId: 'f-bakery',
       status: 'active',
       connection: {
@@ -399,7 +399,7 @@ export function createSeed(now = Date.now()): MockDb {
     {
       id: 'b-support',
       name: 'Support',
-      service: 'meta',
+      service: 'whatsapp',
       flowId: 'f-bakery',
       status: 'active',
       connection: { values: {}, secretsSet: [], status: 'not_configured', address: null, webhookToken: 'demo-token-support' },
@@ -426,7 +426,7 @@ export function createSeed(now = Date.now()): MockDb {
       currentNode: 'person',
       variables: {},
       handledBy: 'agent',
-      assignedTo: 'u-bruno',
+      assignedTo: 'u-ana',
       lastInboundAt: now - 19 * MINUTE,
     },
     {
@@ -464,7 +464,7 @@ export function createSeed(now = Date.now()): MockDb {
     },
   ];
 
-  const bruno: MessageAuthor = { kind: 'human', userId: 'u-bruno', name: 'Bruno Sosa' };
+  const ana: MessageAuthor = { kind: 'human', userId: 'u-ana', name: 'Ana Ferreyra' };
   let sequence = 0;
   const contact = (conversationId: string, body: string, ago: number): Message => ({
     id: `m-seed-${sequence++}`,
@@ -503,7 +503,7 @@ export function createSeed(now = Date.now()): MockDb {
     reply('c-julian', node('start'), 22 * MINUTE - 2000),
     contact('c-julian', '3', 19 * MINUTE),
     reply('c-julian', node('person'), 19 * MINUTE - 2000),
-    reply('c-julian', 'Hi Julián! Yes, on Tuesdays and Fridays. Would you like us to save you some?', 17 * MINUTE, bruno),
+    reply('c-julian', 'Hi Julián! Yes, on Tuesdays and Fridays. Would you like us to save you some?', 17 * MINUTE, ana),
 
     contact('c-sofia', 'hi, what time do you open?', 3 * HOUR + 2 * MINUTE),
     reply('c-sofia', node('start'), 3 * HOUR + 2 * MINUTE - 2000),
@@ -519,19 +519,15 @@ export function createSeed(now = Date.now()): MockDb {
     reply('c-lucia', node('person'), 12 * MINUTE - 2000),
   ];
 
-  return {
+  const db: MockDb = {
     users,
     organization: { name: 'La Espiga Bakery', timeZone: 'America/Argentina/Buenos_Aires' },
-    // El caso de ejemplo: el rol Agent responde solo en Sales. En los demás bots puede leer.
-    roles: defaultRoles().map((role) =>
-      role.id === 'agent'
-        ? { ...role, conversationDefault: ['conversations.view'], conversationOverrides: { 'b-sales': role.conversationDefault } }
-        : role,
-    ),
+    roles: [],
     flows,
     bots,
     conversations,
     messages,
+    aiConnections: [],
     apiConnections: [
       {
         id: 'api-catalog',
@@ -615,4 +611,6 @@ export function createSeed(now = Date.now()): MockDb {
       },
     ],
   };
+  extendSeed(db);
+  return db;
 }

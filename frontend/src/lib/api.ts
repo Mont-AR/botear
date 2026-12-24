@@ -1,18 +1,29 @@
-// Única puerta de las pantallas hacia el backend. Hoy delega en el backend
-// simulado; al conectar la API real, solo cambia este archivo.
+// Única puerta de las pantallas hacia el backend. Con VITE_API_MODE=real usa los
+// servicios de Botear (realApi.ts); si no, el backend simulado del navegador.
+import type { DetectResult, OpenApiSource } from './apiEndpoints';
+import type { FlowImport } from './flowFile';
+import { REAL_API } from './config';
 import { backend } from './mock/backend';
+import { auth as realAuth, realApi } from './realApi';
 import type {
+  AiConnection,
+  AiConnectionInput,
+  AiModel,
+  AiModelsInput,
   ApiConnection,
   ApiEndpoint,
   ApiTestMode,
+  ApiToken,
+  AssistantMessage,
+  AssistantTurn,
   Bot,
   Conversation,
   Flow,
+  FlowAssistantMessage,
+  FlowAssistantResult,
   FlowDefinition,
   MessageTemplate,
   Organization,
-  Role,
-  RoleAccess,
   ServiceId,
   SimulationResult,
   SimulationState,
@@ -20,11 +31,11 @@ import type {
   TemplateContent,
 } from './types';
 
-export { ApiError } from './mock/backend';
+export { ApiError } from './errors';
 
 const LATENCY_MS = 60;
 
-function call<T>(run: () => T): Promise<T> {
+export function call<T>(run: () => T): Promise<T> {
   return new Promise((resolve, reject) => {
     setTimeout(() => {
       try {
@@ -38,13 +49,31 @@ function call<T>(run: () => T): Promise<T> {
   });
 }
 
-/** En la demo no hay autenticación: se elige con qué usuario navegar. */
-let userId = 'u-ana';
+/** En la demo no hay autenticación: se entra como una persona de ejemplo. */
+export const DEFAULT_DEMO_USER = 'u-ana';
+const DEMO_USER_KEY = 'botear-demo-user';
+
+function savedDemoUser(): string {
+  try {
+    return localStorage.getItem(DEMO_USER_KEY) ?? DEFAULT_DEMO_USER;
+  } catch {
+    return DEFAULT_DEMO_USER;
+  }
+}
+
+let userId = savedDemoUser();
+export const demoUser = (): string => userId;
+/** Con quién se navega la demo. Lo usan las ediciones que tienen más de una persona. */
 export const setDemoUser = (id: string) => {
   userId = id;
+  try {
+    localStorage.setItem(DEMO_USER_KEY, id);
+  } catch {
+    // La preferencia solo dura mientras la página esté abierta.
+  }
 };
 
-export const api = {
+const mockApi = {
   demo: {
     reset: () => call(() => backend.reset()),
     inbound: (conversationId: string, body: string) => call(() => backend.simulateInbound(conversationId, body)),
@@ -57,34 +86,53 @@ export const api = {
 
   /** PUT /api/organization */
   updateOrganization: (changes: Organization) => call(() => backend.updateOrganization(userId, changes)),
-  /** POST /api/members */
-  addMember: (input: { name: string; email: string; role: string | null }) =>
-    call(() => backend.addMember(userId, input)),
-  /** DELETE /api/members/:id */
-  removeMember: (memberId: string) => call(() => backend.removeMember(userId, memberId)),
-  /** PUT /api/members/:id/role */
-  setMemberRole: (memberId: string, role: string | null) => call(() => backend.setMemberRole(userId, memberId, role)),
-  /** POST /api/roles */
-  createRole: (input: { name: string; description: string }): Promise<Role> => call(() => backend.createRole(userId, input)),
-  /** PUT /api/roles/:id */
-  updateRole: (roleId: string, input: { name: string; description: string }) => call(() => backend.updateRole(userId, roleId, input)),
-  /** DELETE /api/roles/:id */
-  deleteRole: (roleId: string) => call(() => backend.deleteRole(userId, roleId)),
-  /** PUT /api/roles/access */
-  saveRoleAccess: (changes: Record<string, Partial<RoleAccess>>) => call(() => backend.saveRoleAccess(userId, changes)),
+  /** GET /api/me/tokens. Tokens personales para el servidor MCP; nunca traen el valor. */
+  listTokens: (): Promise<{ tokens: ApiToken[] }> => call(() => backend.listTokens(userId)),
+  /** POST /api/me/tokens. El valor se ve solo en esta respuesta. */
+  createToken: (input: { name: string; expiresInDays: number }): Promise<{ token: ApiToken; value: string }> =>
+    call(() => backend.createToken(userId, input)),
+  /** DELETE /api/me/tokens/:id */
+  deleteToken: (tokenId: string) => call(() => backend.deleteToken(userId, tokenId)),
 
   /** POST /api/flows */
   createFlow: (name: string): Promise<Flow> => call(() => backend.createFlow(userId, name)),
-  /** PUT /api/flows/:id */
-  saveFlow: (flowId: string, changes: { name: string; definition: FlowDefinition }): Promise<Flow> =>
+  /** PUT /api/flows/:id. Con `version` (el updatedAt que se leyó), si el flujo cambió desde
+   *  entonces no se guarda y falla con 'conflict'. */
+  saveFlow: (flowId: string, changes: { name: string; definition: FlowDefinition; version?: number }): Promise<Flow> =>
     call(() => backend.saveFlow(userId, flowId, changes)),
   /** POST /api/flows/:id/duplicate */
   duplicateFlow: (flowId: string): Promise<Flow> => call(() => backend.duplicateFlow(userId, flowId)),
+  /** POST /api/flows/import. Crea un flujo nuevo con lo que trae un archivo exportado. */
+  importFlow: (input: FlowImport): Promise<{ flow: Flow; clearedConnections: number }> =>
+    call(() => backend.importFlow(userId, input)),
   /** DELETE /api/flows/:id */
   deleteFlow: (flowId: string) => call(() => backend.deleteFlow(userId, flowId)),
   /** POST /api/flows/simulate. Sin estado en el servidor ni conexión con servicios. */
   simulate: (definition: FlowDefinition, state: SimulationState, input: string, apiMode: ApiTestMode): Promise<SimulationResult> =>
     call(() => backend.simulate(definition, state, input, apiMode)),
+
+  /** POST /api/flows/assistant. La IA arma o cambia un borrador; no guarda nada. */
+  flowAssistant: (
+    connectionId: string,
+    messages: FlowAssistantMessage[],
+    definition: FlowDefinition | null,
+  ): Promise<FlowAssistantResult> => call(() => backend.flowAssistant(userId, connectionId, messages, definition)),
+
+  /** POST /api/ai-connections/:id/chat. Un turno del asistente de la barra lateral, con herramientas. */
+  assistantTurn: (
+    connectionId: string,
+    input: { system: string; messages: AssistantMessage[]; tools: { name: string; description: string; parameters: Record<string, unknown> }[] },
+  ): Promise<AssistantTurn> => call(() => backend.assistantTurn(userId, connectionId, input.messages)),
+
+  /** POST /api/ai-connections o PUT /api/ai-connections/:id */
+  saveAiConnection: (connectionId: string | null, input: AiConnectionInput): Promise<AiConnection> =>
+    call(() => backend.saveAiConnection(userId, connectionId, input)),
+  /** DELETE /api/ai-connections/:id */
+  deleteAiConnection: (connectionId: string) => call(() => backend.deleteAiConnection(userId, connectionId)),
+  /** POST /api/ai-connections/models. Los modelos que ofrece el proveedor con esa URL y esa clave. */
+  listAiModels: (input: AiModelsInput): Promise<{ models: AiModel[] }> => call(() => backend.listAiModels(userId, input)),
+  /** POST /api/ai-connections/:id/test. Pide una respuesta corta al proveedor. */
+  testAiConnection: (connectionId: string): Promise<{ reply: string }> => call(() => backend.testAiConnection(userId, connectionId)),
 
   /** POST /api/api-connections o PUT /api/api-connections/:id */
   saveApiConnection: (
@@ -103,9 +151,9 @@ export const api = {
   /** DELETE /api/api-connections/:id/endpoints/:endpointId */
   deleteApiEndpoint: (connectionId: string, endpointId: string) =>
     call(() => backend.deleteApiEndpoint(userId, connectionId, endpointId)),
-  /** POST /api/api-connections/:id/endpoints/detect */
-  detectApiEndpoints: (connectionId: string, document: string) =>
-    call(() => backend.detectApiEndpoints(userId, connectionId, document)),
+  /** POST /api/api-connections/:id/openapi busca el documento; la lista se guarda con PUT .../endpoints */
+  detectApiEndpoints: (connectionId: string, source: OpenApiSource): Promise<DetectResult> =>
+    call(() => backend.detectApiEndpoints(userId, connectionId, source)),
 
   /** POST /api/bots */
   createBot: (input: { name: string; flowId: string; service: ServiceId }): Promise<Bot> =>
@@ -146,6 +194,36 @@ export const api = {
   deleteConversation: (conversationId: string) => call(() => backend.deleteConversation(userId, conversationId)),
 };
 
+export type Api = typeof mockApi;
+
+export const api: Api = REAL_API ? realApi : mockApi;
+
+/** GET /api/setup. */
+export interface SetupStatus {
+  needsSetup: boolean;
+  mode: string;
+  /** Si cualquiera puede crear una cuenta. La edición local no tiene registro. */
+  signup?: boolean;
+}
+
+export interface SetupInput {
+  name: string;
+  email: string;
+  password: string;
+  organization: string;
+  timeZone: string;
+}
+
+/** Cuenta y sesión. En la demo no hay: siempre se entra. */
+export const auth = REAL_API
+  ? realAuth
+  : {
+      status: async (): Promise<SetupStatus> => ({ needsSetup: false, mode: 'demo', signup: false }),
+      setup: async (_input: SetupInput) => undefined,
+      login: async (_email: string, _password: string) => undefined,
+      logout: async () => undefined,
+    };
+
 /** En el producto real, los problemas los devuelve `POST /api/flows/validate`. */
-export { validateFlow, MAX_MESSAGE_LENGTH } from './mock/engine';
+export { validateFlow, MAX_INSTRUCTIONS_LENGTH, MAX_KNOWLEDGE_LENGTH, MAX_MESSAGE_LENGTH } from './mock/engine';
 export { DEMO_OPENAPI } from './mock/seed';

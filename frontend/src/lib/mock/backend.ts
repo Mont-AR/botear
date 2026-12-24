@@ -1,44 +1,51 @@
-// Backend simulado. Aplica las mismas reglas que tendrá `flows`, incluida la
-// validación de permisos, y guarda los datos en el navegador.
+// Backend simulado. Aplica las mismas reglas que los servicios, incluidos los permisos, y guarda
+// los datos en el navegador. Las personas y los roles los pone cada edición (`$edition/demo`).
 import type {
+  AiConnection,
+  AiConnectionInput,
+  AiModel,
+  AiModelsInput,
+  AssistantMessage,
+  AssistantTurn,
+  AiProviderId,
   ApiConnection,
   ApiEndpoint,
   ApiTestMode,
+  ApiToken,
   Bot,
   BotConnection,
   Conversation,
   Flow,
+  FlowAssistantMessage,
+  FlowAssistantResult,
   FlowDefinition,
   Message,
   MessageTemplate,
   Organization,
   Permission,
-  Role,
-  RoleAccess,
   ServiceId,
   Snapshot,
   SimulationResult,
   SimulationState,
   TemplateContent,
 } from '../types';
-import { detectOpenApi, inferResponse, validateEndpointPath } from '../apiSchema';
-import { MAX_ROLE_NAME, normalizeAccess, roleCanOnBot, roleHas } from '../permissions';
+import { withDetectedEndpoints, withEndpoint, withoutEndpoint, type DetectResult, type OpenApiSource } from '../apiEndpoints';
+import { roleCanOnBot, roleHas } from '../permissions';
 import { SERVICES, templateAccount } from '../services';
 import { templateVariables, validateTemplateContent, validateTemplateName } from '../templates';
-import { OWNER_ROLE } from '../types';
+import { AI_PROVIDERS, OWNER_ROLE } from '../types';
+import { checkOptions } from '../aiOptions';
 import { stepFlow, validateFlow } from './engine';
-import { createSeed, type MockDb } from './seed';
+import type { FlowImport } from '../flowFile';
+import { normalizeDefinition } from '../flow';
+import { DEMO_ID } from '$edition/demo';
+import { createSeed, DEMO_API_HOST, DEMO_OPENAPI, type MockDb } from './seed';
 
-const STORAGE_KEY = 'botear-demo-v9';
+const STORAGE_KEY = `botear-demo-v13-${DEMO_ID}`;
 
-export class ApiError extends Error {
-  constructor(
-    readonly code: 'forbidden' | 'not_found' | 'invalid' | 'conflict',
-    message: string,
-  ) {
-    super(message);
-  }
-}
+import { ApiError, FLOW_CHANGED } from '../errors';
+
+export { ApiError };
 
 function load(): MockDb {
   try {
@@ -52,7 +59,10 @@ function load(): MockDb {
 
 let db: MockDb = load();
 
-function persist(): void {
+/** Los datos de la demo, para lo que agrega cada edición. Después de cambiarlos va `persist`. */
+export const mockDb = (): MockDb => db;
+
+export function persist(): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
   } catch {
@@ -61,7 +71,8 @@ function persist(): void {
 }
 
 let counter = 0;
-const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}${(counter++).toString(36)}`;
+let tokens: (ApiToken & { value: string; userId: string })[] = [];
+export const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}${(counter++).toString(36)}`;
 
 function find<T>(item: T | undefined, what: string): T {
   if (!item) throw new ApiError('not_found', `Couldn't find ${what}.`);
@@ -73,8 +84,9 @@ const getFlow = (id: string) => find(db.flows.find((flow) => flow.id === id), 't
 const getConversation = (id: string) =>
   find(db.conversations.find((conversation) => conversation.id === id), 'the conversation');
 const getTemplate = (id: string) => find(db.templates.find((template) => template.id === id), 'the template');
+const getAiConnection = (id: string) => find(db.aiConnections.find((item) => item.id === id), 'the AI connection');
 const getApiConnection = (id: string) => find(db.apiConnections.find((item) => item.id === id), 'the API connection');
-const getUser = (id: string) => find(db.users.find((user) => user.id === id), 'the user');
+export const getUser = (id: string) => find(db.users.find((user) => user.id === id), 'the user');
 
 /** Los permisos de un usuario salen siempre de su rol. */
 function hasPermission(userId: string, permission: Permission): boolean {
@@ -97,42 +109,10 @@ function requireOnBot(userId: string, permission: Permission, botId: string): vo
   }
 }
 
-function requireOwner(userId: string): void {
+export function requireOwner(userId: string): void {
   if (getUser(userId).role !== OWNER_ROLE) {
     throw new ApiError('forbidden', 'Only the organization owner can do this.');
   }
-}
-
-/** El rol tiene que existir. El del dueño no se asigna. */
-function assignableRole(role: string | null): string | null {
-  if (role === OWNER_ROLE) throw new ApiError('invalid', "The owner's role can't be changed or assigned.");
-  if (role !== null && !db.roles.some((item) => item.id === role)) throw new ApiError('invalid', "That role doesn't exist.");
-  return role;
-}
-
-/**
- * Un asesor puede perder el acceso a un bot. Sus conversaciones vuelven a esperar a un
- * asesor, porque si no el contacto queda sin respuesta: el bot no contesta y él no puede.
- */
-function releaseLostAssignments(): void {
-  for (const conversation of db.conversations) {
-    if (!conversation.assignedTo) continue;
-    const assignee = db.users.find((user) => user.id === conversation.assignedTo);
-    if (assignee && roleCanOnBot(db.roles, assignee.role, 'conversations.create', conversation.botId)) continue;
-    conversation.assignedTo = null;
-    if (conversation.handledBy === 'agent') conversation.handledBy = 'waiting';
-  }
-}
-
-function roleDetails(input: { name: string; description: string }, roleId: string | null) {
-  const name = input.name.trim();
-  if (!name) throw new ApiError('invalid', 'The role needs a name.');
-  if (name.length > MAX_ROLE_NAME) throw new ApiError('invalid', `Keep the role name under ${MAX_ROLE_NAME} characters.`);
-  const taken = (other: string) => other.toLowerCase() === name.toLowerCase();
-  if (taken('Owner') || db.roles.some((role) => role.id !== roleId && taken(role.name))) {
-    throw new ApiError('conflict', 'A role with that name already exists.');
-  }
-  return { name, description: input.description.trim() };
 }
 
 /** Un token para el webhook. `getRandomValues` también existe fuera de HTTPS, a diferencia de `randomUUID`. */
@@ -191,10 +171,56 @@ function apiConnectionInput(input: { name: string; baseUrl: string; authHeader: 
     throw new ApiError('invalid', 'The header name can only have letters, numbers, and hyphens.');
   }
   const hasSecret = hadSecret || !!input.secret.trim();
-  if (authHeader && !hasSecret) throw new ApiError('invalid', 'Enter the secret for that header.');
   if (!authHeader && input.secret.trim()) throw new ApiError('invalid', 'Enter the header that carries the secret.');
   return { name, baseUrl, authHeader, secretSet: !!authHeader && hasSecret };
 }
+
+/** Mismas reglas que el servicio ai, salvo la revisión de direcciones, que hace el servidor. */
+function aiConnectionInput(input: AiConnectionInput, hadSecret: boolean): Omit<AiConnection, 'id'> {
+  const name = input.name.trim();
+  const model = input.model.trim();
+  const secret = input.secret.trim();
+  const provider = AI_PROVIDERS.find((item) => item.id === input.provider);
+  if (!name) throw new ApiError('invalid', 'The connection needs a name.');
+  if (!provider) throw new ApiError('invalid', 'Choose a provider.');
+  if (!model) throw new ApiError('invalid', 'Enter the model name.');
+  if (!/^[\x21-\x7E]+$/.test(model)) throw new ApiError('invalid', 'Enter the model name exactly as your provider shows it, without spaces.');
+  if (provider.keyRequired && !secret && !hadSecret) throw new ApiError('invalid', 'Enter the API key.');
+  const baseUrl = input.baseUrl.trim().replace(/\/+$/, '') || provider.defaultUrl;
+  if (!baseUrl) throw new ApiError('invalid', 'Enter the URL of the LM Studio server, for example http://host.docker.internal:1234/v1.');
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new ApiError('invalid', 'Enter a valid URL.');
+  }
+  const local = ['localhost', '127.0.0.1', 'host.docker.internal'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) {
+    throw new ApiError('invalid', 'The URL must use https://.');
+  }
+  if (url.search || url.hash || url.username || url.password) {
+    throw new ApiError('invalid', 'Keep the URL to the server and base path. The key goes in its own field.');
+  }
+  const maxTokens = input.maxTokens || 0;
+  const thinking = input.thinking || '';
+  const effort = input.effort || '';
+  const problem = checkOptions(provider.id, model, maxTokens, thinking, effort);
+  if (problem) throw new ApiError('invalid', problem);
+  return { name, provider: provider.id, model, baseUrl, secretSet: !!secret || hadSecret, maxTokens, thinking, effort };
+}
+
+/** Modelos que la demo muestra sin llamar a nadie: los de Claude y DeepSeek, con lo que admite cada uno. */
+const DEMO_MODELS: Partial<Record<AiProviderId, AiModel[]>> = {
+  anthropic: [
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', maxTokens: 128000, thinking: ['adaptive'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', maxTokens: 128000, thinking: ['adaptive', 'off'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', maxTokens: 128000, thinking: ['adaptive', 'off'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  ],
+  deepseek: [
+    { id: 'deepseek-chat', name: 'deepseek-chat', thinking: [], efforts: [] },
+    { id: 'deepseek-reasoner', name: 'deepseek-reasoner', thinking: [], efforts: [] },
+  ],
+};
 
 function assertValid(definition: FlowDefinition): void {
   const issues = validateFlow(definition);
@@ -211,9 +237,15 @@ function connectionStatus(service: ServiceId, connection: Pick<BotConnection, 'v
   return complete ? 'untested' : 'not_configured';
 }
 
+/** Los tokens se van con la persona. */
+export function dropTokens(userId: string): void {
+  tokens = tokens.filter((item) => item.userId !== userId);
+}
+
 export const backend = {
   reset(): void {
     db = createSeed();
+    tokens = [];
     persist();
   },
 
@@ -244,87 +276,15 @@ export const backend = {
       conversations,
       messages: db.messages.filter((message) => conversationIds.includes(message.conversationId)),
       apiConnections: can('flows.view') ? db.apiConnections : [],
+      aiConnections: can('flows.view') ? db.aiConnections : [],
       templates: canSeeBots ? db.templates : [],
     };
   },
 
   updateOrganization(userId: string, changes: Organization): void {
     requireOwner(userId);
-    if (!changes.name.trim()) throw new ApiError('invalid', 'The organization needs a name.');
+    if (!changes.name.trim()) throw new ApiError('invalid', 'Enter a name.');
     db.organization = { name: changes.name.trim(), timeZone: changes.timeZone };
-    persist();
-  },
-
-  addMember(userId: string, input: { name: string; email: string; role: string | null }): void {
-    requireOwner(userId);
-    const email = input.email.trim().toLowerCase();
-    if (!input.name.trim()) throw new ApiError('invalid', 'The member needs a name.');
-    if (!/^\S+@\S+\.\S+$/.test(email)) throw new ApiError('invalid', 'Enter a valid email address.');
-    assignableRole(input.role);
-    if (db.users.some((user) => user.email === email)) {
-      throw new ApiError('conflict', 'A member with that email already exists.');
-    }
-    db.users.push({ id: newId('u'), name: input.name.trim(), email, role: input.role });
-    persist();
-  },
-
-  removeMember(userId: string, memberId: string): void {
-    requireOwner(userId);
-    if (getUser(memberId).role === OWNER_ROLE) throw new ApiError('invalid', "The owner can't be removed.");
-    db.users = db.users.filter((user) => user.id !== memberId);
-    releaseLostAssignments();
-    persist();
-  },
-
-  setMemberRole(userId: string, memberId: string, role: string | null): void {
-    requireOwner(userId);
-    const member = getUser(memberId);
-    assignableRole(member.role);
-    member.role = assignableRole(role);
-    releaseLostAssignments();
-    persist();
-  },
-
-  /** Un rol nuevo no puede hacer nada hasta que el dueño le asigne permisos. */
-  createRole(userId: string, input: { name: string; description: string }): Role {
-    requireOwner(userId);
-    const role: Role = { id: newId('r'), ...roleDetails(input, null), permissions: [], conversationDefault: [], conversationOverrides: {} };
-    db.roles.push(role);
-    persist();
-    return role;
-  },
-
-  updateRole(userId: string, roleId: string, input: { name: string; description: string }): void {
-    requireOwner(userId);
-    const role = find(db.roles.find((item) => item.id === roleId), 'the role');
-    Object.assign(role, roleDetails(input, roleId));
-    persist();
-  },
-
-  deleteRole(userId: string, roleId: string): void {
-    requireOwner(userId);
-    find(db.roles.find((item) => item.id === roleId), 'the role');
-    const members = db.users.filter((user) => user.role === roleId).length;
-    if (members > 0) throw new ApiError('conflict', 'Change the role of its members before deleting it.');
-    db.roles = db.roles.filter((item) => item.id !== roleId);
-    persist();
-  },
-
-  /** Cambia los permisos de los roles incluidos, incluidos los de conversaciones por bot. Aplica a todos los usuarios con ese rol. */
-  saveRoleAccess(userId: string, changes: Record<string, Partial<RoleAccess>>): void {
-    requireOwner(userId);
-    const next = Object.entries(changes).map(([roleId, access]) => {
-      const role = db.roles.find((item) => item.id === roleId);
-      if (!role) throw new ApiError('invalid', "That role can't be changed.");
-      if (Object.keys(access.conversationOverrides ?? {}).some((id) => !db.bots.some((bot) => bot.id === id))) {
-        throw new ApiError('invalid', "One of those bots doesn't exist.");
-      }
-      return { role, access };
-    });
-    for (const { role, access } of next) {
-      Object.assign(role, normalizeAccess({ ...role, ...access }));
-    }
-    releaseLostAssignments();
     persist();
   },
 
@@ -359,7 +319,7 @@ export const backend = {
     return flow;
   },
 
-  saveFlow(userId: string, flowId: string, changes: { name: string; definition: FlowDefinition }): Flow {
+  saveFlow(userId: string, flowId: string, changes: { name: string; definition: FlowDefinition; version?: number }): Flow {
     const flow = getFlow(flowId);
     if (flow.isExample) throw new ApiError('forbidden', 'Example flows are read-only.');
     requirePermission(userId, 'flows.edit');
@@ -368,9 +328,14 @@ export const backend = {
     for (const node of Object.values(changes.definition.nodes)) {
       if (node.kind === 'api') getApiConnection(node.connectionId);
     }
+    // Como el servicio: la versión se compara después de validar, justo antes de guardar.
+    if (changes.version !== undefined && changes.version !== flow.updatedAt) {
+      throw new ApiError('conflict', FLOW_CHANGED);
+    }
     flow.name = changes.name.trim();
     flow.definition = changes.definition;
-    flow.updatedAt = Date.now();
+    // Igual que el servicio: la versión sube siempre, aunque dos guardados caigan en el mismo milisegundo.
+    flow.updatedAt = Math.max(Date.now(), flow.updatedAt + 1);
     persist();
     return flow;
   },
@@ -389,6 +354,38 @@ export const backend = {
     db.flows.push(flow);
     persist();
     return flow;
+  },
+
+  /** El servidor real valida el formato con engine; la demo revisa lo mínimo. */
+  importFlow(userId: string, input: FlowImport): { flow: Flow; clearedConnections: number } {
+    requirePermission(userId, 'flows.create');
+    const name = input.name.trim();
+    if (!name) throw new ApiError('invalid', 'The flow needs a name.');
+    if (!input.definition || typeof input.definition.start !== 'string' || typeof input.definition.nodes !== 'object' || input.definition.nodes === null) {
+      throw new ApiError('invalid', "This file doesn't have a Botear flow.");
+    }
+    const definition = normalizeDefinition(structuredClone(input.definition));
+    let clearedConnections = 0;
+    for (const node of Object.values(definition.nodes)) {
+      if (node.kind !== 'api' && node.kind !== 'ai') continue;
+      const list = node.kind === 'api' ? db.apiConnections : db.aiConnections;
+      if (node.connectionId && !list.some((item) => item.id === node.connectionId)) {
+        node.connectionId = '';
+        clearedConnections++;
+      }
+    }
+    const flow: Flow = {
+      id: newId('f'),
+      isExample: false,
+      name: name.slice(0, 100),
+      description: input.description.trim().slice(0, 500),
+      createdBy: userId,
+      updatedAt: Date.now(),
+      definition,
+    };
+    db.flows.push(flow);
+    persist();
+    return { flow, clearedConnections };
   },
 
   deleteFlow(userId: string, flowId: string): void {
@@ -443,6 +440,105 @@ export const backend = {
     persist();
   },
 
+  saveAiConnection(userId: string, connectionId: string | null, input: AiConnectionInput): AiConnection {
+    requireOwner(userId);
+    const existing = connectionId ? getAiConnection(connectionId) : null;
+    const values = aiConnectionInput(input, !!existing?.secretSet);
+    // Otro servidor no recibe la clave del anterior: hay que cargarla de nuevo.
+    if (existing?.secretSet && existing.baseUrl !== values.baseUrl && !input.secret.trim()) {
+      throw new ApiError('invalid', 'Enter the API key again to use it with the new URL.');
+    }
+    if (existing) {
+      Object.assign(existing, values);
+      persist();
+      return existing;
+    }
+    const connection: AiConnection = { id: newId('ai'), ...values };
+    db.aiConnections.push(connection);
+    persist();
+    return connection;
+  },
+
+  // Tokens de la demo: solo en memoria y de cada persona, sea cual sea su rol. En la demo no hay servidor MCP.
+  listTokens(userId: string): { tokens: ApiToken[] } {
+    getUser(userId);
+    return { tokens: tokens.filter((item) => item.userId === userId).map(({ value: _value, userId: _userId, ...token }) => token) };
+  },
+
+  createToken(userId: string, input: { name: string; expiresInDays: number }): { token: ApiToken; value: string } {
+    getUser(userId);
+    const name = input.name.trim();
+    if (!name) throw new ApiError('invalid', 'Give the token a name.');
+    if ([...name].length > 60) throw new ApiError('invalid', 'The name can have up to 60 characters.');
+    if (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 0 || input.expiresInDays > 365) {
+      throw new ApiError('invalid', 'The token can last up to 365 days, or never expire.');
+    }
+    if (tokens.filter((item) => item.userId === userId).length >= 20) throw new ApiError('conflict', 'You can have up to 20 tokens. Delete one you no longer use.');
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const value = 'btr_' + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const now = new Date();
+    const token: ApiToken = {
+      id: newId('tok'),
+      name,
+      prefix: value.slice(0, 8),
+      createdAt: now.toISOString(),
+      lastUsedAt: null,
+      expiresAt: input.expiresInDays ? new Date(now.getTime() + input.expiresInDays * 86_400_000).toISOString() : null,
+    };
+    tokens.push({ ...token, value, userId });
+    return { token, value };
+  },
+
+  deleteToken(userId: string, tokenId: string): void {
+    getUser(userId);
+    // El token de otra persona no se encuentra, como en el servidor.
+    if (!tokens.some((item) => item.id === tokenId && item.userId === userId)) throw new ApiError('not_found', "Couldn't find the token.");
+    tokens = tokens.filter((item) => item.id !== tokenId);
+  },
+
+  deleteAiConnection(userId: string, connectionId: string): void {
+    requireOwner(userId);
+    getAiConnection(connectionId);
+    const used = db.flows.find(
+      (flow) => !flow.isExample && Object.values(flow.definition.nodes).some((node) => (node as { kind?: string; connectionId?: string }).kind === 'ai' && (node as { connectionId?: string }).connectionId === connectionId),
+    );
+    if (used) throw new ApiError('conflict', `“${used.name}” uses this connection.`);
+    db.aiConnections = db.aiConnections.filter((item) => item.id !== connectionId);
+    persist();
+  },
+
+  /** La demo no llama a proveedores de IA: no tiene dónde guardar una clave de forma segura. */
+  flowAssistant(
+    userId: string,
+    connectionId: string,
+    _messages: FlowAssistantMessage[],
+    _definition: FlowDefinition | null,
+  ): FlowAssistantResult {
+    requireOwner(userId);
+    getAiConnection(connectionId);
+    throw new ApiError('invalid', "The demo doesn't call AI providers. Install Botear to create flows with AI.");
+  },
+
+  assistantTurn(userId: string, connectionId: string, _messages: AssistantMessage[]): AssistantTurn {
+    requireOwner(userId);
+    getAiConnection(connectionId);
+    throw new ApiError('invalid', "The demo doesn't call AI providers. Install Botear to use the assistant.");
+  },
+
+  listAiModels(userId: string, input: AiModelsInput): { models: AiModel[] } {
+    requireOwner(userId);
+    if (!AI_PROVIDERS.some((item) => item.id === input.provider)) throw new ApiError('invalid', 'Choose a provider.');
+    const models = DEMO_MODELS[input.provider];
+    if (!models) throw new ApiError('invalid', "The demo doesn't call AI providers, so it can't list these models. Write the model name.");
+    return { models };
+  },
+
+  testAiConnection(userId: string, connectionId: string): { reply: string } {
+    requireOwner(userId);
+    getAiConnection(connectionId);
+    throw new ApiError('invalid', "The demo doesn't call AI providers. Install Botear to test the connection.");
+  },
+
   /** De un ejemplo de respuesta se guarda solo la forma. Editar uno detectado lo vuelve propio del usuario. */
   saveApiEndpoint(
     userId: string,
@@ -452,54 +548,49 @@ export const backend = {
   ): void {
     requireOwner(userId);
     const connection = getApiConnection(connectionId);
-    const path = input.path.trim();
-    const pathIssue = validateEndpointPath(path);
-    if (pathIssue) throw new ApiError('invalid', pathIssue);
-    if (input.method !== 'GET' && input.method !== 'POST') throw new ApiError('invalid', 'Flows can only call GET and POST endpoints.');
-    if (connection.endpoints.some((item) => item.id !== endpointId && item.method === input.method && item.path === path)) {
-      throw new ApiError('conflict', 'This connection already has that endpoint.');
-    }
-    let response: ApiEndpoint['response'];
-    try {
-      response = inferResponse(input.responseExample);
-    } catch {
-      throw new ApiError('invalid', 'The example response must be valid JSON.');
-    }
-    const values = { method: input.method, path, description: input.description.trim(), source: 'manual' as const, response };
-    if (endpointId) {
-      const endpoint = find(connection.endpoints.find((item) => item.id === endpointId), 'the endpoint');
-      Object.assign(endpoint, values);
-    } else {
-      connection.endpoints.push({ id: newId('ep'), ...values });
-    }
+    connection.endpoints = withEndpoint(connection.endpoints, endpointId, input, () => newId('ep'));
     persist();
   },
 
   deleteApiEndpoint(userId: string, connectionId: string, endpointId: string): void {
     requireOwner(userId);
     const connection = getApiConnection(connectionId);
-    find(connection.endpoints.find((item) => item.id === endpointId), 'the endpoint');
-    connection.endpoints = connection.endpoints.filter((item) => item.id !== endpointId);
+    connection.endpoints = withoutEndpoint(connection.endpoints, endpointId);
     persist();
   },
 
-  /** El documento manda sobre lo detectado antes; lo que cargó el usuario no se toca. */
-  detectApiEndpoints(userId: string, connectionId: string, document: string): { detected: number; skipped: number } {
+  /**
+   * El documento manda sobre lo detectado antes; lo que cargó el usuario no se toca. La demo no
+   * sale a internet: por URL solo encuentra el documento de su API de ejemplo.
+   */
+  detectApiEndpoints(userId: string, connectionId: string, source: OpenApiSource): DetectResult {
     requireOwner(userId);
     const connection = getApiConnection(connectionId);
-    let result: ReturnType<typeof detectOpenApi>;
-    try {
-      result = detectOpenApi(document);
-    } catch (error) {
-      throw new ApiError('invalid', (error as Error).message);
+    let document: string;
+    let url: string | null = null;
+    if ('url' in source) {
+      const start = (source.url.trim() || connection.baseUrl).replace(/\/+$/, '');
+      let host = '';
+      try {
+        host = new URL(start).host;
+      } catch {
+        throw new ApiError('invalid', 'Enter a valid URL that starts with https://.');
+      }
+      if (host !== DEMO_API_HOST) {
+        throw new ApiError('not_found', `No OpenAPI document found at ${start}. The demo only reaches its sample API: paste the document to try another one.`);
+      }
+      document = DEMO_OPENAPI;
+      url = `https://${DEMO_API_HOST}/openapi.json`;
+    } else {
+      document = source.document;
     }
-    const manual = connection.endpoints.filter((item) => item.source === 'manual');
-    const detected = result.endpoints
-      .filter((item) => !manual.some((own) => own.method === item.method && own.path === item.path))
-      .map((item): ApiEndpoint => ({ id: newId('ep'), source: 'detected', ...item }));
-    connection.endpoints = [...detected, ...manual];
+    const result = withDetectedEndpoints(connection.endpoints, document, () => newId('ep'), {
+      baseUrl: connection.baseUrl,
+      documentUrl: url ?? undefined,
+    });
+    connection.endpoints = result.endpoints;
     persist();
-    return { detected: detected.length, skipped: result.skipped };
+    return { detected: result.detected, skipped: result.skipped, url };
   },
 
   createTemplate(
@@ -657,7 +748,10 @@ export const backend = {
     persist();
   },
 
-  /** Asignar no cambia quién atiende: una conversación con el bot sigue con el bot. */
+  /**
+   * Una conversación con el bot sigue con el bot. Si esperaba a alguien, ahora la atiende quien la
+   * tiene; si la atendía una persona y queda sin nadie, vuelve a esperar a alguien.
+   */
   assignConversation(userId: string, conversationId: string, assigneeId: string | null): void {
     const conversation = getConversation(conversationId);
     requireOnBot(userId, 'conversations.edit', conversation.botId);
@@ -665,14 +759,17 @@ export const backend = {
       throw new ApiError('invalid', "That member can't answer conversations on this bot.");
     }
     conversation.assignedTo = assigneeId;
+    if (!assigneeId && conversation.handledBy === 'agent') conversation.handledBy = 'waiting';
+    if (assigneeId && conversation.handledBy === 'waiting') conversation.handledBy = 'agent';
     persist();
   },
 
   takeOverConversation(userId: string, conversationId: string): void {
     const conversation = getConversation(conversationId);
     requireOnBot(userId, 'conversations.edit', conversation.botId);
-    conversation.handledBy = 'agent';
+    // Si quien la toma no puede responder y nadie la tiene, queda esperando a alguien que pueda.
     if (!conversation.assignedTo && canOnBot(userId, 'conversations.create', conversation.botId)) conversation.assignedTo = userId;
+    conversation.handledBy = conversation.assignedTo ? 'agent' : 'waiting';
     persist();
   },
 

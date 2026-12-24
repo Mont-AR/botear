@@ -1,16 +1,29 @@
 <script lang="ts" module>
-  import type { FlowPort } from '../flow';
+  import type { FlowPort as Port } from '../flow';
+
+  /** Una salida. `back` marca las que vuelven al inicio (sin línea) o a un paso anterior. */
+  export type FlowPort = Port & { back?: 'start' | 'step' };
 
   export type FlowNodeData = {
     title: string;
     text: string;
+    /** Lo que se muestra si el texto está vacío y no falta nada. Sin esto, falta el mensaje. */
+    emptyText?: string;
+    /** Vuelve al inicio: no tiene salidas, va siempre al inicio. */
+    isGoto?: boolean;
+    /** Marca de adónde va una vuelta al inicio. */
+    jump?: string;
     /** Va en letra de código: es una ruta, no un mensaje. */
     isRequest: boolean;
+    /** Paso que responde con un modelo de IA. */
+    isAi?: boolean;
     note: string | null;
     ports: FlowPort[];
     isStart: boolean;
     active: boolean;
     issueCount: number;
+    /** Desconecta una salida que va al inicio, que no tiene línea en el lienzo. */
+    ondisconnect?: (portId: string) => void;
   };
 </script>
 
@@ -32,7 +45,7 @@
   });
 </script>
 
-<article class:selected class:start={data.isStart} class:request={data.isRequest} class:active={data.active} class:bad={data.issueCount > 0}>
+<article class:selected class:start={data.isStart} class:request={data.isRequest} class:ai={data.isAi} class:goto={data.isGoto} class:active={data.active} class:bad={data.issueCount > 0}>
   {#if !data.isStart}
     <Handle type="target" position={Position.Left} />
   {/if}
@@ -40,16 +53,43 @@
     <span>{data.title}</span>
     {#if data.issueCount > 0}<b>{data.issueCount} {data.issueCount === 1 ? 'issue' : 'issues'}</b>{/if}
   </header>
-  <p class:placeholder={!data.text.trim()} class:code={data.isRequest}>{data.text.trim() || 'No message'}</p>
+  {#if !data.text.trim() && data.emptyText}
+    <p class="muted">{data.emptyText}</p>
+  {:else}
+    <p class:placeholder={!data.text.trim()} class:code={data.isRequest}>{data.text.trim() || 'No message'}</p>
+  {/if}
   {#if data.note}<p class="note">{data.note}</p>{/if}
   {#if data.ports.length > 0}
     <ul>
       {#each data.ports as port, index (port.id)}
-        <li class:loose={!port.next}>
+        <li class:loose={!port.next} class:to-start={port.back === 'start'}>
           <span>{port.id.startsWith('opt-') ? `${index + 1}. ` : ''}{port.label}</span>
+          {#if port.back === 'start'}
+            <span class="back" title="Goes back to the start step">
+              ↩ Start
+              {#if data.ondisconnect}
+                <button
+                  class="nodrag unlink"
+                  aria-label={`Disconnect “${port.label}” from the start`}
+                  title="Disconnect"
+                  onclick={(event) => {
+                    event.stopPropagation();
+                    data.ondisconnect?.(port.id);
+                  }}>✕</button
+                >
+              {/if}
+            </span>
+          {:else if port.back === 'step'}
+            <span class="back step" title="Goes back to an earlier step">↩ Back</span>
+          {/if}
           <Handle type="source" position={Position.Right} id={port.id} />
         </li>
       {/each}
+    </ul>
+  {/if}
+  {#if data.jump}
+    <ul>
+      <li class="to-start"><span class="back" title="Always goes to the start step">{data.jump}</span></li>
     </ul>
   {/if}
 </article>
@@ -82,6 +122,10 @@
   .start header { background: var(--accent); color: var(--on-accent); }
   .start header b { color: #ffd6ea; }
   .request header { background: var(--selected); color: var(--selected-text); }
+  .ai header { background: var(--accent-soft); color: var(--accent); }
+  .ai.start header { background: var(--accent); color: var(--on-accent); }
+  .goto { border-style: dashed; border-color: var(--accent); }
+  .goto header { background: var(--accent-soft); color: var(--accent); }
   p.code { font: 0.74rem/1.45 ui-monospace, 'Cascadia Code', monospace; word-break: break-all; }
   p.note { padding: 0 0.7rem 0.55rem; font-size: 0.74rem; color: var(--selected-text); font-weight: 500; }
   p {
@@ -95,8 +139,34 @@
     overflow: hidden;
   }
   p.placeholder { color: var(--danger); font-style: italic; }
+  p.muted { color: var(--text-2); font-style: italic; }
   ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
   li { position: relative; padding: 0.35rem 1rem 0.35rem 0.7rem; font-weight: 550; overflow-wrap: anywhere; }
   li + li { border-top: 1px solid var(--line); }
   li.loose { color: var(--danger); }
+  li { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; }
+  /* Mismo color que el encabezado del inicio: la salida termina ahí aunque no haya línea. */
+  .back {
+    flex: none;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    background: var(--accent);
+    color: var(--on-accent);
+    white-space: nowrap;
+  }
+  .back.step { background: var(--accent-soft); color: var(--accent); }
+  .unlink {
+    margin-left: 0.15rem;
+    padding: 0 0.15rem;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    opacity: 0.75;
+  }
+  .unlink:hover { opacity: 1; }
+  li.to-start :global(.svelte-flow__handle) { background: var(--accent); border-color: var(--accent); }
 </style>

@@ -39,7 +39,7 @@ export interface User {
   role: string | null;
 }
 
-/** Cada instalación tiene una sola organización. */
+/** Los datos de la organización de la persona. En local hay una sola. */
 export interface Organization {
   name: string;
   /** Zona horaria IANA con la que se muestran las fechas. */
@@ -91,7 +91,40 @@ export interface ApiNode {
   position: { x: number; y: number };
 }
 
-export type FlowNode = MessageNode | ApiNode;
+/**
+ * Conversa con un modelo de IA. Al llegar envía `message` con sus salidas; después, cada
+ * mensaje del contacto va al modelo, que responde con la información del paso y del flujo,
+ * hasta que el contacto (o el modelo, si se lo piden con otras palabras) elige una salida.
+ */
+export interface AiNode {
+  kind: 'ai';
+  connectionId: string;
+  message: string;
+  /** Indicaciones del dueño para el modelo: tono, qué hacer y qué no. */
+  instructions: string;
+  /** Información del negocio con la que responde. */
+  knowledge: string;
+  options: FlowOption[];
+  /** Si el modelo no responde. */
+  onError: string | null;
+  position: { x: number; y: number };
+  saveAs?: undefined;
+}
+
+/**
+ * Vuelve al inicio del flujo y envía otra vez el mensaje del inicio. No tiene salidas.
+ * Con `start` conserva lo que el contacto ya respondió; con `restart` lo borra y empieza de cero.
+ */
+export interface GotoNode {
+  kind: 'goto';
+  mode: 'start' | 'restart';
+  /** Se envía antes del inicio si no está vacío. Admite `{{variables}}`. */
+  message: string;
+  position: { x: number; y: number };
+  saveAs?: undefined;
+}
+
+export type FlowNode = MessageNode | ApiNode | AiNode | GotoNode;
 
 export interface FlowDefinition {
   start: string;
@@ -114,9 +147,23 @@ export interface FlowIssue {
   message: string;
 }
 
+/** Un mensaje de la charla para crear un flujo con la IA. */
+export interface FlowAssistantMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** Respuesta de la IA: el borrador ya validado, que todavía no se guardó. */
+export interface FlowAssistantResult {
+  reply: string;
+  name: string;
+  definition: FlowDefinition | null;
+  issues: FlowIssue[];
+}
+
 export type BotStatus = 'active' | 'paused';
 /** Los datos de cada servicio están en `services.ts`. */
-export type ServiceId = 'meta';
+export type ServiceId = 'whatsapp' | 'telegram';
 
 /** Forma de una respuesta. Se guarda la forma, nunca los datos del ejemplo. */
 export type ApiSchema =
@@ -144,6 +191,81 @@ export interface ApiConnection {
   authHeader: string;
   secretSet: boolean;
   endpoints: ApiEndpoint[];
+}
+
+export type AiProviderId = 'anthropic' | 'openai' | 'deepseek' | 'gemini' | 'groq' | 'openrouter' | 'opencode' | 'lmstudio';
+
+export interface AiProvider {
+  id: AiProviderId;
+  name: string;
+  /** URL que se usa si la conexión no trae otra. Vacía: hay que cargarla. */
+  defaultUrl: string;
+  keyRequired: boolean;
+  modelPlaceholder: string;
+}
+
+/** Igual que en el servicio ai (`services/ai/app/providers.go`). */
+export const AI_PROVIDERS: AiProvider[] = [
+  { id: 'anthropic', name: 'Claude (Anthropic)', defaultUrl: 'https://api.anthropic.com', keyRequired: true, modelPlaceholder: 'claude-opus-5-5' },
+  { id: 'openai', name: 'ChatGPT (OpenAI)', defaultUrl: 'https://api.openai.com/v1', keyRequired: true, modelPlaceholder: 'Model name from your OpenAI account' },
+  { id: 'deepseek', name: 'DeepSeek', defaultUrl: 'https://api.deepseek.com', keyRequired: true, modelPlaceholder: 'deepseek-chat' },
+  { id: 'gemini', name: 'Gemini (Google)', defaultUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', keyRequired: true, modelPlaceholder: 'Model name from Google AI Studio' },
+  { id: 'groq', name: 'Groq', defaultUrl: 'https://api.groq.com/openai/v1', keyRequired: true, modelPlaceholder: 'openai/gpt-oss-120b' },
+  { id: 'openrouter', name: 'OpenRouter', defaultUrl: 'https://openrouter.ai/api/v1', keyRequired: true, modelPlaceholder: 'provider/model, as OpenRouter shows it' },
+  { id: 'opencode', name: 'OpenCode', defaultUrl: 'https://opencode.ai/inference', keyRequired: true, modelPlaceholder: 'glm-5.3' },
+  { id: 'lmstudio', name: 'LM Studio (local)', defaultUrl: '', keyRequired: false, modelPlaceholder: 'Model identifier shown in LM Studio' },
+];
+
+/** Proveedor de IA que usan los flujos. La administra el dueño; la clave nunca se devuelve. */
+export interface AiConnection {
+  id: string;
+  name: string;
+  provider: AiProviderId;
+  model: string;
+  baseUrl: string;
+  secretSet: boolean;
+  /** Máximo de tokens por respuesta, pensamiento incluido. 0: Botear elige según el uso. */
+  maxTokens: number;
+  /** Solo Claude. Vacío: lo que haga el modelo. */
+  thinking: AiThinking;
+  /** Vacío: el esfuerzo del modelo. */
+  effort: AiEffort;
+}
+
+/** `adaptive` y `enabled` son pensar (según lo que admita el modelo); `off`, no pensar. */
+export type AiThinking = '' | 'adaptive' | 'enabled' | 'off';
+export type AiEffort = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export interface AiConnectionInput {
+  name: string;
+  provider: AiProviderId;
+  model: string;
+  baseUrl: string;
+  secret: string;
+  /** Opciones avanzadas. Si faltan, quedan en lo que decidan Botear o el modelo. */
+  maxTokens?: number;
+  thinking?: AiThinking;
+  effort?: AiEffort;
+}
+
+/** Modelo que ofrece el proveedor, con las opciones avanzadas que admite. */
+export interface AiModel {
+  id: string;
+  name: string;
+  /** Lo más que puede responder, si el proveedor lo informa. */
+  maxTokens?: number;
+  /** Modos de pensamiento que se pueden elegir además del del modelo. */
+  thinking: Exclude<AiThinking, ''>[];
+  /** Niveles de esfuerzo que acepta, de menor a mayor. */
+  efforts: Exclude<AiEffort, ''>[];
+}
+
+/** Para pedir los modelos: lo que está cargado en el formulario. Sin clave, se usa la guardada en la conexión `id`. */
+export interface AiModelsInput {
+  id: string | null;
+  provider: AiProviderId;
+  baseUrl: string;
+  secret: string;
 }
 
 export const TEMPLATE_CATEGORIES = ['utility', 'marketing'] as const;
@@ -184,9 +306,13 @@ export interface BotConnection {
   address: string | null;
   /** Lo genera Botear al crear el bot, y se copia en el servicio al configurar el webhook. */
   webhookToken: string;
+  /** URL pública del webhook. Vacía o ausente si la instalación no tiene una. Solo con la API real. */
+  webhookUrl?: string;
   /** Qué secretos están cargados. La API nunca devuelve su valor. */
   secretsSet: string[];
   status: 'not_configured' | 'untested' | 'connected';
+  /** Cómo llegan los mensajes después de probar la conexión. Solo con la API real. */
+  mode?: 'webhook' | 'polling' | null;
 }
 
 export interface Bot {
@@ -269,6 +395,45 @@ export interface Snapshot {
   messages: Message[];
   /** Vacío sin `flows.view`. */
   apiConnections: ApiConnection[];
+  /** Vacío sin `flows.view`. */
+  aiConnections: AiConnection[];
   /** Vacío sin `bots.view`. */
   templates: MessageTemplate[];
+}
+
+/** Token personal para entrar por MCP desde un harness. El valor solo se ve al crearlo. */
+export interface ApiToken {
+  id: string;
+  name: string;
+  /** El comienzo del valor, para reconocerlo. */
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  /** null: no vence. */
+  expiresAt: string | null;
+}
+
+/** Una herramienta que pide el asistente. `invalid`: los argumentos no eran un objeto JSON. */
+export interface AssistantToolCall {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  invalid?: boolean;
+}
+
+/**
+ * Un turno de la charla del asistente como la lee el modelo. `raw` es lo que devolvió el
+ * proveedor en un turno del asistente y vuelve tal cual (el pensamiento entre herramientas).
+ */
+export type AssistantMessage =
+  | { role: 'user'; content: string }
+  | { role: 'assistant'; content: string; toolCalls: AssistantToolCall[]; raw?: unknown }
+  | { role: 'tool'; toolCallId: string; content: string; isError?: boolean };
+
+/** Respuesta de `POST /api/ai-connections/:id/chat`. */
+export interface AssistantTurn {
+  text: string;
+  toolCalls: AssistantToolCall[];
+  raw?: unknown;
+  cut?: boolean;
 }

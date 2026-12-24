@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { edition } from '$edition';
   import Shell from './lib/components/Shell.svelte';
   import { router } from './lib/router.svelte';
   import { store } from './lib/store.svelte';
+  import AiConnections from './pages/AiConnections.svelte';
   import ApiConnections from './pages/ApiConnections.svelte';
   import BotOverview from './pages/BotOverview.svelte';
   import BotSettings from './pages/BotSettings.svelte';
@@ -11,10 +13,9 @@
   import Conversations from './pages/Conversations.svelte';
   import FlowEditor from './pages/FlowEditor.svelte';
   import Flows from './pages/Flows.svelte';
+  import McpAccess from './pages/McpAccess.svelte';
   import OrgSettings from './pages/OrgSettings.svelte';
   import Privacy from './pages/Privacy.svelte';
-  import Roles from './pages/Roles.svelte';
-  import Team from './pages/Team.svelte';
 
   onMount(() => {
     void store.init();
@@ -24,10 +25,30 @@
   const param = $derived(router.segments[1]);
   const botPage = $derived(router.segments[2]);
   const user = $derived(store.ready ? store.data.user.id : '');
+  // Los parámetros de una pantalla pueden venir en el mismo segmento: `#/authorize?client_id=…`.
+  const screen = $derived(edition.screens.find((item) => item.route === section.split('?')[0]));
+  const page = $derived(section === 'organization' ? edition.pages.find((item, index) => (param ? item.id === param : index === 0)) : undefined);
+  const decode = (value: string) => {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  };
 </script>
 
 {#if section === 'privacy'}
   <Privacy />
+{:else if screen && !screen.needsSession && param}
+  {#key param}
+    <screen.component token={decode(param)} />
+  {/key}
+{:else if store.screen === 'setup' || store.screen === 'login' || store.screen === 'offline'}
+  <edition.Welcome mode={store.screen} />
+{:else if screen?.needsSession && store.ready}
+  {#key user}
+    <screen.component />
+  {/key}
 {:else if store.ready}
   <Shell>
     {#if section === 'flows' && param}
@@ -48,18 +69,22 @@
       {#key `${param}:${user}`}
         <BotSettings botId={param} />
       {/key}
-    {:else if section === 'organization' && param === 'settings'}
+    {:else if page}
+      {#key user}
+        <page.component />
+      {/key}
+    {:else if section === 'organization' && (!param || param === 'settings')}
       {#key user}
         <OrgSettings />
       {/key}
-    {:else if section === 'organization' && param === 'roles'}
-      {#key user}
-        <Roles />
-      {/key}
     {:else if section === 'organization' && param === 'apis'}
       <ApiConnections />
-    {:else if section === 'organization' && (!param || param === 'team')}
-      <Team />
+    {:else if section === 'organization' && param === 'ai'}
+      <AiConnections />
+    {:else if section === 'organization' && param === 'mcp'}
+      {#key user}
+        <McpAccess />
+      {/key}
     {:else}
       <div class="page empty">
         <h2>We couldn't find this page</h2>

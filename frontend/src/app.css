@@ -141,7 +141,7 @@ label.field { display: grid; gap: 0.3rem; font-size: 0.85rem; font-weight: 500; 
 .row:last-child { border-bottom: 0; }
 .row-text { display: grid; gap: 0.1rem; font-weight: 500; }
 .row-control { display: flex; gap: 0.4rem; min-width: 0; }
-.row-control > input, .row-control > select { flex: 1; min-width: 0; }
+.row-control > input, .row-control > select, .row-control > .combo { flex: 1; min-width: 0; }
 .row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; padding: 0.75rem 1.1rem; background: var(--surface-2); border-radius: 0 0 var(--radius) var(--radius); }
 @media (max-width: 720px) {
   .row { grid-template-columns: minmax(0, 1fr); }

@@ -1,0 +1,45 @@
+# Prueba de punta a punta (scripts/e2e.sh). Se suma a docker-compose.yml.
+# Usa su propio proyecto y su propia base, así que no toca los datos de `make up`,
+# y cambia Telegram y las APIs externas por servidores simulados (tools/fake-telegram, tools/fake-apis).
+name: botear-e2e
+
+services:
+  gateway:
+    ports: !reset []
+
+  connector-telegram:
+    environment:
+      TELEGRAM_API_URL: http://fake-telegram:8090
+    depends_on: [fake-telegram]
+
+  fake-telegram:
+    build: { context: ../tools/fake-telegram }
+    environment:
+      FAKE_TELEGRAM_TOKEN: 123456:TEST-TOKEN
+
+  connector-whatsapp:
+    environment:
+      WHATSAPP_API_URL: http://fake-whatsapp:8092
+    depends_on: [fake-whatsapp]
+
+  fake-whatsapp:
+    build: { context: ../tools/fake-whatsapp }
+    environment:
+      # La URL pública es inventada: los webhooks van al gateway de esta prueba.
+      WEBHOOK_BASE: http://gateway:8080
+
+  fake-apis:
+    build: { context: ../tools/fake-apis }
+    environment:
+      FAKE_API_KEY: test-api-key
+
+  e2e:
+    build: { context: ../tools/e2e }
+    profiles: [e2e]
+    environment:
+      GATEWAY_URL: http://gateway:8080
+      TELEGRAM_URL: http://fake-telegram:8090
+      TELEGRAM_TOKEN: 123456:TEST-TOKEN
+      WHATSAPP_URL: http://fake-whatsapp:8092
+      FAKE_APIS_URL: http://fake-apis:8091
+      FAKE_API_KEY: test-api-key

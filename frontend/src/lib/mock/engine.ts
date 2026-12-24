@@ -1,7 +1,8 @@
 // Reglas de la sección 7 de PROYECTO.md. Viven aquí solo para la demo: en el
 // producto real, este motor corre en `flows`, nunca en el navegador.
-import { flowPorts } from '../flow';
+import { flowPorts, normalizeDefinition } from '../flow';
 import type {
+  AiNode,
   ApiNode,
   ApiTestMode,
   FlowDefinition,
@@ -17,6 +18,10 @@ export const MAX_MESSAGE_LENGTH = 4000;
 /** Llamadas seguidas por cada mensaje del contacto, para que un flujo no consulte sin fin. */
 export const MAX_API_CHAIN = 5;
 const MAX_ANSWER_LENGTH = 500;
+export const MAX_INSTRUCTIONS_LENGTH = 4000;
+export const MAX_KNOWLEDGE_LENGTH = 20000;
+/** En la demo no hay modelo: el paso de IA contesta siempre esto. */
+export const DEMO_AI_REPLY = "(The AI answers here. The demo doesn't call any AI: install Botear and connect one to try it.)";
 
 type Variables = Record<string, unknown>;
 
@@ -41,12 +46,14 @@ export function fillTemplate(text: string, variables: unknown, encode: (value: s
   });
 }
 
-export function renderNode(node: MessageNode, variables?: Variables): string {
+export function renderNode(node: Pick<MessageNode, 'message' | 'options'>, variables?: Variables): string {
   const message = variables ? fillTemplate(node.message, variables) : node.message;
   if (node.options.length === 0) return message;
   const list = node.options.map((option, i) => `${i + 1}. ${option.label}`).join('\n');
   return `${message}\n\n${list}`;
 }
+
+const limit = (text: string) => (text.length > MAX_MESSAGE_LENGTH ? `${text.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : text);
 
 function parseJson(text: string): { ok: boolean; value?: unknown } {
   try {
@@ -82,16 +89,17 @@ function apiChain(definition: FlowDefinition, id: string, seen: Set<string>): nu
   return 1 + Math.max(0, ...flowPorts(node).map((port) => (port.next ? apiChain(definition, port.next, path) : 0)));
 }
 
-export function validateFlow(definition: FlowDefinition): FlowIssue[] {
+export function validateFlow(raw: FlowDefinition): FlowIssue[] {
+  const definition = normalizeDefinition(raw);
   const issues: FlowIssue[] = [];
   const start = definition.nodes[definition.start];
 
   if (!start) {
     return [{ nodeId: null, message: 'The flow needs a start message.' }];
   }
-  if (start.kind === 'api') {
+  if (start.kind === 'api' || start.kind === 'goto') {
     issues.push({ nodeId: definition.start, message: 'The flow has to start with a message.' });
-  } else if (start.options.length === 0) {
+  } else if (start.kind !== 'ai' && start.options.length === 0) {
     issues.push({ nodeId: definition.start, message: 'The start message needs at least one option.' });
   }
 
@@ -119,6 +127,25 @@ export function validateFlow(definition: FlowDefinition): FlowIssue[] {
       if (apiChain(definition, id, new Set()) > MAX_API_CHAIN) {
         issues.push({ nodeId: id, message: `Send a message at least every ${MAX_API_CHAIN} API calls.` });
       }
+    } else if (node.kind === 'goto') {
+      if (node.mode !== 'start' && node.mode !== 'restart') {
+        issues.push({ nodeId: id, message: 'Choose whether to keep the saved answers.' });
+      }
+      if (node.message.length > MAX_MESSAGE_LENGTH) {
+        issues.push({ nodeId: id, message: `The message is over ${MAX_MESSAGE_LENGTH} characters.` });
+      }
+    } else if (node.kind === 'ai') {
+      const add = (message: string) => issues.push({ nodeId: id, message });
+      if (!node.connectionId) add('Choose an AI connection.');
+      if (!node.message.trim()) add('Write the message that starts the conversation with the AI.');
+      if (node.instructions.length > MAX_INSTRUCTIONS_LENGTH) add(`The instructions are over ${MAX_INSTRUCTIONS_LENGTH} characters.`);
+      if (node.knowledge.length > MAX_KNOWLEDGE_LENGTH) add(`The information is over ${MAX_KNOWLEDGE_LENGTH} characters.`);
+      if (renderNode(node).length > MAX_MESSAGE_LENGTH) add(`The message is over ${MAX_MESSAGE_LENGTH} characters.`);
+      node.options.forEach((option, i) => {
+        if (!option.label.trim()) add(`Option ${i + 1} has no text.`);
+        if (!option.next || !definition.nodes[option.next]) add(`Option ${i + 1} has no connected reply.`);
+      });
+      if (!node.onError || !definition.nodes[node.onError]) add('“Failed” has no next step.');
     } else {
       if (!node.message.trim()) {
         issues.push({ nodeId: id, message: 'This message is empty.' });
@@ -183,7 +210,7 @@ export function applyApiResponse(
   return { next: list.length > 0 ? node.onSuccess : node.onEmpty, value };
 }
 
-function matchOption(node: MessageNode, input: string): FlowOption | null {
+function matchOption(node: Pick<MessageNode, 'options'>, input: string): FlowOption | null {
   const text = input.trim().toLowerCase();
   if (/^\d+$/.test(text)) {
     return node.options[Number(text) - 1] ?? null;
@@ -193,23 +220,45 @@ function matchOption(node: MessageNode, input: string): FlowOption | null {
 
 /** Avanza un paso. Se usa igual en el chat integrado y en el bot. */
 export function stepFlow(
-  definition: FlowDefinition,
+  raw: FlowDefinition,
   state: SimulationState,
   input: string,
   apiMode: ApiTestMode = 'sample',
 ): SimulationResult {
+  const definition = normalizeDefinition(raw);
   const answer = (nodeId: string, startVariables: Variables): SimulationResult => {
-    const variables = { ...startVariables };
+    let variables = { ...startVariables };
     const trace: string[] = [];
+    // Mensajes de una vuelta al inicio, que van antes del mensaje del inicio.
+    const replies: string[] = [];
     let id = nodeId;
     let node: FlowNode | undefined = definition.nodes[id];
 
-    for (let calls = 0; node?.kind === 'api'; calls++) {
+    for (let calls = 0, jumps = 0; node?.kind === 'api' || node?.kind === 'goto'; ) {
+      if (node.kind === 'goto') {
+        // En un flujo guardado el inicio es un mensaje: una segunda vuelta sería un ciclo.
+        if (++jumps > 1) {
+          node = undefined;
+          break;
+        }
+        const text = fillTemplate(node.message, variables).trim();
+        if (text) replies.push(limit(text));
+        if (node.mode === 'restart') {
+          variables = {};
+          trace.push('↺ Start over: saved answers cleared');
+        } else {
+          trace.push('↩ Back to start');
+        }
+        id = definition.start;
+        node = definition.nodes[id];
+        continue;
+      }
       // Un flujo guardado no llega a este tope: protege a uno que cambió con conversaciones abiertas.
       if (calls >= MAX_API_CHAIN) {
         node = undefined;
         break;
       }
+      calls++;
       let next: string | null;
       const request = `${node.method} ${buildPath(node.path, variables)}`;
       if (apiMode === 'error') {
@@ -233,24 +282,26 @@ export function stepFlow(
     }
 
     if (!node) {
-      return { state: { nodeId: null, variables: {} }, replies: [], options: [], handoff: false, trace };
+      return { state: { nodeId: null, variables: {} }, replies, options: [], handoff: false, trace };
     }
-    const rendered = renderNode(node, variables);
     return {
       state: { nodeId: id, variables },
-      replies: [rendered.length > MAX_MESSAGE_LENGTH ? `${rendered.slice(0, MAX_MESSAGE_LENGTH - 1)}…` : rendered],
+      replies: [...replies, limit(renderNode(node, variables))],
       options: node.options.map((option) => option.label),
-      handoff: !!node.handoff,
+      handoff: node.kind !== 'ai' && !!node.handoff,
       trace,
     };
   };
 
   const variables = state.variables ?? {};
   const current = state.nodeId ? definition.nodes[state.nodeId] : null;
-  // Sin conversación, nodo eliminado o nodo final: se vuelve a iniciar.
-  if (!state.nodeId || !current || current.kind === 'api' || (current.options.length === 0 && !current.freeText)) {
+  // Sin conversación, nodo eliminado o nodo final: se vuelve a iniciar. Una conversación no se
+  // detiene en una llamada a una API ni en una vuelta al inicio; si quedó ahí, el flujo cambió.
+  if (!state.nodeId || !current || current.kind === 'api' || current.kind === 'goto' || (current.kind !== 'ai' && current.options.length === 0 && !current.freeText)) {
     return answer(definition.start, {});
   }
+
+  if (current.kind === 'ai') return stepAi(definition, state.nodeId, current, variables, input, apiMode, answer);
 
   if (current.freeText) {
     const text = input.trim().slice(0, MAX_ANSWER_LENGTH);
@@ -266,4 +317,30 @@ export function stepFlow(
   }
   // Respuesta no reconocida: se repite el nodo actual.
   return answer(state.nodeId, variables);
+}
+
+/** Paso de IA en la demo: las salidas se eligen igual que en el motor, pero el modelo no existe. */
+function stepAi(
+  definition: FlowDefinition,
+  id: string,
+  node: AiNode,
+  variables: Variables,
+  input: string,
+  apiMode: ApiTestMode,
+  answer: (nodeId: string, variables: Variables) => SimulationResult,
+): SimulationResult {
+  const option = matchOption(node, input);
+  if (option?.next && definition.nodes[option.next]) return answer(option.next, variables);
+  if (!input.trim()) return answer(id, variables);
+  if (apiMode === 'error') {
+    const result = answer(node.onError && definition.nodes[node.onError] ? node.onError : definition.start, variables);
+    return { ...result, trace: ['AI → simulated failure', ...result.trace] };
+  }
+  return {
+    state: { nodeId: id, variables },
+    replies: [DEMO_AI_REPLY],
+    options: node.options.map((item) => item.label),
+    handoff: false,
+    trace: ['AI → sample answer'],
+  };
 }

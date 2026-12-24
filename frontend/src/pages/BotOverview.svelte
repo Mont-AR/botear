@@ -97,8 +97,8 @@
         <span class="badge {connection.tone}"><span class="dot"></span>{connection.label}</span>
       </div>
       {#if canSeeConversations}
-        <div class="card metric"><span>Waiting for an agent</span><strong data-testid="waiting">{waiting}</strong></div>
-        <div class="card metric"><span>With an agent</span><strong data-testid="with-agent">{withAgent}</strong></div>
+        <div class="card metric"><span>{store.hasTeam ? 'Waiting for an agent' : 'Waiting for you'}</span><strong data-testid="waiting">{waiting}</strong></div>
+        <div class="card metric"><span>{store.hasTeam ? 'With an agent' : 'With you'}</span><strong data-testid="with-agent">{withAgent}</strong></div>
         <div class="card metric"><span>Messages, last 24 hours</span><strong>{messagesToday}</strong></div>
       {/if}
     </div>

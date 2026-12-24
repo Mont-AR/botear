@@ -3,17 +3,22 @@
   import Cable from '@lucide/svelte/icons/cable';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import KeyRound from '@lucide/svelte/icons/key-round';
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import Menu from '@lucide/svelte/icons/menu';
   import Settings from '@lucide/svelte/icons/settings';
-  import ShieldCheck from '@lucide/svelte/icons/shield-check';
-  import Users from '@lucide/svelte/icons/users';
+  import Sparkles from '@lucide/svelte/icons/sparkles';
+  import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
+  import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
   import Workflow from '@lucide/svelte/icons/workflow';
   import type { Snippet } from 'svelte';
-  import { roleLabel } from '../permissions';
+  import { edition } from '$edition';
+  import { assistant } from '../assistant/session.svelte';
+  import { REAL_API } from '../config';
   import { router } from '../router.svelte';
   import { SERVICES } from '../services';
   import { store } from '../store.svelte';
+  import AssistantPanel from './AssistantPanel.svelte';
 
   let { children }: { children: Snippet } = $props();
 
@@ -36,6 +41,16 @@
     if (routeBotId) lastBotId = routeBotId;
   });
 
+  // El asistente existe solo cuando hay una conexión de IA.
+  $effect(() => {
+    void store.ready;
+    void store.isOwner;
+    void store.data.aiConnections.map((connection) => connection.id).join();
+    assistant.sync();
+  });
+
+  const panelOpen = $derived(assistant.available && assistant.open);
+
   $effect(() => {
     void router.segments;
     menuOpen = false;
@@ -55,11 +70,14 @@
   ];
 
   const orgLinks = [
-    { id: 'team', label: 'Team', icon: Users },
-    { id: 'roles', label: 'Roles and permissions', icon: ShieldCheck },
+    ...edition.pages,
+    { id: 'settings', label: edition.words.settings.label, icon: Settings },
     { id: 'apis', label: 'API connections', icon: Cable },
-    { id: 'settings', label: 'Settings', icon: Settings },
+    { id: 'ai', label: 'AI connections', icon: Sparkles },
+    // Los tokens son de cada persona: cualquiera los ve, sea cual sea su rol.
+    { id: 'mcp', label: 'MCP access', icon: KeyRound },
   ];
+  const orgPage = $derived(sub ?? orgLinks[0].id);
 
   const crumbs = $derived.by(() => {
     if (section === 'flows') {
@@ -75,20 +93,13 @@
       ];
     }
     if (section === 'organization') {
-      return [{ label: 'Organization' }, { label: orgLinks.find((link) => link.id === (sub ?? 'team'))?.label ?? '' }];
+      return [{ label: edition.words.group }, { label: orgLinks.find((link) => link.id === orgPage)?.label ?? '' }];
     }
     return [];
   });
-
-
-  /** Al cambiar de usuario, el bot de la URL puede no estar disponible. */
-  async function switchUser(id: string) {
-    await store.switchUser(id);
-    if (routeBotId && !store.data.bots.some((bot) => bot.id === routeBotId)) router.go('/bots');
-  }
 </script>
 
-<div class="shell">
+<div class="shell" class:with-assistant={panelOpen}>
   <aside>
     <div class="top">
       <a class="brand" href="#/flows">
@@ -139,9 +150,9 @@
         {/if}
 
         <div class="group">
-          <h2>Organization</h2>
+          <h2>{edition.words.group}</h2>
           {#each orgLinks as link (link.id)}
-            {@const active = section === 'organization' && (sub ?? 'team') === link.id}
+            {@const active = section === 'organization' && orgPage === link.id}
             <a href={`#/organization/${link.id}`} class:active aria-current={active ? 'page' : undefined}>
               <link.icon size={16} />{link.label}
             </a>
@@ -149,20 +160,23 @@
         </div>
       </nav>
 
+      {#if REAL_API}
+        <div class="demo">
+          {#if edition.Account}<edition.Account />{:else}<span class="field">Signed in as {store.data.user.name}</span>{/if}
+          <div class="demo-links">
+            <button class="link" onclick={() => store.signOut()}>Sign out</button>
+            <a href="#/privacy">Privacy</a>
+          </div>
+        </div>
+      {:else}
       <div class="demo">
-        <label class="field">
-          <span>Demo: browsing as</span>
-          <select value={store.data.user.id} onchange={(event) => switchUser(event.currentTarget.value)}>
-            {#each store.data.members as user (user.id)}
-              <option value={user.id}>{user.name} · {roleLabel(store.data.roles, user.role)}</option>
-            {/each}
-          </select>
-        </label>
+        {#if edition.Account}<edition.Account />{:else}<span class="field">Demo: signed in as {store.data.user.name}</span>{/if}
         <div class="demo-links">
           <button class="link" onclick={() => store.resetDemo()}>Reset data</button>
           <a href="#/privacy">Privacy</a>
         </div>
       </div>
+      {/if}
     </div>
   </aside>
 
@@ -176,13 +190,40 @@
           <span class:current={index === crumbs.length - 1} aria-current={index === crumbs.length - 1 ? 'page' : undefined}>{crumb.label}</span>
         {/if}
       {/each}
+      {#if assistant.available}
+        <button
+          class="btn small assistant-toggle"
+          aria-expanded={assistant.open}
+          aria-controls="assistant-panel"
+          onclick={() => assistant.toggle()}
+        >
+          {#if assistant.open}<PanelRightClose size={15} />{:else}<PanelRightOpen size={15} />{/if}
+          Assistant
+          {#if !assistant.open && assistant.approval}
+            <span class="badge needs">Needs you</span>
+          {:else if !assistant.open && assistant.running}
+            <span class="dot" aria-label="Working"></span>
+          {/if}
+        </button>
+      {/if}
     </nav>
     <main>{@render children()}</main>
   </div>
+
+  {#if panelOpen}
+    <div class="assistant-slot" id="assistant-panel"><AssistantPanel /></div>
+  {/if}
 </div>
 
 <style>
   .shell { display: grid; grid-template-columns: 256px minmax(0, 1fr); height: 100dvh; }
+  .shell.with-assistant { grid-template-columns: 256px minmax(0, 1fr) clamp(320px, 28vw, 400px); }
+  .assistant-slot { min-height: 0; min-width: 0; }
+  .assistant-toggle { margin-left: auto; gap: 0.35rem; flex: none; }
+  .assistant-toggle .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  .assistant-toggle .needs { background: var(--warn-soft); color: var(--warn-text); }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .assistant-toggle .dot { animation: none; } }
   aside {
     background: var(--sidebar);
     border-right: 1px solid var(--line);
@@ -232,8 +273,8 @@
   .bot-items { display: grid; gap: 0.1rem; margin: 0.1rem 0 0.25rem 1.05rem; padding-left: 0.5rem; border-left: 1px solid var(--line-control); }
   .bot-items a { padding: 0.3rem 0.6rem; border-radius: 7px; font-size: 0.85rem; font-weight: 450; }
   .demo { margin-top: auto; display: grid; gap: 0.4rem; padding-top: 0.75rem; border-top: 1px solid var(--line); font-size: 0.78rem; }
-  .demo .field { font-size: 0.75rem; font-weight: 400; color: var(--text-2); }
-  .demo select { font-size: 0.8rem; padding-block: 0.28rem; }
+  .demo > :global(.field) { font-size: 0.75rem; font-weight: 400; color: var(--text-2); }
+  .demo > :global(.field .combo input) { font-size: 0.8rem; padding-block: 0.28rem; }
   .demo-links { display: flex; justify-content: space-between; gap: 0.5rem; }
   .link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
   .link:hover { text-decoration: underline; }
@@ -264,5 +305,7 @@
     .panel.open { display: flex; }
     .demo { margin-top: 0; }
     .crumbs { min-height: 42px; }
+    .shell.with-assistant { grid-template-columns: minmax(0, 1fr); }
+    .assistant-slot { position: fixed; inset: 0 0 0 auto; width: min(100vw, 420px); z-index: 50; box-shadow: var(--shadow); }
   }
 </style>
