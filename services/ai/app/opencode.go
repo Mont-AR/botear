@@ -12,9 +12,9 @@ import (
 	"github.com/Mont-AR/botear/pkg/svc"
 )
 
-// OpenCode sirve modelos de varias empresas, y cada uno por una sola API: los abiertos por chat
-// completions, Claude y algunos Qwen por la Messages API, y GPT, Grok y Gemini por otras que Botear
-// no habla. Su catálogo, que es público, dice cuál usa cada modelo.
+// OpenCode sirve modelos de varias empresas, cada uno con su API. Su catálogo, que es público, dice
+// cuál: a los de la Messages API (Claude y algunos Qwen) se les habla así, y a los demás por chat
+// completions, que OpenCode traduce si el modelo usa otra.
 
 const (
 	openCodeCatalogTTL     = time.Hour
@@ -46,29 +46,28 @@ type openCodeModel struct {
 	} `json:"cost"`
 }
 
-// format es la forma de la API del modelo, o "" si Botear no la habla.
+// format es la forma con la que se le habla al modelo.
 func (m openCodeModel) format() string {
-	if _, ok := m.API["chat-completions"]; ok {
-		return "openai"
-	}
-	if _, ok := m.API["messages"]; ok {
+	_, chat := m.API["chat-completions"]
+	if _, ok := m.API["messages"]; ok && !chat {
 		return "anthropic"
 	}
-	return ""
+	return "openai"
 }
 
-// free dice si el modelo es gratis: OpenCode solo los deja usar desde su propia app.
+// free dice si el modelo es gratis. OpenCode puede limitarlos fuera de su app: lo decide su respuesta.
 func (m openCodeModel) free() bool {
 	return m.Cost.Text != nil && m.Cost.Text.Input.Price == 0 && m.Cost.Text.Output.Price == 0
 }
 
-// openCodeBase acepta también la dirección anterior del servicio (…/zen/v1).
-func openCodeBase(baseURL string) string {
+// openCodeURLs son las direcciones de la lista de modelos, de chat completions y de la Messages API,
+// sin el final que agrega cada pedido. La dirección …/zen/v1 sirve las tres juntas.
+func openCodeURLs(baseURL string) (models, openai, anthropic string) {
 	base := strings.TrimRight(baseURL, "/")
 	if root, ok := strings.CutSuffix(base, "/zen/v1"); ok {
-		return root + "/inference"
+		return base, base, root + "/zen"
 	}
-	return base
+	return base + "/v1", base + "/openai/v1", base + "/anthropic"
 }
 
 func parseOpenCode(raw []byte) ([]openCodeModel, error) {
@@ -79,8 +78,8 @@ func parseOpenCode(raw []byte) ([]openCodeModel, error) {
 	return r.Data, err
 }
 
-// openCodeModels son los modelos que Botear puede usar: los de texto, pagos, con una API que
-// conoce y con herramientas, que usa el asistente.
+// openCodeModels son los modelos que Botear puede usar: los de texto con herramientas, que usa el
+// asistente.
 func openCodeModels(raw []byte) ([]Model, error) {
 	list, err := parseOpenCode(raw)
 	if err != nil {
@@ -89,12 +88,15 @@ func openCodeModels(raw []byte) ([]Model, error) {
 	out := []Model{}
 	for _, m := range list {
 		tools := m.Capabilities.Tools.Supported
-		if m.ID == "" || m.Type != "chat" || m.format() == "" || m.free() || (tools != nil && !*tools) {
+		if m.ID == "" || m.Type != "chat" || (tools != nil && !*tools) {
 			continue
 		}
 		name := m.Name
 		if name == "" {
 			name = m.ID
+		}
+		if m.free() && !strings.Contains(strings.ToLower(name), "free") {
+			name += " Free"
 		}
 		out = append(out, Model{ID: m.ID, Name: name, MaxTokens: m.Limit.Output, Thinking: []string{}, Efforts: []string{}})
 	}
@@ -111,13 +113,13 @@ type openCodeCatalog struct {
 var openCodeCatalogs sync.Map
 
 // openCodeFind busca un modelo en el catálogo. No manda la clave: el catálogo es público.
-func openCodeFind(ctx context.Context, out svc.Outbound, base, model string) (openCodeModel, bool) {
-	saved, _ := openCodeCatalogs.Load(base)
+func openCodeFind(ctx context.Context, out svc.Outbound, modelsURL, model string) (openCodeModel, bool) {
+	saved, _ := openCodeCatalogs.Load(modelsURL)
 	catalog, _ := saved.(openCodeCatalog)
 	if time.Since(catalog.at) > openCodeCatalogTTL {
 		ctx, cancel := context.WithTimeout(ctx, openCodeCatalogTimeout)
 		defer cancel()
-		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil); err == nil {
+		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL+"/models", nil); err == nil {
 			req.Header.Set("Accept", "application/json")
 			req.Header.Set("User-Agent", "Botear")
 			if status, raw, err := out.Do(ctx, req); err == nil && status == http.StatusOK {
@@ -126,7 +128,7 @@ func openCodeFind(ctx context.Context, out svc.Outbound, base, model string) (op
 					for _, m := range list {
 						catalog.models[m.ID] = m
 					}
-					openCodeCatalogs.Store(base, catalog)
+					openCodeCatalogs.Store(modelsURL, catalog)
 				}
 			}
 		}
@@ -138,25 +140,19 @@ func openCodeFind(ctx context.Context, out svc.Outbound, base, model string) (op
 
 // route dice con qué forma y a qué dirección se le habla al modelo. Solo cambia en OpenCode; en los
 // demás proveedores las dos cosas son fijas.
-func route(ctx context.Context, out svc.Outbound, p Provider, baseURL, model string) (Provider, string, error) {
+func route(ctx context.Context, out svc.Outbound, p Provider, baseURL, model string) (Provider, string) {
 	if p.ID != "opencode" {
-		return p, baseURL, nil
+		return p, baseURL
 	}
-	base := openCodeBase(baseURL)
-	m, found := openCodeFind(ctx, out, base, model)
-	switch {
-	case found && m.format() == "":
-		return p, "", &ProviderError{Message: "Botear can't use this OpenCode model yet. Choose one from the list."}
-	case found && m.free():
-		return p, "", &ProviderError{Message: "OpenCode's free models only work in its own app. Choose a paid model."}
-	case found:
+	modelsURL, openai, anthropic := openCodeURLs(baseURL)
+	if m, ok := openCodeFind(ctx, out, modelsURL, model); ok {
 		p.format = m.format()
-	case strings.HasPrefix(model, "claude-"):
+	} else if strings.HasPrefix(model, "claude-") {
 		// Sin el catálogo se decide por el nombre.
 		p.format = "anthropic"
 	}
 	if p.format == "anthropic" {
-		return p, base + "/anthropic", nil
+		return p, anthropic
 	}
-	return p, base + "/openai/v1", nil
+	return p, openai
 }

@@ -283,7 +283,7 @@ func openAIModels(provider string, raw []byte) ([]Model, error) {
 func ListModels(ctx context.Context, out svc.Outbound, p Provider, baseURL, key string) ([]Model, error) {
 	base := strings.TrimRight(baseURL, "/")
 	if p.ID == "opencode" {
-		base = openCodeBase(base) + "/v1"
+		base, _, _ = openCodeURLs(base)
 	}
 	var all []Model
 	after := ""

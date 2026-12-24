@@ -92,7 +92,7 @@ En **Advanced options** podés fijar el máximo de tokens por respuesta (hasta 1
 - **Gemini, Groq, OpenRouter y OpenCode:** cada modelo piensa como lo hace por defecto; Botear todavía no lo deja cambiar.
 - **DeepSeek y LM Studio:** no dejan fijar el pensamiento; depende del modelo (por ejemplo, `deepseek-reasoner` piensa y `deepseek-chat` no).
 
-En **OpenCode**, la clave es la de su [consola](https://opencode.ai/console), y se cobra por uso. Se listan los modelos abiertos (GLM, Kimi, DeepSeek, Qwen…) y los de Claude. No aparecen los que Botear no puede usar: GPT, Grok y Gemini, que ahí se sirven por otra API, y los gratis, que solo andan dentro de su app. La suscripción OpenCode Go tampoco sirve: es para agentes de programación.
+En **OpenCode**, la clave es la de su [consola](https://opencode.ai/console), y se cobra por uso. Se listan sus modelos de texto: Claude, GPT, Gemini, Grok, GLM, Kimi, DeepSeek, Qwen y otros. OpenCode avisa que los gratuitos son para usar dentro de su app: si no acepta uno, la prueba muestra su motivo y hay que elegir uno pago.
 
 Si el proveedor rechaza una opción, la prueba muestra su motivo.
 
