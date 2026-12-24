@@ -26,7 +26,7 @@ var tools = []map[string]any{
 	{
 		"name":  "execute",
 		"title": "Run JavaScript against Botear",
-		"description": "Runs JavaScript with a global `botear` object (see the docs tool) to list, create, edit, validate, test, import and export flows, and manage bots. " +
+		"description": "Runs JavaScript with a global `botear` object (see the docs tool) to list, create, edit, validate, test, import and export flows, manage bots, and add endpoints to API connections. " +
 			"The code runs inside an async function: use `return` to give back a value (it is sent as JSON) and `console.log` for notes. " +
 			"No network, files or timers. Limits per call: 60 seconds, 100 Botear calls, 100 KB of output. Changes are saved for real.",
 		"inputSchema": map[string]any{

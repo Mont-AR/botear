@@ -143,7 +143,7 @@ El asistente no borra nada, no activa ni pausa bots y no ve claves: cuando una A
 
 ## Usar Botear desde tu harness (MCP)
 
-Botear tiene un servidor MCP en modo código: Claude Code, Gemini CLI, Codex, Cursor y otros pueden crear, editar, probar, importar y exportar flujos y manejar bots escribiendo JavaScript contra una API `botear`, en lugar de llamar a una herramienta por cada cosa.
+Botear tiene un servidor MCP en modo código: Claude Code, Gemini CLI, Codex, Cursor y otros pueden crear, editar, probar, importar y exportar flujos, manejar bots y agregar endpoints a tus conexiones a APIs escribiendo JavaScript contra una API `botear`, en lugar de llamar a una herramienta por cada cosa.
 
 1. Agregá Botear a tu harness. Por ejemplo, en OpenCode:
 
