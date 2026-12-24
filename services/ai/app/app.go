@@ -1,5 +1,5 @@
 // Package app es el servicio ai: conexiones de cada organización a un proveedor de IA
-// (Claude, ChatGPT, DeepSeek o LM Studio) y las respuestas que piden los flujos.
+// (Claude, ChatGPT, DeepSeek, Gemini, Groq, OpenRouter o LM Studio) y las respuestas que piden los flujos.
 package app
 
 import (
@@ -318,8 +318,8 @@ func mayThink(c Connection) bool {
 		return reasons(c.Model)
 	case "deepseek":
 		return strings.Contains(c.Model, "reasoner")
-	case "lmstudio":
-		// Puede tener cargado un modelo que piensa (escribe entre <think> y </think>): no se sabe.
+	case "lmstudio", "gemini", "groq", "openrouter":
+		// Tienen modelos que piensan y otros que no, y el pedido no dice cuál es: no se sabe.
 		return true
 	}
 	return false
