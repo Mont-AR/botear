@@ -18,7 +18,8 @@ import (
 // Version es la versión del conector.
 const Version = "0.1.0"
 
-const maxBodyBytes = 1 << 20
+// maxBodyBytes deja lugar a un webhook de 3 MB en base64.
+const maxBodyBytes = 5 << 20
 
 // Telegram exige que el secreto del webhook tenga de 1 a 256 caracteres de este conjunto.
 var secretPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)

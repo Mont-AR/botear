@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -52,6 +53,8 @@ type App struct {
 	Engine *svc.Client
 	// ConnectorToken es el token que piden los conectores (Authorization: Bearer).
 	ConnectorToken string
+	// busy son los eventos que se están atendiendo (bot e id del mensaje).
+	busy sync.Map
 }
 
 // Conversation es una conversación tal como la ve el frontend.
@@ -333,7 +336,7 @@ func (a *App) reply(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if !svc.Decode(w, r, &req) {
 		return
 	}
-	body := strings.TrimSpace(req.Body)
+	body := strings.TrimSpace(svc.CleanText(req.Body))
 	if body == "" || utf8.RuneCountInString(body) > MaxReplyLength {
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Write a message of up to 4000 characters.")
 		return
@@ -353,6 +356,8 @@ func (a *App) reply(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		svc.Pass(w, err)
 		return
 	}
+	// Desde acá termina aunque quien respondió cierre la página: lo que se envía queda guardado.
+	ctx = context.WithoutCancel(ctx)
 	status, sendErr := a.send(ctx, bot, contactID, body, nil)
 	// Quien responde toma la conversación. Un mensaje rechazado nunca llegó, así que no cambia quién atiende.
 	if sendErr == nil {

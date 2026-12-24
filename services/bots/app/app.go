@@ -417,9 +417,12 @@ func (a *App) testConnection(w http.ResponseWriter, r *http.Request, id svc.Iden
 	err = a.Connectors.Client(b.Service).Do(ctx, http.MethodPost, "/v1/connect", nil,
 		map[string]any{"config": cfg, "webhookUrl": a.webhookURL(b.ID)}, &res)
 	if err != nil {
-		_, _ = a.DB.Exec(r.Context(), `UPDATE bots SET conn_status = 'untested', conn_mode = NULL, updated_at = now() WHERE id = $1`, b.ID)
 		var call *svc.CallError
-		if errors.As(err, &call) && call.Code != svc.CodeUnavailable && call.Message != "" {
+		// Una falla pasajera no dice nada de las credenciales: un bot conectado sigue atendiendo.
+		if !errors.As(err, &call) || !call.Retryable {
+			_, _ = a.DB.Exec(r.Context(), `UPDATE bots SET conn_status = 'untested', conn_mode = NULL, updated_at = now() WHERE id = $1`, b.ID)
+		}
+		if call != nil && call.Code != svc.CodeUnavailable && call.Message != "" {
 			svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The connection failed: "+call.Message)
 			return
 		}

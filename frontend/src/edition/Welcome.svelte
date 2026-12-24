@@ -23,10 +23,17 @@
       } else {
         await auth.login(email, password);
       }
-      password = '';
-      await store.enter();
     } catch (failure) {
       error = failure instanceof ApiError ? failure.message : 'Something went wrong. Please try again.';
+      busy = false;
+      return;
+    }
+    password = '';
+    try {
+      await store.enter();
+    } catch {
+      // La cuenta ya está: lo que falló es cargar los datos. Se arranca de nuevo, sin repetir el formulario.
+      await store.init();
     } finally {
       busy = false;
     }
