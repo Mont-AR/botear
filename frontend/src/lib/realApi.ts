@@ -2,9 +2,10 @@
 // cookie HttpOnly que pone el gateway; el JavaScript nunca ve el token.
 import type { Api, SetupInput, SetupStatus } from './api';
 import { withDetectedEndpoints, withEndpoint, withoutEndpoint } from './apiEndpoints';
+import { NO_TASKS } from './aiTasks';
 import { ApiError } from './errors';
 import { OWNER_ROLE } from './types';
-import type { AiConnection, ApiConnection, ApiEndpoint, Bot, Conversation, Flow, Message, Organization, Role, Snapshot, User } from './types';
+import type { AiConnection, AiTasks, ApiConnection, ApiEndpoint, Bot, Conversation, Flow, Message, Organization, Role, Snapshot, User } from './types';
 
 const BASE = '/api';
 
@@ -96,7 +97,7 @@ async function snapshot(): Promise<Snapshot> {
     request<{ bots: Bot[] }>('GET', '/bots'),
     request<{ conversations: Conversation[]; messages: Message[] }>('GET', '/conversations'),
     request<{ connections: ApiConnection[] }>('GET', '/api-connections'),
-    request<{ connections: AiConnection[] }>('GET', '/ai-connections'),
+    request<{ connections: AiConnection[]; tasks?: AiTasks }>('GET', '/ai-connections'),
   ]);
   const members = team.members.map(toUser);
   const names = new Map(members.map((member) => [member.id, member.name]));
@@ -117,6 +118,7 @@ async function snapshot(): Promise<Snapshot> {
     ),
     apiConnections: apis.connections,
     aiConnections: ais.connections,
+    aiTasks: { ...NO_TASKS, ...ais.tasks },
     templates: [],
   };
 }
@@ -148,13 +150,14 @@ export const realApi: Api = {
     await request('DELETE', `/flows/${id(flowId)}`);
   },
   simulate: (definition, state, input, apiMode) => request('POST', '/flows/simulate', { definition, state, input, apiMode }),
-  flowAssistant: (connectionId, messages, definition) =>
-    request('POST', '/flows/assistant', { connectionId, messages, definition }),
+  flowAssistant: (connectionId, messages, definition, repliesConnectionId) =>
+    request('POST', '/flows/assistant', { connectionId, repliesConnectionId, messages, definition }),
 
   saveAiConnection: (connectionId, input) =>
     connectionId
       ? request('PUT', `/ai-connections/${id(connectionId)}`, input)
       : request('POST', '/ai-connections', input),
+  saveAiTasks: (tasks) => request('PUT', '/ai-connections/tasks', { tasks }),
   deleteAiConnection: async (connectionId) => {
     await request('DELETE', `/ai-connections/${id(connectionId)}`);
   },
@@ -177,7 +180,7 @@ export const realApi: Api = {
     const current = await connection(connectionId);
     await saveEndpoints(connectionId, withoutEndpoint(current.endpoints, endpointId));
   },
-  detectApiEndpoints: async (connectionId, source) => {
+  detectApiEndpoints: async (connectionId, source, addedBy) => {
     const current = await connection(connectionId);
     let document: string;
     let url: string | null = null;
@@ -189,7 +192,7 @@ export const realApi: Api = {
     } else {
       document = source.document;
     }
-    const result = withDetectedEndpoints(current.endpoints, document, serverId, { baseUrl: current.baseUrl, documentUrl: url ?? undefined });
+    const result = withDetectedEndpoints(current.endpoints, document, serverId, { baseUrl: current.baseUrl, documentUrl: url ?? undefined }, addedBy);
     await saveEndpoints(connectionId, result.endpoints);
     return { detected: result.detected, skipped: result.skipped, url };
   },

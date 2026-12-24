@@ -375,6 +375,16 @@ describe('conexiones a la IA', () => {
     }
   });
 
+  it('cada tarea puede tener su conexión, y al borrarla queda sin elegir', () => {
+    const saved = backend.saveAiConnection(OWNER, null, input);
+    const tasks = { assistant: '', flows: saved.id, setup: '', replies: '' };
+    expect(backend.saveAiTasks(OWNER, tasks).tasks.flows).toBe(saved.id);
+    expect(code(() => backend.saveAiTasks(OWNER, { ...tasks, setup: 'nada' }))).toBe('not_found');
+    expect(code(() => backend.saveAiTasks('u-eli', tasks))).toBe('forbidden');
+    backend.deleteAiConnection(OWNER, saved.id);
+    expect(backend.snapshot(OWNER).aiTasks.flows).toBe('');
+  });
+
   it('cambiar de URL pide de nuevo la clave', () => {
     const saved = backend.saveAiConnection(OWNER, null, input);
     const moved = { ...input, baseUrl: 'https://proxy.example.com', secret: '' };

@@ -164,6 +164,15 @@ func TestEndpoints(t *testing.T) {
 	if code, _ := h.do("PUT", path, owner, map[string]any{"endpoints": bad}, nil); code != 400 {
 		t.Fatalf("..: %d", code)
 	}
+	// Lo que agrega una IA guarda cuál fue.
+	eps[0]["addedBy"] = "Gemini (gemini-3-flash)"
+	if code, body := h.do("PUT", path, owner, map[string]any{"endpoints": eps}, &got); code != 200 || got.Endpoints[0].AddedBy != "Gemini (gemini-3-flash)" {
+		t.Fatalf("autor: %d %s", code, body)
+	}
+	eps[0]["addedBy"] = strings.Repeat("x", MaxAddedBy+1)
+	if code, _ := h.do("PUT", path, owner, map[string]any{"endpoints": eps}, nil); code != 400 {
+		t.Fatalf("autor largo: %d", code)
+	}
 }
 
 func TestLlamar(t *testing.T) {

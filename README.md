@@ -85,6 +85,8 @@ Botear puede usar Claude, ChatGPT, DeepSeek, Gemini, Groq, OpenRouter, OpenCode 
 3. Elegí el modelo de la lista: Botear le pide al proveedor los modelos que ofrece con esa URL y esa clave. La lista llega tal como la da el proveedor, así que puede traer modelos que no chatean. Si el proveedor no los lista, escribí el modelo tal como lo muestra (por ejemplo `claude-opus-5-5` o `deepseek-chat`).
 4. Tocá **Test**: el modelo responde una frase corta si la clave y el modelo están bien.
 
+Con dos conexiones o más, en **What each AI does** elegís cuál hace cada tarea: conversar en la barra (**Assistant**), armar flujos (**Build flows**), conectar APIs y crear bots (**Connect APIs and bots**) y responder a los contactos (**Reply to customers**). Lo que no elijas lo hace la del asistente. Si los flujos o las conexiones tienen otra IA, el asistente le pasa ese trabajo y te cuenta qué hizo. La de responder es la que traen los pasos de IA nuevos; los que ya existen no cambian, y en cada paso podés poner otra.
+
 En **Advanced options** podés fijar el máximo de tokens por respuesta (hasta 16.000, pensamiento incluido; vacío, Botear elige según el uso) y, en los modelos que piensan, si piensa y con cuánto esfuerzo. Solo aparece lo que admite el modelo elegido:
 
 - **Claude:** la lista de modelos dice qué admite cada uno. Algunos (Fable, Mythos, Opus 5.5) siempre piensan, y para que piensen menos se baja el esfuerzo. Sin pensar, el esfuerzo llega hasta High.
@@ -140,6 +142,10 @@ Conviene darle los datos reales (horarios, precios, zonas de envío): la IA tien
 Cuando conectás una IA, aparece **Assistant** arriba a la derecha y se abre un chat al costado. El asistente usa Botear por vos: conecta tu API (le pasás la URL), busca sus endpoints, arma y prueba flujos, y crea bots. Mientras trabaja podés cerrar la barra y seguir usando Botear; el botón muestra que sigue trabajando o que necesita tu OK. Lo que cambia aparece en las pantallas, y si estás editando ese flujo con cambios sin guardar, el editor te avisa antes de pisar nada.
 
 El asistente no borra nada, no activa ni pausa bots y no ve claves: cuando una API necesita clave, te muestra un campo para escribirla y se guarda directo en Botear. Antes de cambiar un flujo o un bot que está atendiendo contactos, te pide permiso. Usa la conexión de IA que elijas en la barra y solo lo puede usar el dueño.
+
+**New chat** empieza otra charla y guarda la que estaba: con el botón del reloj volvés a cualquiera de las últimas 20. Se guardan en esa pestaña del navegador, hasta que la cerrás o salís de tu cuenta.
+
+Los endpoints que agrega el asistente muestran qué IA los cargó, con la conexión y el modelo.
 
 ## Usar Botear desde tu harness (MCP)
 

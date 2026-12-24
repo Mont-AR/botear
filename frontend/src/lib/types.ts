@@ -178,6 +178,8 @@ export interface ApiEndpoint {
   description: string;
   /** `detected` sale de un documento OpenAPI; `manual` lo cargó el usuario. */
   source: 'detected' | 'manual';
+  /** La IA que lo agregó, con su modelo. Sin dato: una persona. */
+  addedBy?: string;
   /** `null` si no se sabe qué devuelve. */
   response: ApiSchema | null;
 }
@@ -203,6 +205,11 @@ export interface AiProvider {
   keyRequired: boolean;
   modelPlaceholder: string;
 }
+
+/** Lo que puede hacer una conexión de IA. */
+export type AiTask = 'assistant' | 'flows' | 'setup' | 'replies';
+/** Id de la conexión de cada tarea. Vacío: sin elegir (ver `aiTasks.ts`). */
+export type AiTasks = Record<AiTask, string>;
 
 /** Igual que en el servicio ai (`services/ai/app/providers.go`). */
 export const AI_PROVIDERS: AiProvider[] = [
@@ -397,6 +404,7 @@ export interface Snapshot {
   apiConnections: ApiConnection[];
   /** Vacío sin `flows.view`. */
   aiConnections: AiConnection[];
+  aiTasks: AiTasks;
   /** Vacío sin `bots.view`. */
   templates: MessageTemplate[];
 }

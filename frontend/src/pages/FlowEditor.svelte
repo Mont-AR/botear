@@ -8,6 +8,7 @@
   import FlowCanvas from '../lib/components/FlowCanvas.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import MoreMenu from '../lib/components/MoreMenu.svelte';
+  import { connectionFor } from '../lib/aiTasks';
   import { connectPort, flowPorts, gotoLabel, newAiNode, newApiNode, newGotoNode, normalizeDefinition } from '../lib/flow';
   import { downloadText, exportFlow, flowFileName } from '../lib/flowFile';
   import { router } from '../lib/router.svelte';
@@ -153,7 +154,7 @@
       kind === 'api'
         ? newApiNode(position)
         : kind === 'ai'
-          ? newAiNode(position)
+          ? newAiNode(position, connectionFor(store.data, 'replies')?.id)
           : kind === 'goto'
             ? newGotoNode(position)
             : { message: '', options: [], position };

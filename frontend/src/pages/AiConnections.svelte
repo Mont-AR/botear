@@ -5,7 +5,8 @@
   import Combobox from '../lib/components/Combobox.svelte';
   import { store } from '../lib/store.svelte';
   import { checkOptions, effortOptions, fitOptions, MAX_CONNECTION_TOKENS, MIN_CONNECTION_TOKENS, noOptionsHint, reasons, thinkingOptions } from '../lib/aiOptions';
-  import { AI_PROVIDERS, type AiConnection, type AiEffort, type AiModel, type AiProviderId, type AiThinking } from '../lib/types';
+  import { AI_TASKS, connectionFor } from '../lib/aiTasks';
+  import { AI_PROVIDERS, type AiConnection, type AiEffort, type AiModel, type AiProviderId, type AiTask, type AiThinking } from '../lib/types';
 
   type Draft = {
     id: string | null;
@@ -179,6 +180,16 @@
     removing = null;
   }
 
+  const chooseTask = (task: AiTask, connectionId: string) =>
+    store.run(() => api.saveAiTasks({ ...store.data.aiTasks, [task]: connectionId }), 'Saved.');
+
+  /** Sin elegir: el asistente usa la primera conexión y las demás tareas, la del asistente. */
+  const taskOptions = (task: AiTask) => {
+    const options = connections.map((item) => ({ value: item.id, label: `${item.name} · ${item.model}` }));
+    return task === 'assistant' ? options : [{ value: '', label: 'Same as the assistant' }, ...options];
+  };
+  const taskValue = (task: AiTask) => (task === 'assistant' ? (connectionFor(store.data, task)?.id ?? '') : store.data.aiTasks[task]);
+
   async function test(connection: AiConnection) {
     testing = connection.id;
     const result = await store.run(() => api.testAiConnection(connection.id));
@@ -249,6 +260,23 @@
           </section>
         {/each}
       </div>
+      {#if store.isOwner && connections.length > 1}
+        <section class="card tasks" aria-label="What each AI does">
+          <h2>What each AI does</h2>
+          <p class="meta">Use one AI for everything, or choose another for some tasks. The assistant hands them the work.</p>
+          <div class="task-list">
+            {#each AI_TASKS as task (task.id)}
+              <div class="task">
+                <div>
+                  <strong>{task.name}</strong>
+                  <p class="meta">{task.hint}</p>
+                </div>
+                <Combobox value={taskValue(task.id)} options={taskOptions(task.id)} ariaLabel={task.name} onchange={(connectionId) => chooseTask(task.id, connectionId)} />
+              </div>
+            {/each}
+          </div>
+        </section>
+      {/if}
     {/if}
   {/if}
 </div>
@@ -389,5 +417,9 @@
   .advanced-body { display: grid; gap: 0.8rem; margin-top: 0.8rem; }
   .advanced summary { cursor: pointer; font-size: 0.85rem; font-weight: 500; }
   .advanced .hint { margin: 0; }
+  .tasks { margin-top: 1rem; padding: 0.9rem 1rem; }
+  .task-list { display: grid; gap: 0.8rem; margin-top: 0.8rem; }
+  .task { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 18rem); gap: 0.4rem 1rem; align-items: center; font-size: 0.88rem; }
+  @media (max-width: 640px) { .task { grid-template-columns: minmax(0, 1fr); } }
   .reply { margin: 0; padding: 0.75rem 1rem; border-top: 1px solid var(--line); font-size: 0.88rem; white-space: pre-wrap; }
 </style>

@@ -1,11 +1,13 @@
 // La charla con el asistente de la barra lateral. Vive fuera de la barra: si la persona la
 // esconde, el asistente sigue trabajando y ella sigue usando Botear a mano.
+import { aiLabel, connectionFor } from '../aiTasks';
 import { api, ApiError } from '../api';
 import { router } from '../router.svelte';
 import { store } from '../store.svelte';
-import type { AssistantMessage, AssistantToolCall } from '../types';
+import type { AiConnection, AssistantMessage, AssistantToolCall } from '../types';
+import { DELEGATE_NOTE, planFor, toolsFor, type Plan } from './delegate';
 import { ASSISTANT_SYSTEM } from './prompt';
-import { runTool, TOOLS, type AssistantCard, type ToolContext } from './tools';
+import { runTool, TOOLS, type AssistantCard, type ToolContext, type ToolOutcome, type ToolSpec } from './tools';
 import { wholeRounds } from './wire';
 
 /** Lo que se ve en la barra. La conversación que lee el modelo va aparte, en `wire`. */
@@ -23,19 +25,39 @@ export const MAX_ROUNDS = 25;
 export const MAX_REQUEST_BYTES = 1 << 20;
 const MARGIN_BYTES = 120_000;
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
-const FIXED_BYTES = bytes({ system: ASSISTANT_SYSTEM, tools: TOOLS });
+const FIXED_BYTES = bytes({ system: ASSISTANT_SYSTEM + DELEGATE_NOTE, tools: TOOLS });
 
 export const MAX_WIRE_MESSAGES = 380;
 
+/** Charlas anteriores que se guardan en la pestaña. */
+export const MAX_CHATS = 20;
+
 const STORAGE_KEY = 'botear.assistant';
+const CHATS_KEY = 'botear.assistant.chats';
 const INTRO_KEY = 'botear.assistant.introduced';
+
+/** Una charla anterior, a la que se puede volver. */
+export interface AssistantChat {
+  id: string;
+  title: string;
+  /** Cuándo se dejó, en milisegundos. */
+  at: number;
+  connectionId: string;
+  entries: AssistantEntry[];
+  wire: AssistantMessage[];
+}
 
 interface Saved {
   connectionId: string;
+  picked?: boolean;
   entries: AssistantEntry[];
   wire: AssistantMessage[];
   open: boolean;
 }
+
+/** Lo que piensa un modelo va firmado y no sirve para otro: sin eso, la charla la puede seguir cualquiera. */
+const forAnotherModel = (wire: AssistantMessage[]): AssistantMessage[] =>
+  wire.map((message) => (message.role === 'assistant' ? { role: message.role, content: message.content, toolCalls: message.toolCalls } : message));
 
 /** La pantalla que mira la persona, para que "este flujo" signifique algo. */
 export function screenContext(segments: string[], data = store.data): string {
@@ -60,6 +82,10 @@ class AssistantSession {
   running = $state(false);
   connectionId = $state('');
   entries = $state<AssistantEntry[]>([]);
+  /** Las charlas anteriores, de la más nueva a la más vieja. */
+  chats = $state.raw<AssistantChat[]>([]);
+  /** La persona eligió la conexión en la barra: no la cambia la que hace de asistente. */
+  private picked = false;
   /** El OK que espera el asistente, si hay uno. */
   approval = $state<{ summary: string } | null>(null);
   /** La conversación tal como la lee el modelo. Solo se agrega al final, con `add`. */
@@ -99,8 +125,11 @@ class AssistantSession {
       this.restored = true;
       try {
         const saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? 'null') as Saved | null;
+        const chats = JSON.parse(sessionStorage.getItem(CHATS_KEY) ?? 'null') as AssistantChat[] | null;
+        if (Array.isArray(chats)) this.chats = chats;
         if (saved && Array.isArray(saved.entries) && Array.isArray(saved.wire)) {
           this.connectionId = saved.connectionId;
+          this.picked = !!saved.picked;
           this.entries = saved.entries;
           this.setWire(wholeRounds(saved.wire));
           this.open = saved.open;
@@ -112,13 +141,16 @@ class AssistantSession {
     }
     const connections = store.data.aiConnections;
     if (!connections.some((item) => item.id === this.connectionId)) {
-      // La conexión de esta charla ya no existe: empieza otra con la primera, cuando termine el paso en curso.
+      // La conexión de esta charla ya no existe: empieza otra con la del asistente, cuando termine el paso en curso.
       if (this.running) {
         this.resetPending = true;
         return;
       }
+      this.picked = false;
       if (this.started) this.reset();
-      this.connectionId = connections[0]?.id ?? '';
+      this.connectionId = this.defaultConnection();
+    } else if (!this.started && !this.picked) {
+      this.connectionId = this.defaultConnection();
     }
     // La primera vez que hay una conexión de IA, la barra se abre sola y propone por dónde empezar.
     if (connections.length > 0 && !localStorage.getItem(INTRO_KEY)) {
@@ -135,18 +167,70 @@ class AssistantSession {
   /** Otra conexión es otra charla: cada proveedor lee su propia conversación. */
   useConnection(connectionId: string): void {
     if (connectionId === this.connectionId || this.running) return;
+    this.picked = true;
+    this.archive();
     this.connectionId = connectionId;
-    this.reset();
-  }
-
-  reset(): void {
-    if (this.running) return;
-    this.entries = [];
-    this.setWire([]);
     this.save();
   }
 
-  /** Al salir de la cuenta: corta lo que esté corriendo y borra la charla de la pestaña. */
+  /** Empieza otra charla. La que estaba queda entre las anteriores. */
+  reset(): void {
+    if (this.running) return;
+    this.archive();
+    if (!this.picked) this.connectionId = this.defaultConnection();
+    this.save();
+  }
+
+  /** Vuelve a una charla anterior. La que estaba abierta queda guardada. */
+  resume(chatId: string): void {
+    const chat = this.chats.find((item) => item.id === chatId);
+    if (this.running || !chat) return;
+    this.archive(chatId);
+    const known = store.data.aiConnections.some((item) => item.id === chat.connectionId);
+    this.connectionId = known ? chat.connectionId : this.defaultConnection();
+    this.entries = chat.entries;
+    this.setWire(known ? chat.wire : forAnotherModel(chat.wire));
+    this.nextId = Math.max(0, ...chat.entries.map((entry) => entry.id)) + 1;
+    this.save();
+  }
+
+  private defaultConnection(): string {
+    return connectionFor(store.data, 'assistant')?.id ?? '';
+  }
+
+  /** Guarda la charla abierta entre las anteriores y la deja vacía. Saca de la lista a `leaving`, si va a abrirse. */
+  private archive(leaving?: string): void {
+    const chats = this.chats.filter((item) => item.id !== leaving);
+    if (this.started) {
+      const first = this.entries.find((entry) => entry.kind === 'user');
+      chats.unshift({
+        id: crypto.randomUUID(),
+        title: first?.kind === 'user' ? first.text.replace(/\s+/g, ' ').slice(0, 80) : 'Chat',
+        at: Date.now(),
+        connectionId: this.connectionId,
+        entries: $state.snapshot(this.entries) as AssistantEntry[],
+        wire: wholeRounds(this.wire),
+      });
+    }
+    this.chats = chats.slice(0, MAX_CHATS);
+    this.entries = [];
+    this.setWire([]);
+    this.saveChats();
+  }
+
+  /** Si no entran en la pestaña, se dejan de guardar las más viejas. */
+  private saveChats(): void {
+    for (let count = this.chats.length; count >= 0; count--) {
+      try {
+        sessionStorage.setItem(CHATS_KEY, JSON.stringify(this.chats.slice(0, count)));
+        return;
+      } catch {
+        // Se prueba con una menos.
+      }
+    }
+  }
+
+  /** Al salir de la cuenta: corta lo que esté corriendo y borra las charlas de la pestaña. */
   discard(): void {
     this.generation++;
     this.stopRequested = true;
@@ -154,10 +238,13 @@ class AssistantSession {
     this.running = false;
     this.entries = [];
     this.setWire([]);
+    this.chats = [];
+    this.picked = false;
     this.connectionId = '';
     this.open = false;
     try {
       sessionStorage.removeItem(STORAGE_KEY);
+      sessionStorage.removeItem(CHATS_KEY);
     } catch {
       // Nada guardado que borrar.
     }
@@ -238,15 +325,16 @@ class AssistantSession {
 
   private save(): void {
     try {
-      const saved: Saved = { connectionId: this.connectionId, entries: $state.snapshot(this.entries) as AssistantEntry[], wire: wholeRounds(this.wire), open: this.open };
+      const saved: Saved = { connectionId: this.connectionId, picked: this.picked, entries: $state.snapshot(this.entries) as AssistantEntry[], wire: wholeRounds(this.wire), open: this.open };
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
     } catch {
       // Sin lugar en la pestaña: la charla sigue, solo no se recupera al recargar.
     }
   }
 
-  private context(): ToolContext {
+  private context(author?: string): ToolContext {
     return {
+      author,
       data: () => store.data,
       refresh: () => store.refresh(),
       approve: (summary) =>
@@ -258,12 +346,64 @@ class AssistantSession {
     };
   }
 
+  /** Hace un paso que pidió la IA de la charla, o se lo pasa a la IA de esa tarea. */
+  private perform(call: AssistantToolCall, plan: Plan, connectionId: string, gone: () => boolean): Promise<ToolOutcome> {
+    const delegate = plan.delegates[call.name];
+    if (delegate) return this.delegate(delegate.connection, toolsFor(delegate.task), call.input?.instructions, gone);
+    return this.use(call, plan.tools, store.data.aiConnections.find((item) => item.id === connectionId));
+  }
+
+  private async use(call: AssistantToolCall, tools: ToolSpec[], connection?: AiConnection): Promise<ToolOutcome> {
+    if (!tools.some((tool) => tool.name === call.name)) {
+      return { content: `You don't have a tool named "${call.name}".`, isError: true, note: 'Could not finish a step' };
+    }
+    return runTool(call.name, call.input ?? {}, this.context(connection && aiLabel(connection)));
+  }
+
+  /** Otra IA hace una parte del trabajo con sus herramientas. Su charla no se guarda: vuelve lo que contó al final. */
+  private async delegate(connection: AiConnection, tools: ToolSpec[], instructions: unknown, gone: () => boolean): Promise<ToolOutcome> {
+    const failed = (content: string): ToolOutcome => ({ content, isError: true, note: `“${connection.name}” could not finish` });
+    if (typeof instructions !== 'string' || !instructions.trim()) return failed('"instructions" is missing.');
+    const system = ASSISTANT_SYSTEM + DELEGATE_NOTE;
+    const messages: AssistantMessage[] = [{ role: 'user', content: instructions.trim() }];
+    this.push({ kind: 'notice', text: `Working on this with “${connection.name}”.` });
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      if (this.stopRequested) return failed('The person stopped this work. Some steps may be done: check with get_overview.');
+      if (messages.length >= MAX_WIRE_MESSAGES || bytes({ system, tools, messages }) >= MAX_REQUEST_BYTES - MARGIN_BYTES) break;
+      let turn;
+      try {
+        turn = await api.assistantTurn(connection.id, { system, messages, tools });
+      } catch (error) {
+        if (!gone() && error instanceof ApiError && error.code === 'unauthorized') store.leave();
+        return failed(`The other AI failed: ${error instanceof ApiError ? error.message : 'it could not answer.'} Some steps may be done: check with get_overview.`);
+      }
+      if (gone()) return failed('');
+      const calls: AssistantToolCall[] = turn.toolCalls ?? [];
+      messages.push({ role: 'assistant', content: turn.text, toolCalls: calls, raw: turn.raw });
+      if (calls.length === 0) return { content: turn.text || 'Done.', note: `“${connection.name}” finished its part` };
+      for (const call of calls) {
+        if (this.stopRequested || call.invalid) {
+          const content = call.invalid ? 'The arguments were not a valid JSON object. Send them again.' : 'The person stopped you before this step ran.';
+          messages.push({ role: 'tool', toolCallId: call.id, content, isError: true });
+          continue;
+        }
+        const outcome = await this.use(call, tools, connection);
+        if (gone()) return failed('');
+        messages.push({ role: 'tool', toolCallId: call.id, content: outcome.content, isError: outcome.isError });
+        this.push({ kind: 'step', text: outcome.note, failed: !!outcome.isError });
+        if (outcome.card) this.push({ kind: 'card', card: outcome.card, done: false });
+      }
+    }
+    return failed('The other AI took too many steps and paused. Check what is done with get_overview.');
+  }
+
   private async loop(): Promise<void> {
     this.running = true;
     this.stopRequested = false;
     const connectionId = this.connectionId;
     const generation = this.generation;
     const gone = () => generation !== this.generation;
+    const plan = planFor(store.data, connectionId);
     try {
       for (let round = 0; ; round++) {
         if (round >= MAX_ROUNDS) {
@@ -276,7 +416,7 @@ class AssistantSession {
         }
         let turn;
         try {
-          turn = await api.assistantTurn(connectionId, { system: ASSISTANT_SYSTEM, messages: this.wire, tools: TOOLS });
+          turn = await api.assistantTurn(connectionId, { system: ASSISTANT_SYSTEM, messages: this.wire, tools: plan.tools });
         } catch (error) {
           if (gone()) return;
           if (error instanceof ApiError && error.code === 'unauthorized') {
@@ -300,7 +440,7 @@ class AssistantSession {
             this.add({ role: 'tool', toolCallId: call.id, content: 'The arguments were not a valid JSON object. Send them again.', isError: true });
             continue;
           }
-          const outcome = await runTool(call.name, call.input ?? {}, this.context());
+          const outcome = await this.perform(call, plan, connectionId, gone);
           if (gone()) return;
           this.add({ role: 'tool', toolCallId: call.id, content: outcome.content, isError: outcome.isError });
           this.push({ kind: 'step', text: outcome.note, failed: !!outcome.isError });

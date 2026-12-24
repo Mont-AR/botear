@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { api, ApiError, validateFlow } from '../api';
+  import { chosenFor, connectionFor } from '../aiTasks';
   import { REAL_API } from '../config';
   import { normalizeDefinition, previewSteps } from '../flow';
   import { router } from '../router.svelte';
@@ -27,7 +28,7 @@
   const MAX_MESSAGES = 19;
 
   const connections = $derived(store.data.aiConnections);
-  let connectionId = $state(store.data.aiConnections[0]?.id ?? '');
+  let connectionId = $state(connectionFor(store.data, 'flows')?.id ?? '');
   let messages = $state<FlowAssistantMessage[]>([]);
   let draft = $state<FlowDefinition | null>(original);
   let issues = $state<FlowIssue[]>(original ? validateFlow(original) : []);
@@ -58,7 +59,7 @@
     waiting = true;
     void scroll();
     try {
-      const result = await api.flowAssistant(connectionId, $state.snapshot(messages), $state.snapshot(draft));
+      const result = await api.flowAssistant(connectionId, $state.snapshot(messages), $state.snapshot(draft), chosenFor(store.data, 'replies')?.id);
       messages.push({ role: 'assistant', content: result.reply });
       draft = result.definition && normalizeDefinition(result.definition);
       issues = result.issues;

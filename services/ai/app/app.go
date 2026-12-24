@@ -72,6 +72,7 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("PUT /v1/ai-connections/{id}", svc.Authed(a.update))
 	mux.HandleFunc("DELETE /v1/ai-connections/{id}", svc.Authed(a.delete))
 	mux.HandleFunc("POST /v1/ai-connections/{id}/test", svc.Authed(a.test))
+	mux.HandleFunc("PUT /v1/ai-connections/tasks", svc.Authed(a.saveTasks))
 	mux.HandleFunc("POST /v1/ai-connections/models", svc.Authed(a.models))
 	mux.HandleFunc("POST /v1/ai-connections/{id}/chat", svc.Authed(a.chat))
 	mux.HandleFunc("GET /internal/orgs/{org}/ai-connections", a.internalList)
@@ -126,7 +127,12 @@ func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not list the AI connections.")
 		return
 	}
-	svc.JSON(w, http.StatusOK, map[string]any{"connections": out})
+	tasks, err := a.tasks(r.Context(), id.OrgID)
+	if err != nil {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not list the AI connections.")
+		return
+	}
+	svc.JSON(w, http.StatusOK, map[string]any{"connections": out, "tasks": tasks})
 }
 
 type connectionInput struct {

@@ -19,6 +19,8 @@ export interface EndpointInput {
   path: string;
   description: string;
   responseExample: string;
+  /** La IA que lo agrega, si no es la persona. */
+  addedBy?: string;
 }
 
 /** De un ejemplo de respuesta se guarda solo la forma. Editar uno detectado lo vuelve propio del usuario. */
@@ -41,7 +43,7 @@ export function withEndpoint(
   } catch {
     throw new ApiError('invalid', 'The example response must be valid JSON.');
   }
-  const values = { method: input.method, path, description: input.description.trim(), source: 'manual' as const, response };
+  const values = { method: input.method, path, description: input.description.trim(), source: 'manual' as const, addedBy: input.addedBy, response };
   if (!endpointId) return [...endpoints, { id: newId(), ...values }];
   if (!endpoints.some((item) => item.id === endpointId)) throw new ApiError('not_found', "Couldn't find the endpoint.");
   return endpoints.map((item) => (item.id === endpointId ? { ...item, ...values } : item));
@@ -58,6 +60,7 @@ export function withDetectedEndpoints(
   document: string,
   newId: () => string,
   place: OpenApiPlace = {},
+  addedBy?: string,
 ): { endpoints: ApiEndpoint[]; detected: number; skipped: number } {
   let result: ReturnType<typeof detectOpenApi>;
   try {
@@ -68,6 +71,6 @@ export function withDetectedEndpoints(
   const manual = endpoints.filter((item) => item.source === 'manual');
   const detected = result.endpoints
     .filter((item) => !manual.some((own) => own.method === item.method && own.path === item.path))
-    .map((item): ApiEndpoint => ({ id: newId(), source: 'detected', ...item }));
+    .map((item): ApiEndpoint => ({ id: newId(), source: 'detected', addedBy, ...item }));
   return { endpoints: [...detected, ...manual], detected: detected.length, skipped: result.skipped };
 }

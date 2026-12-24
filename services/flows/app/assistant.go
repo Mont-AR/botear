@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -61,9 +62,11 @@ func (a *App) assistant(w http.ResponseWriter, r *http.Request, id svc.Identity)
 		return
 	}
 	var req struct {
-		ConnectionID string          `json:"connectionId"`
-		Messages     []AIMessage     `json:"messages"`
-		Definition   json.RawMessage `json:"definition"`
+		ConnectionID string `json:"connectionId"`
+		// RepliesConnectionID es la conexión de los pasos de IA nuevos. Vacía: la misma que arma el flujo.
+		RepliesConnectionID string          `json:"repliesConnectionId"`
+		Messages            []AIMessage     `json:"messages"`
+		Definition          json.RawMessage `json:"definition"`
 	}
 	if !svc.Decode(w, r, &req) {
 		return
@@ -72,17 +75,16 @@ func (a *App) assistant(w http.ResponseWriter, r *http.Request, id svc.Identity)
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, msg)
 		return
 	}
+	if req.RepliesConnectionID == "" {
+		req.RepliesConnectionID = req.ConnectionID
+	}
 	if a.AIConnections != nil {
 		ids, err := a.AIConnections(r.Context(), id.OrgID)
 		if err != nil {
 			svc.Pass(w, err)
 			return
 		}
-		found := false
-		for _, known := range ids {
-			found = found || known == req.ConnectionID
-		}
-		if !found {
+		if !slices.Contains(ids, req.ConnectionID) || !slices.Contains(ids, req.RepliesConnectionID) {
 			svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "This AI connection no longer exists. Choose another one.")
 			return
 		}
@@ -108,7 +110,7 @@ func (a *App) assistant(w http.ResponseWriter, r *http.Request, id svc.Identity)
 			svc.Pass(w, err)
 			return
 		}
-		out, err = a.readDraft(ctx, id.OrgID, req.ConnectionID, text, draft)
+		out, err = a.readDraft(ctx, id.OrgID, req.RepliesConnectionID, text, draft)
 		if err != nil {
 			svc.Pass(w, err)
 			return
