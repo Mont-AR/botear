@@ -24,6 +24,10 @@ class Store {
   toasts = $state<Toast[]>([]);
   private leaving: (() => void)[] = [];
   private entering: (() => Promise<void>)[] = [];
+  /** Cambia cada vez que termina una sesión: lo que se pidió en la anterior ya no vale. */
+  private session = 0;
+  private asked = 0;
+  private shown = 0;
 
   /** Lo que hay que borrar de la pestaña cuando la persona sale (el asistente). */
   onLeave(fn: () => void): void {
@@ -44,6 +48,7 @@ class Store {
   /** Borra de la pestaña lo de la sesión que termina. */
   clearSession(): void {
     this.ready = false;
+    this.session += 1;
     for (const fn of this.leaving) fn();
   }
 
@@ -99,7 +104,9 @@ class Store {
 
   /** Después de crear la cuenta o iniciar sesión. */
   async enter(): Promise<void> {
+    const session = this.session;
     await this.refresh();
+    if (session !== this.session) return;
     this.ready = true;
     this.screen = 'app';
     for (const fn of this.entering) await fn();
@@ -113,8 +120,14 @@ class Store {
     }
   }
 
+  /** Lee todo de nuevo. Si mientras tanto llegó una lectura más nueva o cambió la sesión, no la pisa. */
   async refresh(): Promise<void> {
-    this.data = await api.snapshot();
+    const session = this.session;
+    const turn = ++this.asked;
+    const data = await api.snapshot();
+    if (session !== this.session || turn < this.shown) return;
+    this.shown = turn;
+    this.data = data;
   }
 
   /**
@@ -122,11 +135,12 @@ class Store {
    * cuenta. Devuelve si pudo; si la sesión venció, vuelve al inicio de sesión.
    */
   async refreshQuietly(): Promise<boolean> {
+    const session = this.session;
     try {
       await this.refresh();
       return true;
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'unauthorized') this.leave();
+      if (session === this.session && error instanceof ApiError && error.code === 'unauthorized') this.leave();
       return false;
     }
   }

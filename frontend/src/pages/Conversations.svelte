@@ -78,7 +78,7 @@
   // Con la API real, los mensajes llegan de afuera: se vuelve a leer cada pocos segundos.
   const poll = REAL_API
     ? setInterval(() => {
-        if (!document.hidden) store.refresh().catch(() => {});
+        if (!document.hidden) void store.refreshQuietly();
       }, 4000)
     : undefined;
   onDestroy(() => clearInterval(poll));

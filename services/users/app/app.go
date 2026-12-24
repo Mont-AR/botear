@@ -98,6 +98,16 @@ type setupInput struct {
 	TimeZone     string `json:"timeZone"`
 }
 
+// Largos máximos, en caracteres. Son los mismos que en la nube.
+const (
+	MaxNameLength     = 100
+	MaxPasswordLength = 256
+)
+
+func validName(s string) bool {
+	return s != "" && s == svc.CleanText(s) && utf8.RuneCountInString(s) <= MaxNameLength
+}
+
 func validEmail(s string) bool {
 	addr, err := mail.ParseAddress(s)
 	return err == nil && addr.Address == s
@@ -123,17 +133,20 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case in.Name == "":
-		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your name.")
+	case !validName(in.Name):
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your name, up to 100 characters.")
 		return
-	case in.Organization == "":
-		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your business name.")
+	case !validName(in.Organization):
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter your business name, up to 100 characters.")
 		return
 	case !validEmail(in.Email):
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter a valid email.")
 		return
-	case utf8.RuneCountInString(in.Password) < 8 || len(in.Password) > 256:
+	case utf8.RuneCountInString(in.Password) < 8:
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The password needs at least 8 characters.")
+		return
+	case utf8.RuneCountInString(in.Password) > MaxPasswordLength:
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The password is too long. Use up to 256 characters.")
 		return
 	}
 	hash, err := HashPassword(in.Password)
@@ -339,8 +352,8 @@ func (a *App) updateOrganization(w http.ResponseWriter, r *http.Request, id svc.
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" {
-		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The organization needs a name.")
+	if !validName(in.Name) {
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The organization needs a name of up to 100 characters.")
 		return
 	}
 	if _, err := time.LoadLocation(in.TimeZone); err != nil || in.TimeZone == "" {

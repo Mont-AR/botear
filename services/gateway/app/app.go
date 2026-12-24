@@ -139,6 +139,8 @@ func (a *App) forward(w http.ResponseWriter, r *http.Request, service, upstreamP
 	}
 	out := r.Clone(r.Context())
 	stripIdentity(out.Header)
+	// El proxy borra lo que nombre Connection: así, quien pide podría sacar la identidad.
+	out.Header.Del("Connection")
 	out.Header.Del("Cookie")
 	out.Header.Set(svc.HeaderInternalToken, a.InternalToken)
 	if service == "users" {

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -44,6 +45,12 @@ func NewID(prefix string) string {
 	_, _ = rand.Read(b)
 	return prefix + "_" + hex.EncodeToString(b)
 }
+
+// HeaderPrefix es el de los encabezados internos de Botear.
+const HeaderPrefix = "X-Botear-"
+
+// CleanText quita el carácter nulo, que PostgreSQL no guarda en un texto.
+func CleanText(s string) string { return strings.ReplaceAll(s, "\x00", "") }
 
 // JSON escribe una respuesta JSON.
 func JSON(w http.ResponseWriter, status int, v any) {
