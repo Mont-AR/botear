@@ -84,7 +84,7 @@ services:
       BOTEAR_SECRET_KEY: ${BOTEAR_SECRET_KEY:?run make up}
       BOTEAR_PUBLIC_URL: ${BOTEAR_PUBLIC_URL:-}
       # Conectores de canales instalados: id=url, separados por coma.
-      BOTEAR_CONNECTORS: telegram=http://connector-telegram:8082
+      BOTEAR_CONNECTORS: telegram=http://connector-telegram:8082,whatsapp=http://connector-whatsapp:8089
       FLOWS_URL: http://flows:8084
       CONVERSATIONS_URL: http://conversations:8086
     depends_on: { db-setup: { condition: service_completed_successfully } }
@@ -155,6 +155,12 @@ services:
   connector-telegram:
     <<: *go-service
     build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: connector-telegram } }
+    environment:
+      BOTEAR_CONNECTOR_TOKEN: ${BOTEAR_INTERNAL_TOKEN}
+
+  connector-whatsapp:
+    <<: *go-service
+    build: { context: .., dockerfile: deploy/go-service.Dockerfile, args: { SERVICE: connector-whatsapp } }
     environment:
       BOTEAR_CONNECTOR_TOKEN: ${BOTEAR_INTERNAL_TOKEN}
 

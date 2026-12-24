@@ -68,6 +68,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/logout", a.logout)
 	mux.HandleFunc("/api/", a.api)
 	mux.HandleFunc("POST /webhooks/{botId}", a.webhook)
+	// Algunos servicios (Meta) verifican la URL con un GET antes de usarla.
+	mux.HandleFunc("GET /webhooks/{botId}", a.webhook)
 	mux.HandleFunc("/mcp", a.mcp)
 	mux.HandleFunc("/", a.static)
 	return securityHeaders(mux)

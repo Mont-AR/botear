@@ -361,7 +361,7 @@ export function createSeed(now = Date.now()): MockDb {
     {
       id: 'b-espiga',
       name: 'Front desk',
-      service: 'meta',
+      service: 'whatsapp',
       flowId: 'f-bakery',
       status: 'active',
       connection: {
@@ -378,7 +378,7 @@ export function createSeed(now = Date.now()): MockDb {
     {
       id: 'b-sales',
       name: 'Sales',
-      service: 'meta',
+      service: 'whatsapp',
       flowId: 'f-bakery',
       status: 'active',
       connection: {
@@ -395,7 +395,7 @@ export function createSeed(now = Date.now()): MockDb {
     {
       id: 'b-support',
       name: 'Support',
-      service: 'meta',
+      service: 'whatsapp',
       flowId: 'f-bakery',
       status: 'active',
       connection: { values: {}, secretsSet: [], status: 'not_configured', address: null, webhookToken: 'demo-token-support' },

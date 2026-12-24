@@ -31,6 +31,7 @@ const (
 var (
 	gateway  = env("GATEWAY_URL", "http://gateway:8080")
 	telegram = env("TELEGRAM_URL", "http://fake-telegram:8090")
+	whatsapp = env("WHATSAPP_URL", "http://fake-whatsapp:8092")
 	token    = env("TELEGRAM_TOKEN", "123456:TEST-TOKEN")
 	apisURL  = env("FAKE_APIS_URL", "http://fake-apis:8091")
 	apiKey   = env("FAKE_API_KEY", "test-api-key")
@@ -953,8 +954,101 @@ func verificar() {
 	})
 }
 
+// conectarWhatsApp conecta un bot a un número simulado: Meta verifica el webhook durante la prueba de
+// conexión, y después manda los mensajes firmados, con botones y sin teléfono.
+func conectarWhatsApp() {
+	criterio("Conectar un bot a WhatsApp: verificación del webhook, firma, botones y contacto sin teléfono", func() error {
+		if err := esperar(time.Second, 60*time.Second, func() error {
+			if err := expect(api("POST", "/login", map[string]any{"email": email, "password": password}), 200, "POST /api/login"); err != nil {
+				return err
+			}
+			if err := expect(api("GET", "/bots", nil), 200, "GET /api/bots"); err != nil {
+				return err
+			}
+			// bots se acaba de recrear: conversations también tiene que alcanzarlo (404, y no 503).
+			return expect(do("GET", gateway+"/webhooks/no-existe", nil), 404, "GET /webhooks de un bot que no existe")
+		}); err != nil {
+			return err
+		}
+		r := api("POST", "/flows", map[string]any{"name": "WhatsApp"})
+		if err := expect(r, 201, "crear flujo"); err != nil {
+			return err
+		}
+		var f flow
+		r.json(&f)
+		def := map[string]any{"start": "hola", "nodes": map[string]any{
+			"hola":     map[string]any{"message": "Hola, ¿qué necesitás?", "position": map[string]int{"x": 0, "y": 0}, "options": []map[string]any{{"label": "Horarios", "next": "horarios"}}},
+			"horarios": map[string]any{"message": "De 9 a 18.", "position": map[string]int{"x": 300, "y": 0}, "options": []any{}},
+		}}
+		if err := expect(api("PUT", "/flows/"+f.ID, map[string]any{"name": f.Name, "definition": def}), 200, "guardar flujo"); err != nil {
+			return err
+		}
+		r = api("POST", "/bots", map[string]any{"name": "WhatsApp", "service": "whatsapp", "flowId": f.ID})
+		if err := expect(r, 201, "crear bot"); err != nil {
+			return err
+		}
+		var b bot
+		r.json(&b)
+		conectar := func(secreto string) resp {
+			api("PUT", "/bots/"+b.ID+"/connection", map[string]any{
+				"values":  map[string]string{"phoneNumberId": "111", "wabaId": "222"},
+				"secrets": map[string]string{"accessToken": "EAA-test", "appSecret": secreto},
+			})
+			return api("POST", "/bots/"+b.ID+"/connection/test", nil)
+		}
+		if r := conectar("secreto-equivocado"); r.Code != 400 || !strings.Contains(string(r.Body), "app secret") {
+			return fmt.Errorf("con otro secreto debería fallar y explicarlo: %d %s", r.Code, r.Body)
+		}
+		r = conectar("test-app-secret")
+		if err := expect(r, 200, "probar conexión"); err != nil {
+			return err
+		}
+		if strings.Contains(string(r.Body), "EAA-test") || strings.Contains(string(r.Body), "test-app-secret") {
+			return fmt.Errorf("la respuesta trae un secreto")
+		}
+		r.json(&b)
+		if b.Connection.Mode == nil || *b.Connection.Mode != "webhook" || b.Connection.Address == nil {
+			return fmt.Errorf("conexión inesperada: %s", r.Body)
+		}
+		mensaje := func(id, tipo, texto, secreto string, espera int) error {
+			r := do("POST", whatsapp+"/test/messages", map[string]string{"id": id, "type": tipo, "text": texto, "secret": secreto})
+			var out struct{ Status int }
+			r.json(&out)
+			if out.Status != espera {
+				return fmt.Errorf("el webhook %s respondió %d y se esperaba %d", id, out.Status, espera)
+			}
+			return nil
+		}
+		if err := mensaje("w0", "text", "hola", "firma-falsa", 401); err != nil {
+			return err
+		}
+		if err := mensaje("w1", "text", "hola", "", 200); err != nil {
+			return err
+		}
+		// Meta repite un webhook si duda de la entrega: no se responde dos veces.
+		if err := mensaje("w1", "text", "hola", "", 200); err != nil {
+			return err
+		}
+		if err := mensaje("w2", "button", "Horarios", "", 200); err != nil {
+			return err
+		}
+		var out struct{ Sent []map[string]any }
+		do("GET", whatsapp+"/test/sent", nil).json(&out)
+		if len(out.Sent) != 2 || out.Sent[0]["type"] != "interactive" || out.Sent[0]["recipient"] != "AR.123abc" {
+			return fmt.Errorf("respuestas inesperadas: %v", out.Sent)
+		}
+		if t, _ := out.Sent[1]["text"].(map[string]any); t["body"] != "De 9 a 18." {
+			return fmt.Errorf("el botón no siguió el flujo: %v", out.Sent[1])
+		}
+		if !strings.Contains(string(api("GET", "/conversations", nil).Body), "@ana.p") {
+			return fmt.Errorf("la conversación no aparece con el nombre de usuario del contacto")
+		}
+		return nil
+	})
+}
+
 func main() {
-	fase := flag.String("fase", "crear", "crear o verificar")
+	fase := flag.String("fase", "crear", "crear, verificar o whatsapp")
 	flag.Parse()
 	jar, _ := cookiejar.New(nil)
 	client = &http.Client{Jar: jar, Timeout: 20 * time.Second}
@@ -963,6 +1057,8 @@ func main() {
 		crear()
 	case "verificar":
 		verificar()
+	case "whatsapp":
+		conectarWhatsApp()
 	default:
 		fmt.Println("fase desconocida:", *fase)
 		os.Exit(2)

@@ -98,6 +98,7 @@ func (a *App) Routes(internalToken string) http.Handler {
 
 	root := http.NewServeMux()
 	root.HandleFunc("POST /webhooks/{botId}", a.webhook)
+	root.HandleFunc("GET /webhooks/{botId}", a.webhook)
 	root.Handle("/", protected)
 	return root
 }

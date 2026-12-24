@@ -18,7 +18,7 @@
 | `/api/conversations/...` | `conversations` |
 | `/api/api-connections/...` | `integrations` |
 | `/api/ai-connections/...` | `ai` |
-| `POST /webhooks/{botId}` | `conversations` (público; lo valida el conector) |
+| `POST` y `GET /webhooks/{botId}` | `conversations` (público; lo valida el conector) |
 | Todo lo demás | archivos de `STATIC_DIR`, con `index.html` como respaldo |
 
 ## Variables
