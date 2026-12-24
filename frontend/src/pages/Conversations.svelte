@@ -83,10 +83,27 @@
     : undefined;
   onDestroy(() => clearInterval(poll));
 
+  // Cada refresco rearma `messages`: el id del último solo cambia cuando hay uno nuevo.
+  const lastMessageId = $derived(messages.at(-1)?.id);
+  let shownConversation: string | undefined;
+  let atBottom = true;
+
+  function trackScroll() {
+    if (thread) atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
+  }
+
+  async function scrollToBottom() {
+    atBottom = true;
+    await tick();
+    thread?.scrollTo({ top: thread.scrollHeight });
+  }
+
+  // Un mensaje nuevo no mueve a quien está leyendo más arriba.
   $effect(() => {
-    void messages.length;
-    void conversationId;
-    tick().then(() => thread?.scrollTo({ top: thread.scrollHeight }));
+    void lastMessageId;
+    const opened = conversationId !== shownConversation;
+    shownConversation = conversationId;
+    if (opened || atBottom) void scrollToBottom();
   });
 
   const time = (value: number) =>
@@ -145,7 +162,9 @@
     const id = current.id;
     const body = reply;
     const sent = await store.run(() => api.reply(id, body));
-    if (sent) reply = '';
+    if (!sent) return;
+    reply = '';
+    void scrollToBottom();
   }
 
   async function sendInbound(event: SubmitEvent) {
@@ -292,7 +311,7 @@
           <p class="notice warn banner">{store.hasTeam ? 'The owner paused the whole bot' : 'The whole bot is paused'}, so it isn't answering any conversation.</p>
         {/if}
 
-        <div class="thread" bind:this={thread} data-testid="thread">
+        <div class="thread" bind:this={thread} onscroll={trackScroll} data-testid="thread">
           {#each messages as message (message.id)}
             <div class="message {message.direction}" class:human={message.author.kind === 'human'}>
               <span class="author">{authorLabel(message)}</span>
