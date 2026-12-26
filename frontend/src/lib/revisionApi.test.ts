@@ -14,3 +14,24 @@ it('agregar dos endpoints a la vez conserva los dos', async () => {
   await Promise.all([add('/uno'), add('/dos')]);
   expect(saved.map((endpoint) => endpoint.path).sort()).toEqual(['/dos', '/uno']);
 });
+
+it('si otra persona cambió los endpoints, vuelve a leer y conserva los suyos', async () => {
+  let saved = [{ method: 'GET', path: '/viejo' }];
+  let version = 1;
+  vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+    if (init?.method !== 'PUT') {
+      const answer = Response.json({ connections: [{ id: 'c', endpoints: saved, endpointsVersion: String(version) }] });
+      if (version === 1) {
+        saved = [...saved, { method: 'GET', path: '/ajeno' }];
+        version = 2;
+      }
+      return answer;
+    }
+    const body = JSON.parse(String(init.body));
+    if (body.version !== String(version)) return Response.json({ error: { code: 'conflict', message: 'Changed' } }, { status: 409 });
+    saved = body.endpoints;
+    return Response.json({});
+  });
+  await realApi.saveApiEndpoint('c', null, { method: 'GET', path: '/mio', description: '', responseExample: '' } as never);
+  expect(saved.map((endpoint) => endpoint.path)).toEqual(['/viejo', '/ajeno', '/mio']);
+});
