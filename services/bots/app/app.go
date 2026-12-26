@@ -32,6 +32,8 @@ type App struct {
 	Connectors *Registry
 	// FlowExists dice si el flujo es de la organización (no de ejemplo).
 	FlowExists func(ctx context.Context, orgID, flowID string) (bool, error)
+	// FlowIssues dice cuántos problemas tiene un flujo. Puede ser nil.
+	FlowIssues func(ctx context.Context, orgID, flowID string) (int, error)
 	// PublicURL es la URL pública con HTTPS de Botear. Vacía en local: los bots usan consulta.
 	PublicURL string
 	// OnDelete avisa que se borró un bot, para borrar sus conversaciones. Puede ser nil.
@@ -168,6 +170,19 @@ func (a *App) checkFlow(w http.ResponseWriter, ctx context.Context, orgID, flowI
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Choose one of your flows.")
 		return false
 	}
+	if a.FlowIssues == nil {
+		return true
+	}
+	// Un flujo importado puede tener problemas: un bot con ese flujo dejaría a los contactos sin respuesta.
+	n, err := a.FlowIssues(ctx, orgID, flowID)
+	if err != nil {
+		svc.Pass(w, err)
+		return false
+	}
+	if n > 0 {
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "This flow has issues to fix. Open it in the editor before using it in a bot.")
+		return false
+	}
 	return true
 }
 
@@ -259,7 +274,7 @@ func (a *App) update(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		return
 	}
 	name, ok := cleanName(w, req.Name)
-	if !ok || !a.checkFlow(w, r.Context(), id.OrgID, req.FlowID) {
+	if !ok || (req.FlowID != current.FlowID && !a.checkFlow(w, r.Context(), id.OrgID, req.FlowID)) {
 		return
 	}
 	b, err := scanBot(a.DB.QueryRow(r.Context(), `UPDATE bots SET name = $3, flow_id = $4, updated_at = now()
@@ -420,7 +435,8 @@ func (a *App) testConnection(w http.ResponseWriter, r *http.Request, id svc.Iden
 		var call *svc.CallError
 		// Una falla pasajera no dice nada de las credenciales: un bot conectado sigue atendiendo.
 		if !errors.As(err, &call) || !call.Retryable {
-			_, _ = a.DB.Exec(r.Context(), `UPDATE bots SET conn_status = 'untested', conn_mode = NULL, updated_at = now() WHERE id = $1`, b.ID)
+			_, _ = a.DB.Exec(r.Context(), `UPDATE bots SET conn_status = 'untested', conn_mode = NULL, updated_at = now()
+				WHERE id = $1 AND `+sameConfig, b.ID, b.secrets, b.Connection.Values)
 		}
 		if call != nil && call.Code != svc.CodeUnavailable && call.Message != "" {
 			svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The connection failed: "+call.Message)
@@ -436,12 +452,81 @@ func (a *App) testConnection(w http.ResponseWriter, r *http.Request, id svc.Iden
 	if res.Address != "" {
 		address = &res.Address
 	}
-	b, err = scanBot(a.DB.QueryRow(r.Context(), `UPDATE bots SET conn_status = 'connected', conn_mode = $3, address = $4, updated_at = now()
-		WHERE id = $1 AND org_id = $2 RETURNING `+columns, b.ID, id.OrgID, res.Mode, address))
+	connected, other, err := a.markConnected(r.Context(), b, res.Mode, address)
+	switch {
+	case errors.Is(err, errInUse):
+		a.reconnect(r.Context(), other)
+		msg := "Another bot already uses this account. Disconnect or delete it first."
+		if other.orgID == id.OrgID && id.Can("bots.view") {
+			msg = fmt.Sprintf("“%s” already uses this account. Delete it or change its connection first.", other.Name)
+		}
+		svc.Error(w, http.StatusConflict, svc.CodeConflict, msg)
+		return
+	case errors.Is(err, pgx.ErrNoRows):
+		svc.Error(w, http.StatusConflict, svc.CodeConflict, "The connection details changed during the test. Test again.")
+		return
+	}
 	if dbError(w, err) {
 		return
 	}
-	a.respond(w, http.StatusOK, b, id)
+	a.respond(w, http.StatusOK, connected, id)
+}
+
+// sameConfig pide que las credenciales sigan siendo las que se probaron. Cada vez que se guardan se
+// cifran con otro nonce, así que alcanza con comparar lo cifrado.
+const sameConfig = `conn_secrets IS NOT DISTINCT FROM $2 AND conn_values = $3`
+
+var errInUse = errors.New("otro bot usa la misma cuenta")
+
+// markConnected deja el bot conectado, si sus credenciales no cambiaron y ningún otro bot atiende la misma
+// cuenta: los dos se sacarían los mensajes. Si lo hay, lo devuelve con errInUse.
+func (a *App) markConnected(ctx context.Context, b Bot, mode string, address *string) (connected, other Bot, err error) {
+	err = pgx.BeginFunc(ctx, a.DB, func(tx pgx.Tx) error {
+		if address != nil {
+			// De a uno por cuenta, para que dos pruebas a la vez no pasen las dos.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "bots:"+b.Service+":"+*address); err != nil {
+				return err
+			}
+			var err error
+			other, err = scanBot(tx.QueryRow(ctx, `SELECT `+columns+` FROM bots
+				WHERE service = $1 AND address = $2 AND conn_status = 'connected' AND id <> $3 LIMIT 1`, b.Service, *address, b.ID))
+			if err == nil {
+				if _, err := tx.Exec(ctx, `UPDATE bots SET conn_status = 'untested', conn_mode = NULL, updated_at = now()
+					WHERE id = $1 AND `+sameConfig, b.ID, b.secrets, b.Connection.Values); err != nil {
+					return err
+				}
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		var err error
+		connected, err = scanBot(tx.QueryRow(ctx, `UPDATE bots SET conn_status = 'connected', conn_mode = $4, address = $5, updated_at = now()
+			WHERE id = $1 AND `+sameConfig+` RETURNING `+columns, b.ID, b.secrets, b.Connection.Values, mode, address))
+		return err
+	})
+	if err == nil && other.ID != "" {
+		err = errInUse
+	}
+	return connected, other, err
+}
+
+// reconnect vuelve a registrar el webhook de un bot: la prueba de otro con la misma cuenta lo reemplazó.
+func (a *App) reconnect(ctx context.Context, b Bot) {
+	hook := a.webhookURL(b.ID)
+	if hook == "" {
+		return
+	}
+	cfg, err := a.config(ctx, b)
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		err = a.Connectors.Client(b.Service).Do(ctx, http.MethodPost, "/v1/connect", nil, map[string]any{"config": cfg, "webhookUrl": hook}, nil)
+	}
+	if err != nil {
+		slog.Error("bots: no se pudo volver a conectar", "bot", b.ID, "error", err)
+	}
 }
 
 // setStatus pausa o activa un bot entero: solo el dueño, como en la demo.
@@ -483,6 +568,12 @@ func (a *App) delete(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	}
 	if _, err := a.DB.Exec(r.Context(), `DELETE FROM bots WHERE id = $1 AND org_id = $2`, b.ID, id.OrgID); dbError(w, err) {
 		return
+	}
+	// Otra vez, por si entró un mensaje mientras se borraba. El bot ya no existe: no hay qué reintentar.
+	if a.OnDelete != nil {
+		if err := a.OnDelete(context.WithoutCancel(r.Context()), b.ID); err != nil {
+			slog.Error("bots: pueden quedar conversaciones de un bot borrado", "bot", b.ID, "error", err)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

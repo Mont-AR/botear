@@ -420,3 +420,22 @@ func TestImportar(t *testing.T) {
 		t.Fatalf("agente: %d", code)
 	}
 }
+
+func TestProblemasDeUnFlujo(t *testing.T) {
+	h := newHarness(t)
+	for message, want := range map[string]int{"Hola": 0, "": 1} {
+		var out struct{ Flow Flow }
+		def := map[string]any{"start": "s", "nodes": map[string]any{"s": map[string]any{"message": message}}}
+		if code := h.do("POST", "/v1/flows/import", owner, map[string]any{"name": "X", "definition": def}, &out); code != 201 {
+			t.Fatalf("importar: %d", code)
+		}
+		f := out.Flow
+		var found struct{ Issues int }
+		if code := h.do("GET", "/internal/orgs/o1/flows/"+f.ID+"/issues", nil, nil, &found); code != 200 || found.Issues != want {
+			t.Errorf("%q: %d %+v", message, code, found)
+		}
+		if code := h.do("GET", "/internal/orgs/o2/flows/"+f.ID+"/issues", nil, nil, nil); code != 404 {
+			t.Errorf("otra organización: %d", code)
+		}
+	}
+}

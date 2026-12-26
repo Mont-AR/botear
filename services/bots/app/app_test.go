@@ -246,6 +246,7 @@ func TestBorrarYUso(t *testing.T) {
 	if usage.Bots != 1 {
 		t.Fatalf("uso: %+v", usage)
 	}
+	// Antes y después de borrar el bot: un mensaje puede entrar en el medio.
 	var deleted []string
 	h.app.OnDelete = func(_ context.Context, id string) error { deleted = append(deleted, id); return nil }
 	if code, _ := h.do("DELETE", "/v1/bots/"+b.ID, agent, nil, nil); code != 403 {
@@ -254,7 +255,7 @@ func TestBorrarYUso(t *testing.T) {
 	if code, _ := h.do("DELETE", "/v1/bots/"+b.ID, other, nil, nil); code != 404 {
 		t.Fatalf("otra organización borra: %d", code)
 	}
-	if code, _ := h.do("DELETE", "/v1/bots/"+b.ID, owner, nil, nil); code != 204 || len(deleted) != 1 {
+	if code, _ := h.do("DELETE", "/v1/bots/"+b.ID, owner, nil, nil); code != 204 || len(deleted) != 2 {
 		t.Fatalf("borrar: %d %v", code, deleted)
 	}
 	h.do("GET", "/internal/orgs/o1/flows/f1/usage", nil, nil, &usage)

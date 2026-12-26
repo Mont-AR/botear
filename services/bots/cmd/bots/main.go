@@ -48,6 +48,13 @@ func main() {
 			return err == nil, err
 		},
 	}
+	a.FlowIssues = func(ctx context.Context, orgID, flowID string) (int, error) {
+		var out struct {
+			Issues int `json:"issues"`
+		}
+		err := flows.Do(ctx, http.MethodGet, "/internal/orgs/"+url.PathEscape(orgID)+"/flows/"+url.PathEscape(flowID)+"/issues", nil, nil, &out)
+		return out.Issues, err
+	}
 	// Sin CONVERSATIONS_URL, borrar un bot deja sus conversaciones.
 	if convURL := os.Getenv("CONVERSATIONS_URL"); convURL != "" {
 		conv := svc.NewClient(convURL, token)

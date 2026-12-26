@@ -71,6 +71,7 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("POST /v1/flows/{id}/duplicate", svc.Authed(a.duplicate))
 	mux.HandleFunc("DELETE /v1/flows/{id}", svc.Authed(a.delete))
 	mux.HandleFunc("GET /internal/orgs/{org}/flows/{id}", a.internalGet)
+	mux.HandleFunc("GET /internal/orgs/{org}/flows/{id}/issues", a.internalIssues)
 	mux.HandleFunc("GET /internal/orgs/{org}/api-connections/{id}/usage", a.connectionUsage("api"))
 	mux.HandleFunc("GET /internal/orgs/{org}/ai-connections/{id}/usage", a.connectionUsage("ai"))
 	return mux
@@ -477,6 +478,21 @@ func (a *App) internalGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc.JSON(w, http.StatusOK, f)
+}
+
+// internalIssues lo usa bots antes de asignar un flujo: dice cuántos problemas tiene.
+func (a *App) internalIssues(w http.ResponseWriter, r *http.Request) {
+	f, err := scanFlow(a.DB.QueryRow(r.Context(), `SELECT `+columns+` FROM flows
+		WHERE id = $1 AND org_id = $2`, r.PathValue("id"), r.PathValue("org")))
+	if notFound(w, err) {
+		return
+	}
+	issues, err := a.issues(r.Context(), r.PathValue("org"), f.Definition)
+	if err != nil {
+		svc.Pass(w, err)
+		return
+	}
+	svc.JSON(w, http.StatusOK, map[string]int{"issues": len(issues)})
 }
 
 // connectionUsage lo usan integrations y ai antes de borrar una conexión: devuelve un flujo

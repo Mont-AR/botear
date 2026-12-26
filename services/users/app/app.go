@@ -120,6 +120,13 @@ func validName(s string) bool {
 	return s != "" && s == svc.CleanText(s) && utf8.RuneCountInString(s) <= MaxNameLength
 }
 
+// validTimeZone acepta nombres como America/Argentina/Buenos_Aires. "Local" es la del servidor, y los
+// navegadores no la conocen.
+func validTimeZone(s string) bool {
+	_, err := time.LoadLocation(s)
+	return err == nil && s != "" && s != "Local"
+}
+
 func validEmail(s string) bool {
 	addr, err := mail.ParseAddress(s)
 	return err == nil && addr.Address == s
@@ -140,7 +147,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request) {
 	if in.TimeZone == "" {
 		in.TimeZone = "UTC"
 	}
-	if _, err := time.LoadLocation(in.TimeZone); err != nil {
+	if !validTimeZone(in.TimeZone) {
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Choose a valid time zone.")
 		return
 	}
@@ -327,8 +334,12 @@ func (a *App) me(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	err := a.DB.QueryRow(r.Context(), `SELECT u.id, u.name, u.email, u.role, o.name, o.time_zone
 		FROM users u JOIN organizations o ON o.id = u.org_id WHERE u.id = $1 AND u.org_id = $2`, id.UserID, id.OrgID).
 		Scan(&u.ID, &u.Name, &u.Email, &u.Role, &org.Name, &org.TimeZone)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		svc.Error(w, http.StatusUnauthorized, svc.CodeUnauthorized, "Sign in to continue.")
+		return
+	}
+	if err != nil {
+		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not read your account.")
 		return
 	}
 	svc.JSON(w, http.StatusOK, map[string]any{"user": u, "organization": org})
@@ -368,7 +379,7 @@ func (a *App) updateOrganization(w http.ResponseWriter, r *http.Request, id svc.
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The organization needs a name of up to 100 characters.")
 		return
 	}
-	if _, err := time.LoadLocation(in.TimeZone); err != nil || in.TimeZone == "" {
+	if !validTimeZone(in.TimeZone) {
 		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Choose a valid time zone.")
 		return
 	}
