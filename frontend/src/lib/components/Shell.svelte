@@ -46,6 +46,7 @@
     void store.ready;
     void store.isOwner;
     void store.data.aiConnections.map((connection) => connection.id).join();
+    void store.data.aiTasks.assistant;
     assistant.sync();
   });
 

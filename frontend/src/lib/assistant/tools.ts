@@ -2,6 +2,7 @@
 // pantallas, así que el servidor aplica los mismos permisos que a la persona. El asistente no
 // borra nada, no activa bots, no ve claves ni tokens, y pide el OK antes de cambiar algo activo.
 import { api, ApiError, validateFlow } from '../api';
+import { connectionFor } from '../aiTasks';
 import { normalizeDefinition, placeNodes } from '../flow';
 import { SERVICE_IDS, SERVICES } from '../services';
 import type { ApiSchema, FlowDefinition, FlowNode, ServiceId, SimulationState, Snapshot } from '../types';
@@ -16,6 +17,8 @@ export interface ToolContext {
   refresh: () => Promise<void>;
   /** Pide el OK de la persona en la barra. `false` si no lo da. */
   approve: (summary: string) => Promise<boolean>;
+  /** La IA que hace el trabajo, para que se vea quién agregó cada cosa. */
+  author?: string;
 }
 
 export interface ToolOutcome {
@@ -226,6 +229,7 @@ export function schemaFields(schema: ApiSchema | null, limit = 40): string[] {
 
 function overview(data: Snapshot) {
   const usedBy = (flowId: string) => data.bots.filter((bot) => bot.flowId === flowId).map((bot) => ({ id: bot.id, name: bot.name, status: bot.status }));
+  const replies = connectionFor(data, 'replies')?.id;
   return {
     flows: data.flows.map((flow) => ({
       id: flow.id,
@@ -256,7 +260,7 @@ function overview(data: Snapshot) {
         returns: schemaFields(endpoint.response),
       })),
     })),
-    aiConnections: data.aiConnections.map((connection) => ({ id: connection.id, name: connection.name, provider: connection.provider, model: connection.model })),
+    aiConnections: data.aiConnections.map((connection) => ({ id: connection.id, name: connection.name, provider: connection.provider, model: connection.model, useForAiSteps: connection.id === replies })),
     channels: SERVICE_IDS.map((id) => ({ id, name: SERVICES[id].label })),
   };
 }
@@ -437,7 +441,7 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
       if (!sameServer(url, connection.baseUrl)) {
         throw new ToolInputError(`The URL must be on the connection's server (${new URL(connection.baseUrl).host}).`);
       }
-      const found = await api.detectApiEndpoints(connectionId, { url });
+      const found = await api.detectApiEndpoints(connectionId, { url }, ctx.author);
       await ctx.refresh();
       const updated = ctx.data().apiConnections.find((item) => item.id === connectionId);
       return result(
@@ -465,6 +469,7 @@ async function run(name: string, input: Input, ctx: ToolContext): Promise<ToolOu
         path: text(input, 'path'),
         description: text(input, 'description', false),
         responseExample: text(input, 'responseExample', false),
+        addedBy: ctx.author,
       });
       await ctx.refresh();
       return result({ saved: true }, `Added ${method} ${text(input, 'path')}`);

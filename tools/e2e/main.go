@@ -620,6 +620,9 @@ func conectarIA() (claudeID string) {
 				return fmt.Errorf("%s respondió %q", c.provider, t.Reply)
 			}
 		}
+		if err := expect(api("PUT", "/ai-connections/tasks", map[string]any{"tasks": map[string]string{"assistant": claudeID}}), 200, "elegir la IA del asistente"); err != nil {
+			return err
+		}
 		if strings.Contains(string(api("GET", "/ai-connections", nil).Body), apiKey) {
 			return fmt.Errorf("la lista de conexiones a la IA devuelve la clave")
 		}
@@ -956,13 +959,18 @@ func verificar() {
 			}
 			var ia struct {
 				Connections []struct {
+					ID        string
 					Provider  string
 					SecretSet bool
 				}
+				Tasks map[string]string
 			}
 			api("GET", "/ai-connections", nil).json(&ia)
 			if len(ia.Connections) != 7 {
 				return fmt.Errorf("las conexiones a la IA no quedaron guardadas: %+v", ia.Connections)
+			}
+			if ia.Tasks["assistant"] != ia.Connections[0].ID {
+				return fmt.Errorf("la IA del asistente no quedó guardada: %+v", ia.Tasks)
 			}
 			for _, c := range ia.Connections {
 				if !c.SecretSet {

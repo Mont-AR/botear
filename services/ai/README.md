@@ -45,7 +45,8 @@ Solo se lee el texto de la respuesta; el razonamiento entre `<think>` y `</think
 
 | Endpoint | Para qué |
 |---|---|
-| `GET /v1/ai-connections` | `{connections}` de la organización. Cualquier miembro. |
+| `GET /v1/ai-connections` | `{connections, tasks}` de la organización. Para quien ve flujos; los demás reciben la lista vacía. |
+| `PUT /v1/ai-connections/tasks` | `{tasks: {assistant, flows, setup, replies}}` con el id de la conexión de cada tarea, o vacío. Reemplaza todas. Solo el dueño. |
 | `POST /v1/ai-connections` | Crea con `{name, provider, model, baseUrl, secret, maxTokens, thinking, effort}`. Solo el dueño. |
 | `PUT /v1/ai-connections/{id}` | Cambia la conexión. Solo el dueño. |
 | `DELETE /v1/ai-connections/{id}` | Borra si ningún flujo la usa (409 si alguno la usa). Solo el dueño. |
@@ -62,6 +63,7 @@ La barra lateral del asistente (en `frontend/src/lib/assistant/`) corre el ciclo
 - `messages` es la conversación completa, que solo crece al final: `user` con `content`; `assistant` con `content`, `toolCalls` y `raw` tal como vinieron; `tool` con `toolCallId`, `content` e `isError`.
 - `tools` son hasta 32 herramientas `{name, description, parameters}`, con `parameters` como JSON Schema de objeto.
 - Claude recibe `tool_use` y `tool_result`; los demás, `tools` de tipo `function` y mensajes `tool`. `raw` devuelve tal cual el pensamiento de Claude y el `reasoning_content` de DeepSeek y OpenCode, el `extra_content` de Gemini (la firma de cada herramienta) y el `reasoning_details` de OpenRouter, que esos modelos piden de vuelta.
+- Con otra conexión en `flows` o `setup`, la IA de la charla no recibe las herramientas de esa tarea sino `delegate_flows` o `delegate_setup`. El navegador corre esa parte como otra charla con la conexión elegida, y su resumen vuelve como resultado de la herramienta (`delegate.ts`).
 - Hasta 400 mensajes y 4096 tokens de salida por turno. Si el modelo se corta en medio de una herramienta, o se niega a contestar, devuelve 502 con un mensaje claro.
 
 ## Variables

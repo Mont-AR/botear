@@ -8,6 +8,8 @@ import type {
   AssistantMessage,
   AssistantTurn,
   AiProviderId,
+  AiTask,
+  AiTasks,
   ApiConnection,
   ApiEndpoint,
   ApiTestMode,
@@ -35,13 +37,14 @@ import { SERVICES, templateAccount } from '../services';
 import { templateVariables, validateTemplateContent, validateTemplateName } from '../templates';
 import { AI_PROVIDERS, OWNER_ROLE } from '../types';
 import { checkOptions } from '../aiOptions';
+import { NO_TASKS } from '../aiTasks';
 import { stepFlow, validateFlow } from './engine';
 import type { FlowImport } from '../flowFile';
 import { normalizeDefinition } from '../flow';
 import { DEMO_ID } from '$edition/demo';
 import { createSeed, DEMO_API_HOST, DEMO_OPENAPI, type MockDb } from './seed';
 
-const STORAGE_KEY = `botear-demo-v13-${DEMO_ID}`;
+const STORAGE_KEY = `botear-demo-v14-${DEMO_ID}`;
 
 import { ApiError, FLOW_CHANGED } from '../errors';
 
@@ -277,6 +280,7 @@ export const backend = {
       messages: db.messages.filter((message) => conversationIds.includes(message.conversationId)),
       apiConnections: can('flows.view') ? db.apiConnections : [],
       aiConnections: can('flows.view') ? db.aiConnections : [],
+      aiTasks: can('flows.view') ? { ...db.aiTasks } : { ...NO_TASKS },
       templates: canSeeBots ? db.templates : [],
     };
   },
@@ -504,7 +508,16 @@ export const backend = {
     );
     if (used) throw new ApiError('conflict', `“${used.name}” uses this connection.`);
     db.aiConnections = db.aiConnections.filter((item) => item.id !== connectionId);
+    for (const task of Object.keys(db.aiTasks) as AiTask[]) if (db.aiTasks[task] === connectionId) db.aiTasks[task] = '';
     persist();
+  },
+
+  saveAiTasks(userId: string, tasks: AiTasks): { tasks: AiTasks } {
+    requireOwner(userId);
+    for (const connectionId of Object.values(tasks)) if (connectionId) getAiConnection(connectionId);
+    db.aiTasks = { ...NO_TASKS, ...tasks };
+    persist();
+    return { tasks: db.aiTasks };
   },
 
   /** La demo no llama a proveedores de IA: no tiene dónde guardar una clave de forma segura. */
@@ -513,6 +526,7 @@ export const backend = {
     connectionId: string,
     _messages: FlowAssistantMessage[],
     _definition: FlowDefinition | null,
+    _repliesConnectionId?: string,
   ): FlowAssistantResult {
     requireOwner(userId);
     getAiConnection(connectionId);
@@ -544,7 +558,7 @@ export const backend = {
     userId: string,
     connectionId: string,
     endpointId: string | null,
-    input: { method: ApiEndpoint['method']; path: string; description: string; responseExample: string },
+    input: { method: ApiEndpoint['method']; path: string; description: string; responseExample: string; addedBy?: string },
   ): void {
     requireOwner(userId);
     const connection = getApiConnection(connectionId);
@@ -563,7 +577,7 @@ export const backend = {
    * El documento manda sobre lo detectado antes; lo que cargó el usuario no se toca. La demo no
    * sale a internet: por URL solo encuentra el documento de su API de ejemplo.
    */
-  detectApiEndpoints(userId: string, connectionId: string, source: OpenApiSource): DetectResult {
+  detectApiEndpoints(userId: string, connectionId: string, source: OpenApiSource, addedBy?: string): DetectResult {
     requireOwner(userId);
     const connection = getApiConnection(connectionId);
     let document: string;
@@ -587,7 +601,7 @@ export const backend = {
     const result = withDetectedEndpoints(connection.endpoints, document, () => newId('ep'), {
       baseUrl: connection.baseUrl,
       documentUrl: url ?? undefined,
-    });
+    }, addedBy);
     connection.endpoints = result.endpoints;
     persist();
     return { detected: result.detected, skipped: result.skipped, url };
