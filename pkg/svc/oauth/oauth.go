@@ -8,7 +8,9 @@
 package oauth
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -22,6 +24,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Mont-AR/botear/pkg/svc"
@@ -39,8 +42,8 @@ const (
 	RefreshTokenTTL    = 30 * 24 * time.Hour
 	AuthCodeTTL        = 5 * time.Minute
 	// RefreshGrace es cuánto se acepta todavía el token de renovación anterior después de rotarlo:
-	// una app cuya respuesta se perdió, o que renueva desde dos lugares a la vez, no pierde la
-	// conexión. Pasado ese rato, que vuelva a llegar quiere decir que alguien más lo tiene.
+	// una app cuya respuesta se perdió, o que renueva desde dos lugares a la vez, recibe otra vez los
+	// mismos tokens. Pasado ese rato, que vuelva a llegar quiere decir que alguien más lo tiene.
 	RefreshGrace = time.Minute
 	// MaxRedirectURIs y los largos de abajo acotan el registro, que es público.
 	MaxRedirectURIs      = 10
@@ -75,20 +78,35 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/me/apps/{id}", svc.Authed(s.disconnectApp))
 }
 
-// isMember dice si la persona está en la organización. Dentro de una transacción, además evita que
-// la saquen hasta que termine.
-func (s *Server) isMember(ctx context.Context, tx pgx.Tx, userID, orgID string) (bool, error) {
-	var found int
-	var err error
-	if tx != nil {
-		err = tx.QueryRow(ctx, s.MemberQuery+` FOR KEY SHARE`, userID, orgID).Scan(&found)
-	} else {
-		err = s.DB.QueryRow(ctx, s.MemberQuery, userID, orgID).Scan(&found)
+// isMember dice si la persona está en la organización.
+func (s *Server) isMember(ctx context.Context, userID, orgID string) (bool, error) {
+	var one int
+	return found(s.DB.QueryRow(ctx, s.MemberQuery, userID, orgID).Scan(&one))
+}
+
+// lockMember bloquea a la persona y dice si sigue en la organización, que no cambia hasta que termine
+// la transacción. Va antes de bloquear códigos o conexiones: sacar a alguien y cambiar la contraseña
+// bloquean en ese mismo orden, y al revés se trabarían entre sí.
+func (s *Server) lockMember(ctx context.Context, tx pgx.Tx, userID, orgID, lock string) (bool, error) {
+	var one int
+	if ok, err := found(tx.QueryRow(ctx, `SELECT 1 FROM users WHERE id = $1 `+lock, userID).Scan(&one)); !ok {
+		return false, err
 	}
+	return found(tx.QueryRow(ctx, s.MemberQuery+` FOR KEY SHARE`, userID, orgID).Scan(&one))
+}
+
+func found(err error) (bool, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func invalidIfMissing(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errInvalidGrant
+	}
+	return err
 }
 
 // sameResource compara el recurso pedido con el MCP de esta instalación. Vacío vale: no todas las
@@ -143,9 +161,14 @@ func validRedirect(raw string) bool {
 	if err != nil || u.User != nil || u.Opaque != "" {
 		return false
 	}
+	// La pantalla de aprobar muestra el host para que la persona lo reconozca: uno con letras de otro
+	// alfabeto puede verse igual que uno conocido. Los internacionales van en punycode.
+	if strings.ContainsFunc(u.Host, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return false
+	}
 	switch u.Scheme {
 	case "https":
-		return u.Host != ""
+		return u.Hostname() != ""
 	case "http":
 		return isLoopback(u)
 	}
@@ -194,6 +217,27 @@ func redirectTarget(raw string) string {
 	return "the app " + u.Scheme
 }
 
+// cleanName deja el nombre de una app en una línea y sin caracteres invisibles, que servirían para
+// que parezca otra en la pantalla de aprobar.
+func cleanName(name string) string {
+	name = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, name)), " ")
+	if name == "" {
+		return "MCP client"
+	}
+	if utf8.RuneCountInString(name) > MaxClientNameLength {
+		name = string([]rune(name)[:MaxClientNameLength])
+	}
+	return name
+}
+
 // registerClient es el registro dinámico de clientes (RFC 7591). Los clientes son públicos: no
 // tienen secreto y siempre usan PKCE.
 func (s *Server) registerClient(w http.ResponseWriter, r *http.Request) {
@@ -227,13 +271,7 @@ func (s *Server) registerClient(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	name := strings.TrimSpace(in.ClientName)
-	if name == "" {
-		name = "MCP client"
-	}
-	if utf8.RuneCountInString(name) > MaxClientNameLength {
-		name = string([]rune(name)[:MaxClientNameLength])
-	}
+	name := cleanName(in.ClientName)
 	ctx := r.Context()
 	// El registro es público: Cleanup borra al día los clientes que nunca se usaron.
 	id := svc.NewID("cli")
@@ -281,16 +319,17 @@ var errBadAuthRequest = errors.New("bad authorization request")
 func (s *Server) checkAuthRequest(ctx context.Context, base string, in authRequest) (oauthClient, string, error) {
 	var c oauthClient
 	var uris []string
-	err := s.DB.QueryRow(ctx, `SELECT id, name, redirect_uris FROM oauth_clients WHERE id = $1`, in.ClientID).Scan(&c.ID, &c.Name, &uris)
+	err := s.DB.QueryRow(ctx, `SELECT id, name, redirect_uris FROM oauth_clients WHERE id = $1`, svc.CleanText(in.ClientID)).Scan(&c.ID, &c.Name, &uris)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, "This app isn't registered with Botear, or its registration expired. Remove Botear from the app's connectors and add it again.", errBadAuthRequest
 	}
 	if err != nil {
 		return c, "", err
 	}
+	c.Name = cleanName(c.Name)
 	registered := false
 	for _, u := range uris {
-		if redirectMatches(u, in.RedirectURI) {
+		if redirectMatches(u, in.RedirectURI) && validRedirect(in.RedirectURI) {
 			registered = true
 		}
 	}
@@ -379,11 +418,11 @@ func (s *Server) approveAuthorization(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 	ctx := r.Context()
-	orgID := in.OrgID
+	orgID := svc.CleanText(in.OrgID)
 	if orgID == "" {
 		orgID = id.OrgID
 	}
-	member, err := s.isMember(ctx, nil, id.UserID, orgID)
+	member, err := s.isMember(ctx, id.UserID, orgID)
 	if err != nil {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not approve the connection.")
 		return
@@ -433,18 +472,34 @@ type tokenPair struct {
 }
 
 func newTokenPair() (tokenPair, error) {
-	var p tokenPair
-	var err error
-	if p.access, err = randomSecret(AccessTokenPrefix); err != nil {
-		return p, err
+	access, err := randomSecret(AccessTokenPrefix)
+	if err != nil {
+		return tokenPair{}, err
 	}
-	if p.refresh, err = randomSecret(RefreshTokenPrefix); err != nil {
-		return p, err
+	refresh, err := randomSecret(RefreshTokenPrefix)
+	if err != nil {
+		return tokenPair{}, err
 	}
+	return pairOf(access, refresh), nil
+}
+
+func pairOf(access, refresh string) tokenPair {
 	now := time.Now()
-	p.accessHash, p.refreshHash = hashToken(p.access), hashToken(p.refresh)
-	p.accessExpires, p.refreshExpires = now.Add(AccessTokenTTL), now.Add(RefreshTokenTTL)
-	return p, nil
+	return tokenPair{access: access, refresh: refresh, accessHash: hashToken(access), refreshHash: hashToken(refresh),
+		accessExpires: now.Add(AccessTokenTTL), refreshExpires: now.Add(RefreshTokenTTL)}
+}
+
+// nextPair saca los tokens que siguen a uno de renovación. Con la misma sal da siempre los mismos: así
+// se puede repetir una respuesta sin guardar los tokens. Con la base sola, o con el token solo, no se
+// pueden calcular.
+func nextPair(refreshToken string, salt []byte) tokenPair {
+	derive := func(prefix string) string {
+		mac := hmac.New(sha256.New, []byte(refreshToken))
+		mac.Write([]byte(prefix))
+		mac.Write(salt)
+		return prefix + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	}
+	return pairOf(derive(AccessTokenPrefix), derive(RefreshTokenPrefix))
 }
 
 func writeTokens(w http.ResponseWriter, p tokenPair) {
@@ -453,7 +508,7 @@ func writeTokens(w http.ResponseWriter, p tokenPair) {
 	svc.JSON(w, http.StatusOK, map[string]any{
 		"access_token":  p.access,
 		"token_type":    "Bearer",
-		"expires_in":    int(AccessTokenTTL.Seconds()),
+		"expires_in":    int(time.Until(p.accessExpires).Round(time.Second).Seconds()),
 		"refresh_token": p.refresh,
 		"scope":         Scope,
 	})
@@ -525,39 +580,33 @@ func (s *Server) exchangeCode(ctx context.Context, clientID, code, redirectURI, 
 		return p, err
 	}
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		var userID, orgID string
+		if err := tx.QueryRow(ctx, `SELECT user_id, org_id FROM oauth_codes WHERE code_hash = $1`, hashToken(code)).Scan(&userID, &orgID); err != nil {
+			return invalidIfMissing(err)
+		}
+		// Con la persona bloqueada, dos cambios a la vez no pasan el límite de apps conectadas.
+		member, err := s.lockMember(ctx, tx, userID, orgID, `FOR NO KEY UPDATE`)
+		if err != nil {
+			return err
+		}
 		var c struct {
 			clientID, userID, orgID, redirectURI, challenge, scope, resource string
 			expires                                                          time.Time
 			usedAt                                                           *time.Time
 		}
-		err := tx.QueryRow(ctx, `SELECT client_id, user_id, org_id, redirect_uri, code_challenge, scope, resource, expires_at, used_at
+		if err := tx.QueryRow(ctx, `SELECT client_id, user_id, org_id, redirect_uri, code_challenge, scope, resource, expires_at, used_at
 			FROM oauth_codes WHERE code_hash = $1 FOR UPDATE`, hashToken(code)).
-			Scan(&c.clientID, &c.userID, &c.orgID, &c.redirectURI, &c.challenge, &c.scope, &c.resource, &c.expires, &c.usedAt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errInvalidGrant
-		}
-		if err != nil {
-			return err
+			Scan(&c.clientID, &c.userID, &c.orgID, &c.redirectURI, &c.challenge, &c.scope, &c.resource, &c.expires, &c.usedAt); err != nil {
+			return invalidIfMissing(err)
 		}
 		if c.usedAt != nil {
 			// Un código usado dos veces quiere decir que alguien más lo tiene: se corta lo que salió
 			// de él (abajo, fuera de esta transacción, que se deshace con el error).
 			return errUsedCode
 		}
-		if time.Now().After(c.expires) || c.clientID != clientID || c.redirectURI != redirectURI || !pkceMatches(verifier, c.challenge) ||
+		if !member || time.Now().After(c.expires) || c.clientID != clientID || c.redirectURI != redirectURI || !pkceMatches(verifier, c.challenge) ||
 			(resource != "" && c.resource != "" && normalURL(resource) != normalURL(c.resource)) {
 			return errInvalidGrant
-		}
-		// La persona tiene que seguir en la organización.
-		if member, err := s.isMember(ctx, tx, c.userID, c.orgID); err != nil {
-			return err
-		} else if !member {
-			return errInvalidGrant
-		}
-		// El límite de apps conectadas se cuenta con la fila de la persona bloqueada, así dos
-		// cambios a la vez no lo pasan.
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, c.userID); err != nil {
-			return err
 		}
 		var grants int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM oauth_grants WHERE user_id = $1 AND refresh_expires_at > now()
@@ -598,59 +647,68 @@ func (s *Server) exchangeCode(ctx context.Context, clientID, code, redirectURI, 
 var errUsedCode = errors.New("code already used")
 
 func (s *Server) refresh(ctx context.Context, clientID, refreshToken string) (tokenPair, error) {
-	p, err := newTokenPair()
-	if err != nil {
-		return p, err
-	}
 	if !strings.HasPrefix(refreshToken, RefreshTokenPrefix) {
-		return p, errInvalidGrant
+		return tokenPair{}, errInvalidGrant
+	}
+	salt := make([]byte, 32)
+	if _, err := rand.Read(salt); err != nil {
+		return tokenPair{}, err
 	}
 	h := hashToken(refreshToken)
-	var reused bool
-	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		var grantID, grantClient, userID, orgID string
-		var current bool
-		var expires time.Time
-		var rotated *time.Time
-		// El token vigente o el anterior: si dos pedidos renuevan a la vez, el segundo espera al
-		// primero y lo encuentra como anterior.
-		err := tx.QueryRow(ctx, `SELECT id, client_id, user_id, org_id, refresh_expires_at, refresh_hash = $1, rotated_at
-			FROM oauth_grants WHERE refresh_hash = $1 OR previous_refresh_hash = $1 FOR UPDATE`, h).
-			Scan(&grantID, &grantClient, &userID, &orgID, &expires, &current, &rotated)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errInvalidGrant
+	var p tokenPair
+	var reused string
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		var grantID, userID, orgID string
+		if err := tx.QueryRow(ctx, `SELECT id, user_id, org_id FROM oauth_grants WHERE client_id = $2
+			AND (refresh_hash = $1 OR id = (SELECT grant_id FROM oauth_used_refresh_tokens WHERE token_hash = $1))`, h, clientID).
+			Scan(&grantID, &userID, &orgID); err != nil {
+			return invalidIfMissing(err)
 		}
+		member, err := s.lockMember(ctx, tx, userID, orgID, `FOR KEY SHARE`)
 		if err != nil {
 			return err
 		}
-		if grantClient != clientID || time.Now().After(expires) {
+		// Si dos pedidos renuevan a la vez, el segundo espera acá y encuentra su token ya usado.
+		var current []byte
+		var accessExpires, expires time.Time
+		if err := tx.QueryRow(ctx, `SELECT refresh_hash, access_expires_at, refresh_expires_at FROM oauth_grants WHERE id = $1 FOR UPDATE`, grantID).
+			Scan(&current, &accessExpires, &expires); err != nil {
+			return invalidIfMissing(err)
+		}
+		if !member || time.Now().After(expires) {
 			return errInvalidGrant
 		}
-		if !current && (rotated == nil || time.Since(*rotated) > RefreshGrace) {
-			// El anterior, pasado el rato de gracia: alguien más lo tiene. Se corta la conexión.
-			reused = true
-			return errInvalidGrant
+		if !bytes.Equal(current, h) {
+			var usedAt time.Time
+			var usedSalt []byte
+			if err := tx.QueryRow(ctx, `SELECT used_at, salt FROM oauth_used_refresh_tokens WHERE token_hash = $1`, h).Scan(&usedAt, &usedSalt); err != nil {
+				return invalidIfMissing(err)
+			}
+			if time.Since(usedAt) > RefreshGrace {
+				// Alguien más lo tiene. Se corta la conexión (abajo, fuera de esta transacción).
+				reused = grantID
+				return errInvalidGrant
+			}
+			if p = nextPair(refreshToken, usedSalt); !bytes.Equal(p.refreshHash, current) {
+				return errInvalidGrant
+			}
+			p.accessExpires, p.refreshExpires = accessExpires, expires
+			return nil
 		}
-		if member, err := s.isMember(ctx, tx, userID, orgID); err != nil {
+		p = nextPair(refreshToken, salt)
+		if _, err := tx.Exec(ctx, `INSERT INTO oauth_used_refresh_tokens (token_hash, grant_id, salt) VALUES ($1, $2, $3)`, h, grantID, salt); err != nil {
 			return err
-		} else if !member {
-			return errInvalidGrant
 		}
-		if current {
-			_, err = tx.Exec(ctx, `UPDATE oauth_grants SET access_hash = $2, access_expires_at = $3, previous_refresh_hash = refresh_hash,
-				refresh_hash = $4, refresh_expires_at = $5, rotated_at = now(), last_used_at = now() WHERE id = $1`,
-				grantID, p.accessHash, p.accessExpires, p.refreshHash, p.refreshExpires)
+		if _, err := tx.Exec(ctx, `UPDATE oauth_grants SET access_hash = $2, access_expires_at = $3, refresh_hash = $4, refresh_expires_at = $5,
+			last_used_at = now() WHERE id = $1`, grantID, p.accessHash, p.accessExpires, p.refreshHash, p.refreshExpires); err != nil {
 			return err
 		}
-		// Reintento con el anterior dentro del rato de gracia: tokens nuevos, y el anterior sigue
-		// siendo el mismo, así que su gracia no se estira.
-		_, err = tx.Exec(ctx, `UPDATE oauth_grants SET access_hash = $2, access_expires_at = $3, refresh_hash = $4,
-			refresh_expires_at = $5, last_used_at = now() WHERE id = $1`,
-			grantID, p.accessHash, p.accessExpires, p.refreshHash, p.refreshExpires)
+		// Una app en uso conserva su registro. Con una vez por día alcanza.
+		_, err = tx.Exec(ctx, `UPDATE oauth_clients SET last_used_at = now() WHERE id = $1 AND last_used_at < now() - interval '1 day'`, clientID)
 		return err
 	})
-	if reused {
-		if _, derr := s.DB.Exec(ctx, `DELETE FROM oauth_grants WHERE previous_refresh_hash = $1`, h); derr != nil {
+	if reused != "" {
+		if _, derr := s.DB.Exec(ctx, `DELETE FROM oauth_grants WHERE id = $1`, reused); derr != nil {
 			return p, derr
 		}
 	}
@@ -694,7 +752,7 @@ func (s *Server) listConnectedApps(w http.ResponseWriter, r *http.Request, id sv
 }
 
 func (s *Server) disconnectApp(w http.ResponseWriter, r *http.Request, id svc.Identity) {
-	tag, err := s.DB.Exec(r.Context(), `DELETE FROM oauth_grants WHERE id = $1 AND user_id = $2 AND org_id = $3`, r.PathValue("id"), id.UserID, id.OrgID)
+	tag, err := s.DB.Exec(r.Context(), `DELETE FROM oauth_grants WHERE id = $1 AND user_id = $2 AND org_id = $3`, svc.CleanText(r.PathValue("id")), id.UserID, id.OrgID)
 	if err != nil {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not disconnect the app.")
 		return
@@ -714,6 +772,8 @@ func (s *Server) Cleanup(ctx context.Context) error {
 	for _, q := range []string{
 		`DELETE FROM oauth_codes WHERE expires_at < now() - interval '1 day'`,
 		`DELETE FROM oauth_grants WHERE refresh_expires_at < now()`,
+		// Pasados los 30 días de RefreshTokenTTL, un token usado ya estaría vencido.
+		`DELETE FROM oauth_used_refresh_tokens WHERE used_at < now() - interval '30 days'`,
 		`DELETE FROM oauth_clients c WHERE COALESCE(c.last_used_at, c.created_at) < now() - (CASE WHEN c.last_used_at IS NULL
 			THEN interval '30 days' ELSE interval '180 days' END) AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)`,
 	} {
