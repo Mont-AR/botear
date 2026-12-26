@@ -41,6 +41,16 @@
   const issues = $derived(validateFlow(definition));
   const cantSave = $derived(issues.length > 0 || !name.trim() || saving);
   const dirty = $derived(JSON.stringify([name, definition]) !== savedSnapshot);
+
+  // Salir con cambios sin guardar pide confirmación: al cerrar la pantalla se pierden.
+  const unsaved = $derived(dirty && !readonly);
+  const leave = () => !unsaved || confirm('This flow has unsaved changes. Leave and lose them?');
+  $effect(() => {
+    router.guard = leave;
+    return () => {
+      if (router.guard === leave) router.guard = null;
+    };
+  });
   // La versión guardada en Botear, que puede cambiar fuera del editor (el asistente, otra pestaña).
   const stored = $derived(store.data.flows.find((item) => item.id === flowId) ?? null);
   const changedOutside = $derived(!!flow && !!stored && stored.updatedAt > flow.updatedAt);
@@ -247,15 +257,23 @@
   }
 
   async function remove() {
-    const before = store.data.flows.length;
-    await store.run(() => api.deleteFlow(flowId));
+    const deleted = await store.run(async () => {
+      await api.deleteFlow(flowId);
+      return true;
+    }, 'Flow deleted.');
     confirmingDelete = false;
-    if (store.data.flows.length !== before) {
-      store.notify('Flow deleted.');
+    if (deleted) {
+      router.guard = null; // ya no hay nada que guardar
       router.go('/flows');
     }
   }
 </script>
+
+<svelte:window
+  onbeforeunload={(event) => {
+    if (unsaved) event.preventDefault();
+  }}
+/>
 
 {#snippet nextSelect(id: string, portId: string, value: string | null, label: string)}
   <Combobox

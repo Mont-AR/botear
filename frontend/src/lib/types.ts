@@ -193,6 +193,8 @@ export interface ApiConnection {
   authHeader: string;
   secretSet: boolean;
   endpoints: ApiEndpoint[];
+  /** Cambia con la lista de endpoints. La pone el servidor. */
+  endpointsVersion?: string;
 }
 
 export type AiProviderId = 'anthropic' | 'openai' | 'deepseek' | 'gemini' | 'groq' | 'openrouter' | 'opencode' | 'lmstudio';
@@ -399,6 +401,8 @@ export interface Snapshot {
   bots: Bot[];
   /** Vacío sin `conversations.view`. */
   conversations: Conversation[];
+  /** Cuántas conversaciones más hay que no vinieron, por ser viejas. */
+  hiddenConversations?: number;
   messages: Message[];
   /** Vacío sin `flows.view`. */
   apiConnections: ApiConnection[];

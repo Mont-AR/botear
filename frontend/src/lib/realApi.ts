@@ -63,8 +63,30 @@ async function connection(connectionId: string): Promise<ApiConnection> {
   return found;
 }
 
-const saveEndpoints = (connectionId: string, endpoints: ApiEndpoint[]) =>
-  request<ApiConnection>('PUT', `/api-connections/${id(connectionId)}/endpoints`, { endpoints });
+/** Los cambios de endpoints de cada conexión que salen de esta pestaña van de a uno. */
+const endpointChanges = new Map<string, Promise<unknown>>();
+
+/**
+ * Cambia la lista de endpoints a partir de la que hay guardada. El servidor la guarda entera: si otra
+ * persona la cambió entre que se leyó y se guardó, se lee y se cambia de nuevo.
+ */
+function changeEndpoints<T>(connectionId: string, change: (current: ApiConnection) => { endpoints: ApiEndpoint[]; result: T }): Promise<T> {
+  const run = async () => {
+    for (let left = 3; ; left -= 1) {
+      const current = await connection(connectionId);
+      const { endpoints, result } = change(current);
+      try {
+        await request('PUT', `/api-connections/${id(connectionId)}/endpoints`, { endpoints, version: current.endpointsVersion });
+        return result;
+      } catch (error) {
+        if (left === 0 || !(error instanceof ApiError) || error.code !== 'conflict') throw error;
+      }
+    }
+  };
+  const turn = (endpointChanges.get(connectionId) ?? Promise.resolve()).then(run, run);
+  endpointChanges.set(connectionId, turn);
+  return turn;
+}
 
 interface ServerUser {
   id: string;
@@ -108,7 +130,7 @@ async function snapshot(): Promise<Snapshot> {
     // `options` trae id y nombre de cada flujo para quien ve bots, aunque no vea flujos.
     request<{ flows: Flow[]; options: Snapshot['flowOptions']; examples: Flow[] }>('GET', '/flows'),
     request<{ bots: Bot[] }>('GET', '/bots'),
-    request<{ conversations: Conversation[]; messages: Message[] }>('GET', '/conversations'),
+    request<{ conversations: Conversation[]; messages: Message[]; hidden?: number }>('GET', '/conversations'),
     request<{ connections: ApiConnection[] }>('GET', '/api-connections'),
     request<{ connections: AiConnection[]; tasks?: AiTasks }>('GET', '/ai-connections'),
   ]);
@@ -124,6 +146,7 @@ async function snapshot(): Promise<Snapshot> {
     flowOptions: flows.options,
     bots: bots.bots,
     conversations: inbox.conversations,
+    hiddenConversations: inbox.hidden ?? 0,
     messages: inbox.messages.map((message) =>
       message.author.kind === 'human'
         ? { ...message, author: { ...message.author, name: names.get(message.author.userId) ?? 'Team member' } }
@@ -186,15 +209,12 @@ export const realApi: Api = {
     await request('DELETE', `/api-connections/${id(connectionId)}`);
   },
   saveApiEndpoint: async (connectionId, endpointId, input) => {
-    const current = await connection(connectionId);
-    await saveEndpoints(connectionId, withEndpoint(current.endpoints, endpointId, input, serverId));
+    await changeEndpoints(connectionId, (current) => ({ endpoints: withEndpoint(current.endpoints, endpointId, input, serverId), result: undefined }));
   },
   deleteApiEndpoint: async (connectionId, endpointId) => {
-    const current = await connection(connectionId);
-    await saveEndpoints(connectionId, withoutEndpoint(current.endpoints, endpointId));
+    await changeEndpoints(connectionId, (current) => ({ endpoints: withoutEndpoint(current.endpoints, endpointId), result: undefined }));
   },
   detectApiEndpoints: async (connectionId, source, addedBy) => {
-    const current = await connection(connectionId);
     let document: string;
     let url: string | null = null;
     if ('url' in source) {
@@ -205,8 +225,10 @@ export const realApi: Api = {
     } else {
       document = source.document;
     }
-    const result = withDetectedEndpoints(current.endpoints, document, serverId, { baseUrl: current.baseUrl, documentUrl: url ?? undefined }, addedBy);
-    await saveEndpoints(connectionId, result.endpoints);
+    const result = await changeEndpoints(connectionId, (current) => {
+      const found = withDetectedEndpoints(current.endpoints, document, serverId, { baseUrl: current.baseUrl, documentUrl: url ?? undefined }, addedBy);
+      return { endpoints: found.endpoints, result: found };
+    });
     return { detected: result.detected, skipped: result.skipped, url };
   },
 

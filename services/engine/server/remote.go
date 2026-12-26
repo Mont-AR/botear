@@ -70,7 +70,9 @@ func (r *Remote) post(ctx context.Context, path string, body, out any) error {
 		}
 		return errors.New(e.Error.Message)
 	}
-	return json.Unmarshal(data, out)
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	return dec.Decode(out)
 }
 
 // liveCaller hace las llamadas de los pasos de API a través del servicio integrations.

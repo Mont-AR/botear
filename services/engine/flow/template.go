@@ -61,7 +61,15 @@ func scalar(v any) (string, bool) {
 	case int:
 		return strconv.Itoa(x), true
 	case json.Number:
-		return x.String(), true
+		// Los enteros van tal cual, para no perder cifras; el resto se escribe como un número de Go.
+		if strings.Trim(x.String(), "-0123456789") == "" {
+			return x.String(), true
+		}
+		f, err := x.Float64()
+		if err != nil {
+			return x.String(), true
+		}
+		return strconv.FormatFloat(f, 'f', -1, 64), true
 	}
 	return "", false
 }
@@ -144,6 +152,7 @@ func RenderNode(n Node, variables map[string]any) string {
 
 func parseJSON(text string) (any, bool) {
 	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
 		return nil, false

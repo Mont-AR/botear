@@ -4,12 +4,14 @@
 package svc
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -80,10 +82,14 @@ func Error(w http.ResponseWriter, status int, code, message string) {
 	JSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
 }
 
-// Decode lee un cuerpo JSON de hasta 1 MB. Si falla, ya respondió.
+// Decode lee un cuerpo JSON de hasta 1 MB, sin el carácter nulo de sus textos. Si falla, ya respondió.
 func Decode(w http.ResponseWriter, r *http.Request, into any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
-	if err := json.NewDecoder(r.Body).Decode(into); err != nil {
+	raw, err := io.ReadAll(r.Body)
+	if err == nil {
+		err = json.NewDecoder(bytes.NewReader(withoutNull(raw))).Decode(into)
+	}
+	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			Error(w, http.StatusRequestEntityTooLarge, CodeInvalid, "The request is over 1 MB.")
@@ -93,6 +99,28 @@ func Decode(w http.ResponseWriter, r *http.Request, into any) bool {
 		return false
 	}
 	return true
+}
+
+// withoutNull quita de un JSON el carácter nulo, que PostgreSQL rechaza en un texto y en un jsonb.
+func withoutNull(raw []byte) []byte {
+	null := []byte(`\u0000`)
+	if !bytes.Contains(raw, null) {
+		return raw
+	}
+	out := make([]byte, 0, len(raw))
+	for i := 0; i < len(raw); {
+		switch {
+		case raw[i] != '\\' || i+1 == len(raw):
+			out = append(out, raw[i])
+			i++
+		case bytes.HasPrefix(raw[i:], null):
+			i += len(null)
+		default: // otro escape: una barra escapada antes de u0000 es solo texto
+			out = append(out, raw[i], raw[i+1])
+			i += 2
+		}
+	}
+	return out
 }
 
 // Identity es quién hace el pedido, según el gateway.
@@ -244,6 +272,10 @@ func Health(mux *http.ServeMux) {
 	})
 }
 
+// ShutdownTimeout es lo que esperan los pedidos en curso al apagar. Docker espera un poco más
+// (stop_grace_period en deploy/docker-compose.yml).
+const ShutdownTimeout = 25 * time.Second
+
 // Serve levanta el servidor y lo apaga ordenadamente con SIGINT o SIGTERM.
 // Cada respuesta tiene hasta 30 segundos.
 func Serve(name, addr string, handler http.Handler) {
@@ -262,9 +294,11 @@ func ServeWith(name, addr string, handler http.Handler, write time.Duration) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), ShutdownTimeout)
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
@@ -273,4 +307,6 @@ func ServeWith(name, addr string, handler http.Handler, write time.Duration) {
 		slog.Error(name+" terminó", "error", err)
 		os.Exit(1)
 	}
+	// ListenAndServe vuelve apenas empieza el apagado: falta que terminen los pedidos en curso.
+	<-done
 }

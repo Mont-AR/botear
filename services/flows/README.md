@@ -25,6 +25,7 @@ Flujos de cada organización y flujos de ejemplo. Es dueño del schema `flows`.
 | `POST /v1/flows/simulate` | Chat de prueba: `{definition, state, input, apiMode}`. No guarda nada. |
 | `POST /v1/flows/assistant` | Solo el dueño. `{connectionId, messages, definition}` → `{reply, name, definition, issues}`. `messages` alterna `user` y `assistant`, empieza y termina con `user`, hasta 20. `definition` es el borrador actual o `null`. Espera al modelo hasta 100 s por llamada y 150 s en total. |
 | `GET /internal/orgs/{org}/flows/{id}` | Para `bots` y `conversations`. Solo flujos propios de esa organización. |
+| `GET /internal/orgs/{org}/flows/{id}/issues` | Para `bots`: `{issues}` con cuántos problemas tiene. |
 | `GET /internal/orgs/{org}/api-connections/{id}/usage` | Para `integrations`: `{flow}` con el nombre de un flujo que usa la conexión, o vacío. |
 | `GET /internal/orgs/{org}/ai-connections/{id}/usage` | Lo mismo para `ai`, con los pasos de IA. |
 

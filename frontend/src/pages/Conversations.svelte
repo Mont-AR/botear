@@ -13,8 +13,11 @@
 
   let { botId, conversationId }: { botId: string; conversationId?: string } = $props();
 
-  let reply = $state('');
-  let inbound = $state('');
+  // Lo escrito es de cada conversación: al cambiar de contacto no va a parar a otro.
+  let drafts = $state<Record<string, string>>({});
+  let inbounds = $state<Record<string, string>>({});
+  /** Conversaciones con una respuesta saliendo: otro envío la mandaría dos veces. */
+  let sending = $state<Record<string, boolean>>({});
   let thread = $state<HTMLDivElement>();
   let confirmingDelete = $state(false);
   // Por quién atiende, por asesor y por contacto.
@@ -158,21 +161,28 @@
 
   async function sendReply(event: SubmitEvent) {
     event.preventDefault();
-    if (!current || !reply.trim()) return;
+    if (!current || sending[current.id]) return;
     const id = current.id;
-    const body = reply;
-    const sent = await store.run(() => api.reply(id, body));
-    if (!sent) return;
-    reply = '';
-    void scrollToBottom();
+    const body = drafts[id] ?? '';
+    if (!body.trim()) return;
+    sending[id] = true;
+    try {
+      const sent = await store.run(() => api.reply(id, body));
+      if (!sent) return;
+      // Lo que se siguió escribiendo mientras salía queda.
+      if (drafts[id] === body) drafts[id] = '';
+      if (conversationId === id) void scrollToBottom();
+    } finally {
+      sending[id] = false;
+    }
   }
 
   async function sendInbound(event: SubmitEvent) {
     event.preventDefault();
-    if (!current || !inbound.trim()) return;
-    const id = current.id;
-    const body = inbound;
-    inbound = '';
+    const id = current?.id;
+    const body = id ? (inbounds[id] ?? '') : '';
+    if (!id || !body.trim()) return;
+    inbounds[id] = '';
     await store.run(() => api.demo.inbound(id, body));
   }
 
@@ -252,6 +262,9 @@
             {allConversations.length === 0 ? 'No conversations yet. Add a test contact to try the bot.' : 'No conversations match these filters.'}
           </li>
         {/each}
+        {#if org.hiddenConversations}
+          <li class="hint none-yet">Showing the latest conversations and the ones a person is handling. {org.hiddenConversations} older ones aren't listed.</li>
+        {/if}
       </ul>
     </section>
 
@@ -339,8 +352,8 @@
               </p>
             {/if}
             <form onsubmit={sendReply}>
-              <input bind:value={reply} placeholder={`Reply to ${current.contactName}`} aria-label="Reply" />
-              <button class="btn primary" disabled={!reply.trim()}>Send</button>
+              <input bind:value={() => drafts[current.id] ?? '', (value) => (drafts[current.id] = value)} placeholder={`Reply to ${current.contactName}`} aria-label="Reply" />
+              <button class="btn primary" disabled={!drafts[current.id]?.trim() || sending[current.id]}>Send</button>
             </form>
             {#if current.handledBy === 'bot' && !botPaused}
               <p class="hint">Replying takes this conversation over from the bot.</p>
@@ -351,8 +364,8 @@
         {#if !REAL_API}
           <form class="simulate" onsubmit={sendInbound}>
             <span class="tag">Demo</span>
-            <input bind:value={inbound} placeholder="Simulate a message from the contact" aria-label="Simulate contact message" />
-            <button class="btn small" disabled={!inbound.trim()}>Simulate</button>
+            <input bind:value={() => inbounds[current.id] ?? '', (value) => (inbounds[current.id] = value)} placeholder="Simulate a message from the contact" aria-label="Simulate contact message" />
+            <button class="btn small" disabled={!inbounds[current.id]?.trim()}>Simulate</button>
           </form>
         {/if}
       {:else}

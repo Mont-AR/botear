@@ -42,7 +42,7 @@ El formulario de conexión sale del manifiesto de cada conector (`GET /v1/servic
 | `GET /internal/bots?mode=polling` | Para `conversations`: bots conectados, con su configuración. Incluye los pausados, para guardar sus mensajes. |
 | `GET /internal/bots/{id}` | Para `conversations`: un bot con su configuración. |
 
-Por ahora solo el dueño crea, edita, conecta, pausa y borra bots; cualquier miembro los ve.
+Un flujo con problemas no se puede asignar a un bot. Dos bots no pueden quedar conectados a la misma cuenta del servicio (se sacarían los mensajes): la prueba del segundo responde 409.
 
 ## Variables
 

@@ -65,6 +65,9 @@ func Messages(body string, options []string) []map[string]any {
 		lines[i] = strconv.Itoa(i+1) + ". " + o
 	}
 	numbered := strings.Join(lines, "\n")
+	if strings.HasSuffix(strings.TrimSpace(body), numbered) {
+		return []map[string]any{text(body)} // el motor ya las puso en el texto
+	}
 	if length+2+utf8.RuneCountInString(numbered) <= MaxText {
 		return []map[string]any{text(body + "\n\n" + numbered)}
 	}

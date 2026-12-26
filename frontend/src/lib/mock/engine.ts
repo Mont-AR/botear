@@ -65,13 +65,24 @@ function parseJson(text: string): { ok: boolean; value?: unknown } {
 
 const placeholders = (text: string) => [...text.matchAll(PLACEHOLDER)].map((match) => match[1].split('.')[0]);
 
+/** Relativa a la conexión y sin salir de ella, tampoco con los puntos o las barras codificados. */
+function validPath(path: string): boolean {
+  if (!path.startsWith('/') || path.startsWith('//') || /[\s\\#]/.test(path)) return false;
+  try {
+    return !decodeURIComponent(path.split('?')[0]).split(/[/\\]/).includes('..');
+  } catch {
+    return false;
+  }
+}
+
 function validateApiNode(id: string, node: ApiNode, issues: FlowIssue[]): void {
   const add = (message: string) => issues.push({ nodeId: id, message });
   if (!node.connectionId) add('Choose an API connection.');
   // La ruta no puede salir del servidor de la conexión.
-  if (!node.path.startsWith('/') || node.path.startsWith('//') || /\s|\\/.test(node.path) || node.path.split(/[/?#]/).includes('..')) {
+  if (!validPath(node.path)) {
     add('The path must start with / and stay on the connection’s server.');
   }
+  if (node.method !== 'GET' && node.method !== 'POST') add('Choose the method: GET or POST.');
   if (!NAME.test(node.saveAs)) add('The response variable needs a name with letters, numbers, or underscores.');
   if (node.method === 'POST' && node.body.trim() && !parseJson(node.body).ok) {
     add('The body must be valid JSON. Put variables inside quotes.');
@@ -80,13 +91,17 @@ function validateApiNode(id: string, node: ApiNode, issues: FlowIssue[]): void {
   if (node.sampleResponse.trim() && !parseJson(node.sampleResponse).ok) add('The sample response must be valid JSON.');
 }
 
-/** Largo de la cadena más larga de llamadas seguidas desde un paso. `Infinity` si forman un ciclo. */
-function apiChain(definition: FlowDefinition, id: string, seen: Set<string>): number {
+/** Largo de la cadena más larga de llamadas seguidas desde un paso. `Infinity` si forman un ciclo.
+ *  `known` guarda lo ya calculado, para mirar cada paso una sola vez; mientras se calcula vale `Infinity`. */
+function apiChain(definition: FlowDefinition, id: string, known: Map<string, number>): number {
   const node = definition.nodes[id];
   if (node?.kind !== 'api') return 0;
-  if (seen.has(id)) return Infinity;
-  const path = new Set(seen).add(id);
-  return 1 + Math.max(0, ...flowPorts(node).map((port) => (port.next ? apiChain(definition, port.next, path) : 0)));
+  const found = known.get(id);
+  if (found !== undefined) return found;
+  known.set(id, Infinity);
+  const length = 1 + Math.max(0, ...flowPorts(node).map((port) => (port.next ? apiChain(definition, port.next, known) : 0)));
+  known.set(id, length);
+  return length;
 }
 
 export function validateFlow(raw: FlowDefinition): FlowIssue[] {
@@ -116,6 +131,7 @@ export function validateFlow(raw: FlowDefinition): FlowIssue[] {
 
   const saved = new Set(Object.values(definition.nodes).flatMap((node) => (node.saveAs ? [node.saveAs] : [])));
 
+  const chains = new Map<string, number>();
   for (const [id, node] of Object.entries(definition.nodes)) {
     if (node.kind === 'api') {
       validateApiNode(id, node, issues);
@@ -124,7 +140,7 @@ export function validateFlow(raw: FlowDefinition): FlowIssue[] {
           issues.push({ nodeId: id, message: `“${port.label}” has no next step.` });
         }
       }
-      if (apiChain(definition, id, new Set()) > MAX_API_CHAIN) {
+      if (apiChain(definition, id, chains) > MAX_API_CHAIN) {
         issues.push({ nodeId: id, message: `Send a message at least every ${MAX_API_CHAIN} API calls.` });
       }
     } else if (node.kind === 'goto') {
@@ -211,11 +227,11 @@ export function applyApiResponse(
 }
 
 function matchOption(node: Pick<MessageNode, 'options'>, input: string): FlowOption | null {
+  // Primero por su texto, que es lo que manda un botón, y después por su número en la lista.
   const text = input.trim().toLowerCase();
-  if (/^\d+$/.test(text)) {
-    return node.options[Number(text) - 1] ?? null;
-  }
-  return node.options.find((option) => option.label.trim().toLowerCase() === text) ?? null;
+  const byLabel = node.options.find((option) => option.label.trim().toLowerCase() === text);
+  if (byLabel) return byLabel;
+  return /^\d+$/.test(text) ? (node.options[Number(text) - 1] ?? null) : null;
 }
 
 /** Avanza un paso. Se usa igual en el chat integrado y en el bot. */

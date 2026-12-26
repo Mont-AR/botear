@@ -26,7 +26,7 @@ Conexiones de cada organización a APIs externas, y las llamadas de los pasos de
 | `GET /v1/api-connections` | `{connections}` de la organización. Cualquier miembro. |
 | `POST /v1/api-connections` | Crea con `{name, baseUrl, authHeader, secret}`. Solo el dueño. |
 | `PUT /v1/api-connections/{id}` | Cambia la conexión. Solo el dueño. |
-| `PUT /v1/api-connections/{id}/endpoints` | Reemplaza la lista de endpoints `{endpoints}`. Solo el dueño. |
+| `PUT /v1/api-connections/{id}/endpoints` | Reemplaza la lista de endpoints `{endpoints, version}`. Con la `endpointsVersion` que se leyó en `version`, responde 409 si la lista cambió mientras tanto. Solo el dueño. |
 | `POST /v1/api-connections/{id}/openapi` | Busca el documento OpenAPI (JSON) en `{url}` o, si viene vacía, en la URL base: la URL misma y rutas habituales (`/openapi.json`, `/swagger.json`, `/v3/api-docs`, ...) bajo ella y en la raíz del servidor. Devuelve `{url, document}`; 404 si no lo halla, 422 si lo halla en YAML. Mismas reglas de red que las llamadas; la clave solo va al servidor de la conexión. Solo el dueño. |
 | `DELETE /v1/api-connections/{id}` | Borra si ningún flujo la usa (409 si alguno la usa). Solo el dueño. |
 | `GET /internal/orgs/{org}/api-connections` | Para `flows`: `{ids}` de las conexiones de la organización. |

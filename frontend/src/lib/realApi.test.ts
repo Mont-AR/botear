@@ -79,7 +79,7 @@ describe('realApi', () => {
     });
     const result = await realApi.detectApiEndpoints('api_1', { url: '' });
     expect(result).toEqual({ detected: 1, skipped: 0, url: 'https://x.example/openapi.json' });
-    expect(JSON.parse(calls[1].init.body as string)).toEqual({ url: '' });
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ url: '' });
     expect(JSON.parse(calls[2].init.body as string).endpoints[0]).toMatchObject({ method: 'GET', path: '/pokemon', source: 'detected' });
   });
 
