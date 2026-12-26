@@ -73,7 +73,17 @@ const (
 	CodeUnauthorized = "unauthorized"
 	CodeUnavailable  = "unavailable"
 	CodeRateLimited  = "rate_limited"
+	CodeUpstream     = "upstream"
 )
+
+// StatusUpstream es la respuesta cuando falla algo de afuera (una IA, una API). No es 502 ni 504
+// porque Cloudflare reemplaza el cuerpo de esas dos y la persona no vería el motivo.
+const StatusUpstream = http.StatusFailedDependency
+
+// Upstream avisa que falló un servicio externo, con un mensaje para la interfaz.
+func Upstream(w http.ResponseWriter, message string) {
+	Error(w, StatusUpstream, CodeUpstream, message)
+}
 
 // Error escribe un error con la forma {"error":{"code","message"}}.
 func Error(w http.ResponseWriter, status int, code, message string) {

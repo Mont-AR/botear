@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/Mont-AR/botear/pkg/svc"
 )
 
 // chatProvider responde lo que se le cargue y guarda el último pedido.
@@ -166,15 +168,15 @@ func TestChatValida(t *testing.T) {
 	}
 
 	// Una respuesta que no se puede leer, y una herramienta cortada por el máximo, son errores claros.
-	if code, _ := h.do("POST", path, owner, map[string]any{"messages": user}, nil); code != 502 {
+	if code, _ := h.do("POST", path, owner, map[string]any{"messages": user}, nil); code != svc.StatusUpstream {
 		t.Fatalf("respuesta rota: %d", code)
 	}
 	f.answer = `{"content":[{"type":"tool_use","id":"toolu_1","name":"list_flows","input":{}}],"stop_reason":"max_tokens"}`
-	if code, body := h.do("POST", path, owner, map[string]any{"messages": user}, nil); code != 502 || !strings.Contains(body, "max tokens") {
+	if code, body := h.do("POST", path, owner, map[string]any{"messages": user}, nil); code != svc.StatusUpstream || !strings.Contains(body, "max tokens") {
 		t.Fatalf("cortada: %d %s", code, body)
 	}
 	f.answer = `{"content":[{"type":"text","text":"no"}],"stop_reason":"refusal"}`
-	if code, body := h.do("POST", path, owner, map[string]any{"messages": user}, nil); code != 502 || !strings.Contains(body, "declined") {
+	if code, body := h.do("POST", path, owner, map[string]any{"messages": user}, nil); code != svc.StatusUpstream || !strings.Contains(body, "declined") {
 		t.Fatalf("rechazo: %d %s", code, body)
 	}
 }

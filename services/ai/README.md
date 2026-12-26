@@ -39,7 +39,7 @@ Solo se lee el texto de la respuesta; el razonamiento entre `<think>` y `</think
 
 - La dirección se controla igual que en `integrations`: en modo local se permiten la red privada y http (para LM Studio); nunca loopback ni link-local.
 - Tiempo máximo de 60 segundos y respuesta de hasta 2 MB.
-- Un error del proveedor se devuelve como 502 con un mensaje para la persona (clave rechazada, modelo desconocido, sin saldo, límite de pedidos, LM Studio apagado). Si el proveedor rechaza el pedido (400 o 422), se agrega su motivo, en una línea, hasta 300 caracteres y sin la clave, por ejemplo una opción que el modelo no acepta.
+- Un error del proveedor se devuelve como 424 (`svc.Upstream`; no 502 ni 504, que Cloudflare reemplaza por su propia página) con un mensaje para la persona (clave rechazada, modelo desconocido, sin saldo, límite de pedidos, LM Studio apagado). Si el proveedor da un motivo al rechazar el pedido (400 o 422), los permisos (403) o el límite de uso (429), se agrega en una línea, hasta 300 caracteres y sin la clave. Si no entra, primero se quitan los enlaces de ayuda.
 
 ## Endpoints
 
@@ -51,6 +51,7 @@ Solo se lee el texto de la respuesta; el razonamiento entre `<think>` y `</think
 | `PUT /v1/ai-connections/{id}` | Cambia la conexión. Solo el dueño. |
 | `DELETE /v1/ai-connections/{id}` | Borra si ningún flujo la usa (409 si alguno la usa). Solo el dueño. |
 | `POST /v1/ai-connections/models` | `{id?, provider, baseUrl, secret}` devuelve `{models: [{id, name, maxTokens?, thinking, efforts}]}`. Sin `secret`, usa la clave guardada de `id` solo si la URL y el proveedor son los mismos. Solo el dueño. |
+| `POST /v1/ai-connections/test` | Lo mismo que `{id}/test` con los datos del formulario, sin guardarlos: `{id?, …}` y los campos de crear. Sin `secret`, usa la clave guardada de `id` solo si la URL y el proveedor son los mismos. Solo el dueño. |
 | `POST /v1/ai-connections/{id}/test` | Pide una respuesta corta al modelo: `{reply}`. Solo el dueño. |
 | `POST /v1/ai-connections/{id}/chat` | Un turno del asistente de la barra lateral, con herramientas: `{system, messages, tools}` devuelve `{text, toolCalls, raw?, cut?}`. Solo el dueño. Ver "Asistente". |
 | `GET /internal/orgs/{org}/ai-connections` | Para `flows`: `{ids}` de las conexiones de la organización. |
@@ -64,7 +65,7 @@ La barra lateral del asistente (en `frontend/src/lib/assistant/`) corre el ciclo
 - `tools` son hasta 32 herramientas `{name, description, parameters}`, con `parameters` como JSON Schema de objeto.
 - Claude recibe `tool_use` y `tool_result`; los demás, `tools` de tipo `function` y mensajes `tool`. `raw` devuelve tal cual el pensamiento de Claude y el `reasoning_content` de DeepSeek y OpenCode, el `extra_content` de Gemini (la firma de cada herramienta) y el `reasoning_details` de OpenRouter, que esos modelos piden de vuelta.
 - Con otra conexión en `flows` o `setup`, la IA de la charla no recibe las herramientas de esa tarea sino `delegate_flows` o `delegate_setup`. El navegador corre esa parte como otra charla con la conexión elegida, y su resumen vuelve como resultado de la herramienta (`delegate.ts`).
-- Hasta 400 mensajes y 4096 tokens de salida por turno. Si el modelo se corta en medio de una herramienta, o se niega a contestar, devuelve 502 con un mensaje claro.
+- Hasta 400 mensajes y 4096 tokens de salida por turno. Si el modelo se corta en medio de una herramienta, o se niega a contestar, devuelve 424 con un mensaje claro.
 
 ## Variables
 

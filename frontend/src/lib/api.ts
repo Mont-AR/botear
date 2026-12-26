@@ -138,6 +138,9 @@ const mockApi = {
   deleteAiConnection: (connectionId: string) => call(() => backend.deleteAiConnection(userId, connectionId)),
   /** POST /api/ai-connections/models. Los modelos que ofrece el proveedor con esa URL y esa clave. */
   listAiModels: (input: AiModelsInput): Promise<{ models: AiModel[] }> => call(() => backend.listAiModels(userId, input)),
+  /** POST /api/ai-connections/test. Lo mismo con los datos del formulario, sin guardarlos. */
+  testAiDraft: (connectionId: string | null, input: AiConnectionInput): Promise<{ reply: string }> =>
+    call(() => backend.testAiDraft(userId, connectionId, input)),
   /** POST /api/ai-connections/:id/test. Pide una respuesta corta al proveedor. */
   testAiConnection: (connectionId: string): Promise<{ reply: string }> => call(() => backend.testAiConnection(userId, connectionId)),
 

@@ -264,15 +264,15 @@ func TestProbarYResponder(t *testing.T) {
 	// Errores del proveedor: mensajes claros y nunca la clave.
 	bad := h.create(map[string]string{"name": "Mala", "provider": "anthropic", "model": "claude-opus-5-5", "secret": "sk-mala", "baseUrl": srv.URL})
 	code, body := h.do("POST", "/v1/ai-connections/"+bad.ID+"/test", owner, nil, nil)
-	if code != 502 || !strings.Contains(body, "rejected the API key") || strings.Contains(body, "sk-mala") {
+	if code != svc.StatusUpstream || !strings.Contains(body, "rejected the API key") || strings.Contains(body, "sk-mala") {
 		t.Fatalf("clave mala: %d %s", code, body)
 	}
 	refusal := h.create(map[string]string{"name": "R", "provider": "anthropic", "model": "rechaza", "secret": "sk-ant", "baseUrl": srv.URL})
-	if code, body := h.do("POST", "/v1/ai-connections/"+refusal.ID+"/test", owner, nil, nil); code != 502 || !strings.Contains(body, "declined") {
+	if code, body := h.do("POST", "/v1/ai-connections/"+refusal.ID+"/test", owner, nil, nil); code != svc.StatusUpstream || !strings.Contains(body, "declined") {
 		t.Fatalf("rechazo: %d %s", code, body)
 	}
 	missing := h.create(map[string]string{"name": "N", "provider": "deepseek", "model": "no-existe", "secret": "k", "baseUrl": srv.URL})
-	if code, body := h.do("POST", "/v1/ai-connections/"+missing.ID+"/test", owner, nil, nil); code != 502 || !strings.Contains(body, "doesn't know this model") {
+	if code, body := h.do("POST", "/v1/ai-connections/"+missing.ID+"/test", owner, nil, nil); code != svc.StatusUpstream || !strings.Contains(body, "doesn't know this model") {
 		t.Fatalf("modelo inexistente: %d %s", code, body)
 	}
 	if code, _ := h.do("POST", "/internal/orgs/o1/ai-connections/"+gpt.ID+"/complete", nil, map[string]any{"messages": []Message{{Role: "system", Content: "x"}}}, nil); code != 400 {
@@ -282,7 +282,7 @@ func TestProbarYResponder(t *testing.T) {
 	// Quien llama elige cuánto esperar, y ese dato no llega al proveedor.
 	slow := h.create(map[string]string{"name": "L", "provider": "openai", "model": "lento", "secret": "k", "baseUrl": srv.URL + "/v1"})
 	waitReq := map[string]any{"messages": []Message{{Role: "user", Content: "hola"}}, "timeoutSeconds": 1}
-	if code, body := h.do("POST", "/internal/orgs/o1/ai-connections/"+slow.ID+"/complete", nil, waitReq, nil); code != 502 || !strings.Contains(body, "took too long") {
+	if code, body := h.do("POST", "/internal/orgs/o1/ai-connections/"+slow.ID+"/complete", nil, waitReq, nil); code != svc.StatusUpstream || !strings.Contains(body, "took too long") {
 		t.Fatalf("modelo lento: %d %s", code, body)
 	}
 	if _, sent := fake.last["timeoutSeconds"]; sent {
@@ -440,7 +440,7 @@ func TestOpcionesAvanzadas(t *testing.T) {
 	// Si el proveedor rechaza una opción, se ve su motivo en una línea y sin la clave.
 	c = create(map[string]any{"name": "M", "provider": "anthropic", "model": "malo", "secret": "sk-ant", "baseUrl": srv.URL})
 	code, body := complete(c)
-	if code != 502 || !strings.Contains(body, "rejected the request: thinking.type: disabled is not supported for this model") || strings.Contains(body, "sk-ant") {
+	if code != svc.StatusUpstream || !strings.Contains(body, "rejected the request: thinking.type: disabled is not supported for this model") || strings.Contains(body, "sk-ant") {
 		t.Fatalf("motivo del rechazo: %d %s", code, body)
 	}
 
@@ -450,13 +450,13 @@ func TestOpcionesAvanzadas(t *testing.T) {
 		t.Fatalf("respuesta cortada: %d %s", code, body)
 	}
 	whole := map[string]any{"messages": []Message{{Role: "user", Content: "hola"}}, "maxTokens": 1000, "whole": true}
-	if code, body := h.do("POST", "/internal/orgs/o1/ai-connections/"+c.ID+"/complete", nil, whole, nil); code != 502 || !strings.Contains(body, "before finishing") {
+	if code, body := h.do("POST", "/internal/orgs/o1/ai-connections/"+c.ID+"/complete", nil, whole, nil); code != svc.StatusUpstream || !strings.Contains(body, "before finishing") {
 		t.Fatalf("respuesta cortada pedida entera: %d %s", code, body)
 	}
 
 	// Si piensa hasta gastar todos los tokens, el mensaje dice qué hacer.
 	c = create(map[string]any{"name": "K", "provider": "anthropic", "model": "corto", "secret": "sk-ant", "baseUrl": srv.URL})
-	if code, body := complete(c); code != 502 || !strings.Contains(body, "used all its tokens") {
+	if code, body := complete(c); code != svc.StatusUpstream || !strings.Contains(body, "used all its tokens") {
 		t.Fatalf("sin tokens: %d %s", code, body)
 	}
 }
@@ -481,7 +481,7 @@ func TestListarModelos(t *testing.T) {
 	if code, _ := h.do("POST", "/v1/ai-connections/models", agent, in, nil); code != 403 {
 		t.Fatal("un agente listó modelos")
 	}
-	if code, body := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"provider": "anthropic", "baseUrl": srv.URL, "secret": "otra"}, nil); code != 502 || !strings.Contains(body, "rejected the API key") {
+	if code, body := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"provider": "anthropic", "baseUrl": srv.URL, "secret": "otra"}, nil); code != svc.StatusUpstream || !strings.Contains(body, "rejected the API key") {
 		t.Fatalf("clave mala: %d %s", code, body)
 	}
 

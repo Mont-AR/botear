@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/Mont-AR/botear/pkg/svc"
 )
 
 func ids(models []Model) string {
@@ -61,7 +63,7 @@ func TestClaveMalaAlListarGemini(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	code, body := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"provider": "gemini", "baseUrl": srv.URL, "secret": "mala"}, nil)
-	if code != 502 || !strings.Contains(body, "rejected the API key") {
+	if code != svc.StatusUpstream || !strings.Contains(body, "rejected the API key") {
 		t.Fatalf("%d %s", code, body)
 	}
 }

@@ -40,6 +40,9 @@
   /** Las opciones avanzadas se ven abiertas si la conexión ya usa alguna. */
   let advancedOpen = $state(false);
   let requestId = 0;
+  let checking = $state(false);
+  /** Por qué no pasó la prueba, y con qué datos: si cambian, ya no vale. `canSave`: falló el proveedor, no el formulario. */
+  let failure = $state<{ message: string; tested: string; canSave: boolean } | null>(null);
 
   const connections = $derived(store.data.aiConnections);
   const canSee = $derived(store.can('flows.view'));
@@ -52,6 +55,11 @@
     if (draft.model && !models.some((item) => item.id === draft!.model)) options.unshift({ value: draft.model, label: `${draft.model} (not in the list)` });
     return options;
   });
+  /** Lo que cambia el resultado de la prueba. */
+  const tested = $derived(
+    draft ? JSON.stringify([draft.provider, draft.model, draft.baseUrl, draft.secret, draft.maxTokens, draft.thinking, draft.effort]) : '',
+  );
+  const failed = $derived(failure?.tested === tested ? failure : null);
   const thinkingChoices = $derived(draft ? thinkingOptions(selectedModel, draft.thinking) : []);
   const effortChoices = $derived(draft ? effortOptions(selectedModel, draft.thinking, draft.effort) : []);
 
@@ -81,6 +89,8 @@
       // Una conexión guardada antes de la regla puede tener esfuerzo en un modelo que no razona.
       effort: item && item.provider === 'openai' && !reasons(item.model) ? '' : (item?.effort ?? ''),
     };
+    failure = null;
+    checking = false;
     advancedOpen = !!(draft.maxTokens || draft.thinking || draft.effort);
     previousProvider = draft.provider;
     resetModels();
@@ -155,22 +165,49 @@
     if (draft.thinking === 'off' && (draft.effort === 'xhigh' || draft.effort === 'max')) draft.effort = '';
   }
 
-  async function save() {
+  /** Lo que se manda al servicio. Tira el mismo error que daría él, antes de mandar un número con decimales. */
+  function inputOf({ name, provider: providerId, model, baseUrl, secret, thinking, effort, ...rest }: Draft) {
+    const maxTokens = rest.maxTokens ?? 0;
+    // Sin modelo, solo se revisa el número: el servicio da el mensaje que corresponde ("Enter the model name").
+    const named = !!model.trim();
+    const problem = checkOptions(providerId, model.trim(), maxTokens, named ? thinking : '', named ? effort : '');
+    if (problem) throw new ApiError('invalid', problem);
+    return { name, provider: providerId, model, baseUrl, secret, maxTokens, thinking, effort };
+  }
+
+  async function testAndSave() {
+    if (!draft || checking) return;
+    const mine = draft;
+    const sent = tested;
+    checking = true;
+    failure = null;
+    let reply: string;
+    try {
+      ({ reply } = await api.testAiDraft(mine.id, inputOf(mine)));
+    } catch (error) {
+      if (draft !== mine) return;
+      checking = false;
+      if (error instanceof ApiError && error.code === 'unauthorized') return store.fail(error);
+      failure = {
+        message: error instanceof ApiError ? error.message : 'The connection could not be tested.',
+        tested: sent,
+        canSave: !(error instanceof ApiError) || error.code === 'upstream' || error.code === 'unavailable',
+      };
+      return;
+    }
+    if (draft !== mine) return;
+    checking = false;
+    // Si se cambió algo mientras se probaba, lo que hay en el formulario no está probado.
+    if (tested === sent) await save(reply);
+  }
+
+  async function save(reply = '') {
     if (!draft) return;
-    const { id, name, provider: providerId, model, baseUrl, secret, thinking, effort } = draft;
-    const maxTokens = draft.maxTokens ?? 0;
-    const saved = await store.run(
-      () => {
-        // Lo mismo que revisa el servicio, con su mensaje, antes de mandar un número con decimales.
-        // Sin modelo, solo se revisa el número: el servicio da el mensaje que corresponde ("Enter the model name").
-        const named = !!model.trim();
-        const problem = checkOptions(providerId, model.trim(), maxTokens, named ? thinking : '', named ? effort : '');
-        if (problem) throw new ApiError('invalid', problem);
-        return api.saveAiConnection(id, { name, provider: providerId, model, baseUrl, secret, maxTokens, thinking, effort });
-      },
-      'Connection saved.',
-    );
-    if (saved) draft = null;
+    const mine = draft;
+    const saved = await store.run(() => api.saveAiConnection(mine.id, inputOf(mine)), 'Connection saved.');
+    if (!saved) return;
+    replies = { ...replies, [saved.id]: reply };
+    if (draft === mine) draft = null;
   }
 
   async function remove() {
@@ -383,9 +420,16 @@
       {/if}
       </div>
     </details>
+    {#if failed}
+      <p class="notice danger" role="alert">{failed.message}</p>
+    {/if}
     {#snippet actions()}
       <button type="button" class="btn" onclick={() => (draft = null)}>Cancel</button>
-      <button type="submit" class="btn primary" onclick={save}>Save</button>
+      {#if failed?.canSave}
+        <button type="submit" class="btn primary" onclick={() => save()}>Save anyway</button>
+      {:else}
+        <button type="submit" class="btn primary" disabled={checking} onclick={testAndSave}>{checking ? 'Testing…' : 'Test & save'}</button>
+      {/if}
     {/snippet}
   </Modal>
 {/if}

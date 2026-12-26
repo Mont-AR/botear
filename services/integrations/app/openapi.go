@@ -191,7 +191,7 @@ func (a *App) findOpenAPI(w http.ResponseWriter, r *http.Request, id svc.Identit
 		svc.Error(w, http.StatusUnprocessableEntity, svc.CodeInvalid,
 			fmt.Sprintf("Found an OpenAPI document at %s, but it's in YAML. Botear reads JSON for now: paste it converted to JSON.", yamlAt))
 	case !answered:
-		svc.Error(w, http.StatusBadGateway, "upstream", fmt.Sprintf("Couldn't reach %s. Check the URL, or paste the document.", start))
+		svc.Upstream(w, fmt.Sprintf("Couldn't reach %s. Check the URL, or paste the document.", start))
 	default:
 		svc.Error(w, http.StatusNotFound, svc.CodeNotFound,
 			fmt.Sprintf("No OpenAPI document found at %s (tried %d addresses). Enter the document's URL, or paste the document.", start, len(candidates)))

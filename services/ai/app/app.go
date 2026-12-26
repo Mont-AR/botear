@@ -72,6 +72,7 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("PUT /v1/ai-connections/{id}", svc.Authed(a.update))
 	mux.HandleFunc("DELETE /v1/ai-connections/{id}", svc.Authed(a.delete))
 	mux.HandleFunc("POST /v1/ai-connections/{id}/test", svc.Authed(a.test))
+	mux.HandleFunc("POST /v1/ai-connections/test", svc.Authed(a.testDraft))
 	mux.HandleFunc("PUT /v1/ai-connections/tasks", svc.Authed(a.saveTasks))
 	mux.HandleFunc("POST /v1/ai-connections/models", svc.Authed(a.models))
 	mux.HandleFunc("POST /v1/ai-connections/{id}/chat", svc.Authed(a.chat))
@@ -226,6 +227,14 @@ func (a *App) create(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	svc.JSON(w, http.StatusCreated, c)
 }
 
+const keyAgain = "Enter the API key again to use it with the new provider or URL."
+
+// sameServer dice si la clave guardada, si hay, puede usarse con lo que cargó la persona: otro
+// proveedor u otra URL no recibe la clave del anterior, hay que cargarla de nuevo.
+func sameServer(current Connection, in connectionInput) bool {
+	return !current.SecretSet || (current.BaseURL == in.BaseURL && current.Provider == in.Provider)
+}
+
 func (a *App) update(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if !requireOwner(w, id) {
 		return
@@ -250,9 +259,8 @@ func (a *App) update(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 			svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not save the API key.")
 			return
 		}
-	case current.SecretSet && current.BaseURL != in.BaseURL:
-		// Otro servidor no recibe la clave del anterior: hay que cargarla de nuevo.
-		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "Enter the API key again to use it with the new URL.")
+	case !sameServer(current, in):
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, keyAgain)
 		return
 	}
 	c, err := scan(a.DB.QueryRow(r.Context(), `UPDATE ai_connections SET name = $3, provider = $4, model = $5, base_url = $6, secret = $7,
@@ -339,13 +347,17 @@ func mayThink(c Connection) bool {
 
 // run llama al proveedor de la conexión. El detalle del fallo queda en el registro, sin la clave ni el texto.
 func (a *App) run(ctx context.Context, c Connection, in CompleteRequest) (Answer, error) {
-	p, ok := FindProvider(c.Provider)
-	if !ok {
-		return Answer{}, &ProviderError{Message: "This connection's provider isn't available."}
-	}
 	key, err := a.key(c)
 	if err != nil {
 		return Answer{}, err
+	}
+	return a.runWith(ctx, c, key, in)
+}
+
+func (a *App) runWith(ctx context.Context, c Connection, key string, in CompleteRequest) (Answer, error) {
+	p, ok := FindProvider(c.Provider)
+	if !ok {
+		return Answer{}, &ProviderError{Message: "This connection's provider isn't available."}
 	}
 	in.MaxTokens = tokens(c, in.MaxTokens)
 	start := time.Now()
@@ -381,15 +393,69 @@ func (a *App) test(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if !ok {
 		return
 	}
+	key, err := a.key(c)
+	if err != nil {
+		svc.Upstream(w, err.Error())
+		return
+	}
+	a.tryOut(w, r, c, key)
+}
+
+type testInput struct {
+	// ID es la conexión que se está editando, para usar su clave guardada. Vacío al crear una.
+	ID string `json:"id"`
+	connectionInput
+}
+
+// testDraft prueba lo cargado en el formulario sin guardarlo, con los mismos controles que al guardar.
+func (a *App) testDraft(w http.ResponseWriter, r *http.Request, id svc.Identity) {
+	if !requireOwner(w, id) {
+		return
+	}
+	var in testInput
+	if !svc.Decode(w, r, &in) {
+		return
+	}
+	var current Connection
+	if in.ID != "" {
+		r.SetPathValue("id", in.ID)
+		var ok bool
+		if current, ok = a.find(w, r, id.OrgID); !ok {
+			return
+		}
+	}
+	if msg := a.clean(&in.connectionInput, current.SecretSet); msg != "" {
+		svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, msg)
+		return
+	}
+	key := in.Secret
+	if key == "" {
+		if !sameServer(current, in.connectionInput) {
+			svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, keyAgain)
+			return
+		}
+		var err error
+		if key, err = a.key(current); err != nil {
+			svc.Upstream(w, err.Error())
+			return
+		}
+	}
+	a.tryOut(w, r, Connection{
+		ID: in.ID, Provider: in.Provider, Model: in.Model, BaseURL: in.BaseURL,
+		MaxTokens: in.MaxTokens, Thinking: in.Thinking, Effort: in.Effort,
+	}, key)
+}
+
+func (a *App) tryOut(w http.ResponseWriter, r *http.Request, c Connection, key string) {
 	ctx, cancel := context.WithTimeout(r.Context(), ProviderTimeout)
 	defer cancel()
-	text, err := a.run(ctx, c, CompleteRequest{
+	text, err := a.runWith(ctx, c, key, CompleteRequest{
 		System:    "You check that a connection works. Answer with one short sentence.",
 		Messages:  []Message{{Role: "user", Content: "Reply with: Connection OK."}},
 		MaxTokens: TestMaxTokens,
 	})
 	if err != nil {
-		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
+		svc.Upstream(w, err.Error())
 		return
 	}
 	svc.JSON(w, http.StatusOK, map[string]string{"reply": text.Text})
@@ -411,7 +477,7 @@ func (a *App) internalList(w http.ResponseWriter, r *http.Request) {
 }
 
 // complete es la respuesta que piden engine (nodo de IA) y flows (crear un flujo conversando).
-// Responde 200 {text}, o 502 con un mensaje para la interfaz.
+// Responde 200 {text}, o el error del proveedor (svc.Upstream) con un mensaje para la interfaz.
 func (a *App) complete(w http.ResponseWriter, r *http.Request) {
 	c, ok := a.find(w, r, r.PathValue("org"))
 	if !ok {
@@ -446,7 +512,7 @@ func (a *App) complete(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	answer, err := a.run(ctx, c, in)
 	if err != nil {
-		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
+		svc.Upstream(w, err.Error())
 		return
 	}
 	svc.JSON(w, http.StatusOK, answer)
@@ -505,7 +571,7 @@ func (a *App) models(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		if c.BaseURL == baseURL && c.Provider == in.Provider {
 			var err error
 			if key, err = a.key(c); err != nil {
-				svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
+				svc.Upstream(w, err.Error())
 				return
 			}
 		}
@@ -519,7 +585,7 @@ func (a *App) models(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	list, err := ListModels(ctx, a.Outbound, p, baseURL, key)
 	if err != nil {
 		slog.Warn("ai: no se pudieron listar los modelos", "provider", p.ID, "error", err.Error())
-		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
+		svc.Upstream(w, err.Error())
 		return
 	}
 	svc.JSON(w, http.StatusOK, map[string]any{"models": list})

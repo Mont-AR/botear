@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/Mont-AR/botear/pkg/svc"
 )
 
 type assistantReply struct {
@@ -141,7 +143,7 @@ func TestAsistenteFallaDelProveedor(t *testing.T) {
 		} `json:"error"`
 	}
 	code := h.do("POST", "/v1/flows/assistant", owner, map[string]any{"connectionId": "ai_ok", "messages": user("hola")}, &out)
-	if code != 502 || out.Error.Message != "The AI took too long to answer." {
+	if code != svc.StatusUpstream || out.Error.Message != "The AI took too long to answer." {
 		t.Fatalf("fallo: %d %+v", code, out)
 	}
 }
