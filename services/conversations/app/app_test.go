@@ -128,6 +128,7 @@ func (f *fakeConnector) server(t *testing.T) *httptest.Server {
 }
 
 type fakeDeps struct {
+	mu        sync.Mutex
 	bots      map[string]RuntimeBot
 	flows     map[string]bool
 	members   map[string]svc.Identity
@@ -151,6 +152,8 @@ func (d *fakeDeps) Member(_ context.Context, org, user string) (svc.Identity, er
 }
 
 func (d *fakeDeps) Bot(_ context.Context, id string) (RuntimeBot, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	b, ok := d.bots[id]
 	if !ok {
 		return b, &svc.CallError{Status: 404, Code: svc.CodeNotFound}
@@ -159,6 +162,8 @@ func (d *fakeDeps) Bot(_ context.Context, id string) (RuntimeBot, error) {
 }
 
 func (d *fakeDeps) PollingBots(context.Context) ([]RuntimeBot, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	out := []RuntimeBot{}
 	for _, b := range d.bots {
 		if b.Mode == "polling" && b.Connected {

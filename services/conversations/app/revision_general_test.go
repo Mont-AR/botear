@@ -186,7 +186,9 @@ func TestBorrarUnBotMientrasAtiendeNoDejaHuerfanos(t *testing.T) {
 	if rec.Code >= 300 {
 		t.Fatalf("borrar: %d", rec.Code)
 	}
+	h.deps.mu.Lock()
 	delete(h.deps.bots, "b1")
+	h.deps.mu.Unlock()
 	<-fin
 	if n := h.guardados("in"); n != 0 {
 		t.Errorf("quedaron %d mensajes de un bot borrado", n)
