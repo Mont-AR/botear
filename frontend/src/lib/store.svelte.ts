@@ -184,15 +184,17 @@ class Store {
 
   /** Ejecuta una acción, refresca los datos y muestra el error si falla. */
   async run<T>(action: () => Promise<T>, success?: string): Promise<T | undefined> {
+    let result: T;
     try {
-      const result = await action();
-      await this.refresh();
-      if (success) this.notify(success);
-      return result;
+      result = await action();
     } catch (error) {
       this.fail(error);
       return undefined;
     }
+    // La acción ya salió bien: si no se pueden leer los datos de nuevo, no falló.
+    await this.refreshQuietly();
+    if (success) this.notify(success);
+    return result;
   }
 
   /** Muestra el error de una acción; si la sesión venció, vuelve al inicio de sesión. */

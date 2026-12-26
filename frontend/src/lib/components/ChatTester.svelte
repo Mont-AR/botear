@@ -91,7 +91,7 @@
   });
 
   function send(text: string) {
-    if (!text.trim()) return;
+    if (!text.trim() || waiting) return;
     input = '';
     void exchange(text.trim());
   }
@@ -144,7 +144,7 @@
     {#if options.length > 0}
       <div class="quick">
         {#each options as option, index (index)}
-          <button class="btn small" onclick={() => send(option)}>{option}</button>
+          <button class="btn small" disabled={waiting} onclick={() => send(option)}>{option}</button>
         {/each}
       </div>
     {/if}
@@ -156,7 +156,7 @@
       }}
     >
       <input bind:value={input} placeholder="Write as if you were the contact" aria-label="Test message" />
-      <button class="btn primary" disabled={!input.trim()}>Send</button>
+      <button class="btn primary" disabled={!input.trim() || waiting}>Send</button>
     </form>
   {/if}
 </div>

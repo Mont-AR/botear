@@ -38,6 +38,8 @@ export interface ToolSpec {
 
 /** Lo más que lee el modelo de una herramienta, para que el chat no crezca de golpe. */
 export const MAX_TOOL_RESULT = 20_000;
+/** Un flujo va entero: con uno cortado, el modelo perdería pasos al guardarlo. */
+const MAX_FLOW_RESULT = 100_000;
 
 const str = (description: string) => ({ type: 'string', description });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
@@ -286,6 +288,14 @@ const result = (value: unknown, note: string, card?: AssistantCard): ToolOutcome
 export async function runTool(name: string, input: Input, ctx: ToolContext): Promise<ToolOutcome> {
   try {
     const outcome = await run(name, input, ctx);
+    if (name === 'get_flow' && !outcome.isError) {
+      if (outcome.content.length <= MAX_FLOW_RESULT) return outcome;
+      return {
+        content: "This flow is too long to read here, so you can't change it. Tell the person to edit it in the flow editor.",
+        isError: true,
+        note: outcome.note,
+      };
+    }
     if (outcome.content.length > MAX_TOOL_RESULT) {
       outcome.content = `${outcome.content.slice(0, MAX_TOOL_RESULT)}… (cut: the result was too long)`;
     }

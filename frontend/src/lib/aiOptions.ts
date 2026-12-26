@@ -27,7 +27,7 @@ const family = (model: string) => {
 /** Fable, Mythos y Opus 5.5 no permiten apagar el pensamiento. */
 export const alwaysThinks = (model: string) => {
   const name = family(model);
-  return name.startsWith('claude-fable-') || name.startsWith('claude-mythos-') || name.startsWith('claude-opus-5-5');
+  return ['claude-fable-', 'claude-mythos-', 'claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6'].some((prefix) => name.startsWith(prefix));
 };
 
 /** Modelos de OpenAI que razonan y aceptan esfuerzo: o1, o3, o4 y gpt-5, sin las variantes de chat ni los primeros o1. */
