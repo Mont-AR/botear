@@ -45,11 +45,15 @@ func main() {
 		slog.Error("BOTEAR_POLL_INTERVAL", "error", err)
 		os.Exit(1)
 	}
-	if every > 0 {
-		pollCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		go a.RunPoller(pollCtx, every)
-	}
+	pollCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	polling := make(chan struct{})
+	go func() {
+		defer close(polling)
+		a.RunPoller(pollCtx, every)
+	}()
 	// Un webhook espera la respuesta del motor, que puede esperar a un modelo de IA.
 	svc.ServeWith("conversations", ":"+svc.Env("PORT", "8086"), a.Routes(token), 100*time.Second)
+	// Lo que ya se estaba respondiendo termina antes de salir.
+	<-polling
 }

@@ -326,12 +326,12 @@ func TestReintentoSiFallaElMotor(t *testing.T) {
 	}
 	var n int
 	_ = h.app.DB.QueryRow(context.Background(), `SELECT count(*) FROM messages`).Scan(&n)
-	if n != 0 {
-		t.Fatalf("guardó el mensaje sin responder: %d", n)
+	if n != 1 || len(h.conn.sent) != 0 {
+		t.Fatalf("tiene que quedar guardado y pendiente: %d, %+v", n, h.conn.sent)
 	}
 	h.app.Engine = svc.NewClient(fakeEngine(t).URL, "x")
 	h.app.PollOnce(context.Background())
-	if h.conn.cursors[1] != "" || len(h.conn.sent) != 1 {
+	if h.conn.cursors[1] == "" || len(h.conn.sent) != 1 {
 		t.Fatalf("no reintentó: %v %+v", h.conn.cursors, h.conn.sent)
 	}
 }

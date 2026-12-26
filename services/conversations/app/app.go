@@ -53,8 +53,10 @@ type App struct {
 	Engine *svc.Client
 	// ConnectorToken es el token que piden los conectores (Authorization: Bearer).
 	ConnectorToken string
-	// busy son los eventos que se están atendiendo (bot e id del mensaje).
-	busy sync.Map
+	// locks deja atender una conversación a la vez, en orden.
+	locks keyLocks
+	// polling son los bots que se están consultando.
+	polling sync.Map
 }
 
 // Conversation es una conversación tal como la ve el frontend.
@@ -148,6 +150,9 @@ func scanMessage(row pgx.Row) (Message, error) {
 		m.Author.Name = *name
 	}
 	m.CreatedAt = created.UnixMilli()
+	if m.Status != nil && *m.Status == "sending" {
+		m.Status = nil
+	}
 	return m, err
 }
 
@@ -164,15 +169,24 @@ func dbError(w http.ResponseWriter, err error) bool {
 	return false
 }
 
-// list devuelve las conversaciones de la organización y sus mensajes, de las más recientes.
+// maxListed es cuántas conversaciones recientes, y cuántas que atiende una persona, van en la bandeja.
+const maxListed = 200
+
+// list devuelve las conversaciones de la organización y sus mensajes, de las más recientes. hidden dice
+// cuántas más hay.
 func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	ctx := r.Context()
 	// Solo las de los bots donde puede ver conversaciones: si las ve por defecto, menos los
 	// bots donde no; si no, solo los bots donde sí.
 	byDefault, bots := id.BotsWith("conversations.view")
-	rows, err := a.DB.Query(ctx, `SELECT `+convColumns+` FROM conversations WHERE org_id = $1
-		AND (($2 AND bot_id <> ALL($3)) OR (NOT $2 AND bot_id = ANY($3)))
-		ORDER BY updated_at DESC, id LIMIT 200`, id.OrgID, byDefault, bots)
+	// Las 200 más recientes y, aunque sean viejas, hasta 200 que esperan o atiende una persona.
+	rows, err := a.DB.Query(ctx, `WITH visible AS (
+			SELECT * FROM conversations WHERE org_id = $1 AND (($2 AND bot_id <> ALL($3)) OR (NOT $2 AND bot_id = ANY($3)))),
+		shown AS (
+			(SELECT id FROM visible ORDER BY updated_at DESC, id LIMIT $4)
+			UNION
+			(SELECT id FROM visible WHERE handled_by <> 'bot' ORDER BY handled_by = 'waiting' DESC, updated_at DESC, id LIMIT $4))
+		SELECT `+convColumns+` FROM visible WHERE id IN (SELECT id FROM shown) ORDER BY updated_at DESC, id`, id.OrgID, byDefault, bots, maxListed)
 	if dbError(w, err) {
 		return
 	}
@@ -189,6 +203,11 @@ func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		ids = append(ids, c.ID)
 	}
 	rows.Close()
+	var total int
+	if err := a.DB.QueryRow(ctx, `SELECT count(*) FROM conversations WHERE org_id = $1
+		AND (($2 AND bot_id <> ALL($3)) OR (NOT $2 AND bot_id = ANY($3)))`, id.OrgID, byDefault, bots).Scan(&total); dbError(w, err) {
+		return
+	}
 	// Los últimos 200 mensajes de cada conversación.
 	rows, err = a.DB.Query(ctx, `SELECT `+msgColumns+` FROM (
 		SELECT *, row_number() OVER (PARTITION BY conversation_id ORDER BY created_at DESC) AS n
@@ -208,7 +227,7 @@ func (a *App) list(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	if dbError(w, rows.Err()) {
 		return
 	}
-	svc.JSON(w, http.StatusOK, map[string]any{"conversations": convs, "messages": msgs})
+	svc.JSON(w, http.StatusOK, map[string]any{"conversations": convs, "messages": msgs, "hidden": max(0, total-len(convs))})
 }
 
 // allowedOn busca el bot de la conversación y responde 403 si no tiene el permiso en ese bot.
