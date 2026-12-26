@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -17,7 +18,7 @@ import (
 //
 // Reglas:
 //   - Solo http y https, sin usuario ni contraseña en la URL.
-//   - Nunca a la propia máquina ni a direcciones link-local (169.254.x.x, donde suelen estar los metadatos de la nube).
+//   - Nunca a la propia máquina ni a direcciones link-local (169.254.x.x) ni a los metadatos de una nube.
 //   - Red local (10.x, 172.16-31.x, 192.168.x, host.docker.internal) y http sin cifrar solo si AllowLocal,
 //     que vale en modo local: ahí corren LM Studio o una API propia.
 //   - Las direcciones se revisan al conectar, así que un nombre que cambia de dirección no se cuela.
@@ -71,18 +72,58 @@ func (o Outbound) allowed(ip net.IP) bool {
 	if o.AllowLoopback && ip.IsLoopback() {
 		return true
 	}
+	if v4 := embedded(ip); v4 != nil {
+		return o.allowed(v4)
+	}
+	if inNets(metadataNets, ip) {
+		return false
+	}
 	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
 		return false
 	}
-	if ip.IsPrivate() || isCGNAT(ip) {
+	if ip.IsPrivate() || inNets(sharedNets, ip) {
 		return o.AllowLocal
 	}
 	return true
 }
 
-func isCGNAT(ip net.IP) bool {
-	v4 := ip.To4()
-	return v4 != nil && v4[0] == 100 && v4[1]&0xc0 == 64
+var (
+	// metadataNets nunca se llaman: metadatos de nubes que no usan 169.254.169.254 (Oracle, Azure, Alibaba y
+	// AWS por IPv6) y rangos que no son de ningún servidor.
+	metadataNets = networks("0.0.0.0/8", "192.0.0.0/24", "168.63.129.16/32", "100.100.100.200/32", "fd00:ec2::254/128", "240.0.0.0/4")
+	// sharedNets son redes internas que no cuenta IsPrivate: CGNAT, pruebas de red y NAT64 propio.
+	sharedNets = networks("100.64.0.0/10", "198.18.0.0/15", "64:ff9b:1::/48")
+	nat64      = networks("64:ff9b::/96")
+	sixToFour  = networks("2002::/16")
+)
+
+func networks(cidrs ...string) []*net.IPNet {
+	out := make([]*net.IPNet, len(cidrs))
+	for i, cidr := range cidrs {
+		_, n, err := net.ParseCIDR(cidr)
+		if err != nil {
+			panic(err)
+		}
+		out[i] = n
+	}
+	return out
+}
+
+func inNets(nets []*net.IPNet, ip net.IP) bool {
+	return slices.ContainsFunc(nets, func(n *net.IPNet) bool { return n.Contains(ip) })
+}
+
+// embedded devuelve la dirección IPv4 a la que lleva una IPv6 de NAT64 o 6to4, o nil.
+func embedded(ip net.IP) net.IP {
+	switch v6 := ip.To16(); {
+	case ip.To4() != nil || v6 == nil:
+		return nil
+	case inNets(nat64, ip):
+		return net.IPv4(v6[12], v6[13], v6[14], v6[15])
+	case inNets(sixToFour, ip):
+		return net.IPv4(v6[2], v6[3], v6[4], v6[5])
+	}
+	return nil
 }
 
 // Client devuelve un cliente HTTP que aplica las reglas.
@@ -102,11 +143,11 @@ func (o Outbound) Client() *http.Client {
 		},
 	}
 	transport := &http.Transport{
-		Proxy:                 nil,
-		DialContext:           dialer.DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          20,
-		IdleConnTimeout:       60 * time.Second,
+		Proxy:             nil,
+		DialContext:       dialer.DialContext,
+		ForceAttemptHTTP2: true,
+		// El cliente se arma para cada pedido: sin esto, su conexión quedaría abierta sin que nadie la use.
+		DisableKeepAlives:     true,
 		TLSHandshakeTimeout:   5 * time.Second,
 		ResponseHeaderTimeout: o.timeout(),
 	}

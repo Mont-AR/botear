@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -45,6 +47,18 @@ type apiResponse struct {
 	ErrorCode   int             `json:"error_code"`
 }
 
+// maxAnswerBytes alcanza para 100 mensajes de 4096 caracteres con todo el texto escapado.
+const maxAnswerBytes = 8 << 20
+
+var errTooLarge = &APIError{Description: "Telegram sent a response that is too large."}
+
+// repeatable dice si se puede repetir un pedido que falló por la red. Un envío, solo si no se llegó a
+// conectar: si no, Telegram pudo recibirlo y el contacto lo vería dos veces.
+func repeatable(method string, err error) bool {
+	var op *net.OpError
+	return method != "sendMessage" || errors.As(err, &op) && op.Op == "dial"
+}
+
 func (c *Client) call(ctx context.Context, token, method string, payload any, result any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -59,12 +73,15 @@ func (c *Client) call(ctx context.Context, token, method string, payload any, re
 	res, err := c.HTTP.Do(req)
 	if err != nil {
 		// El error de red también incluye la URL: se reemplaza por uno genérico.
-		return &APIError{Description: "Could not reach Telegram.", Retryable: true}
+		return &APIError{Description: "Could not reach Telegram.", Retryable: repeatable(method, err)}
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxAnswerBytes+1))
 	if err != nil {
-		return &APIError{Status: res.StatusCode, Description: "Could not read Telegram's response.", Retryable: true}
+		return &APIError{Status: res.StatusCode, Description: "Could not read Telegram's response.", Retryable: repeatable(method, err)}
+	}
+	if len(raw) > maxAnswerBytes {
+		return errTooLarge
 	}
 	var out apiResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -119,14 +136,20 @@ func (c *Client) DeleteWebhook(ctx context.Context, token string) error {
 
 // GetUpdates lee los mensajes pendientes desde offset. Sirve cuando Botear no tiene una URL pública.
 func (c *Client) GetUpdates(ctx context.Context, token string, offset int64) ([]json.RawMessage, error) {
-	var updates []json.RawMessage
-	err := c.call(ctx, token, "getUpdates", map[string]any{
-		"offset":          offset,
-		"timeout":         0,
-		"limit":           100,
-		"allowed_updates": []string{"message"},
-	}, &updates)
-	return updates, err
+	for limit := 100; ; limit /= 2 {
+		var updates []json.RawMessage
+		err := c.call(ctx, token, "getUpdates", map[string]any{
+			"offset":          offset,
+			"timeout":         0,
+			"limit":           limit,
+			"allowed_updates": []string{"message"},
+		}, &updates)
+		// De a menos, para que un lote enorme no frene al bot.
+		if err == errTooLarge && limit > 1 {
+			continue
+		}
+		return updates, err
+	}
 }
 
 type keyboardButton struct {

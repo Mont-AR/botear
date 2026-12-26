@@ -83,6 +83,12 @@ function find<T>(item: T | undefined, what: string): T {
 }
 
 const getBot = (id: string) => find(db.bots.find((bot) => bot.id === id), 'the bot');
+function requireReadyFlow(flowId: string): void {
+  if (validateFlow(getFlow(flowId).definition).length > 0) {
+    throw new ApiError('invalid', 'This flow has issues to fix. Open it in the editor before using it in a bot.');
+  }
+}
+
 const getFlow = (id: string) => find(db.flows.find((flow) => flow.id === id), 'the flow');
 const getConversation = (id: string) =>
   find(db.conversations.find((conversation) => conversation.id === id), 'the conversation');
@@ -674,6 +680,7 @@ export const backend = {
     requirePermission(userId, 'bots.create');
     if (!input.name.trim()) throw new ApiError('invalid', 'The bot needs a name.');
     if (getFlow(input.flowId).isExample) throw new ApiError('invalid', 'Choose one of your flows.');
+    requireReadyFlow(input.flowId);
     if (!SERVICES[input.service]) throw new ApiError('invalid', 'Choose a service.');
     const bot: Bot = {
       id: newId('b'),
@@ -693,6 +700,7 @@ export const backend = {
     requirePermission(userId, 'bots.edit');
     if (!changes.name.trim()) throw new ApiError('invalid', 'The bot needs a name.');
     if (getFlow(changes.flowId).isExample) throw new ApiError('invalid', 'Choose one of your flows.');
+    if (changes.flowId !== bot.flowId) requireReadyFlow(changes.flowId);
     bot.name = changes.name.trim();
     bot.flowId = changes.flowId;
     persist();

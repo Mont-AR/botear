@@ -96,21 +96,23 @@ func ApplyAPIResponse(n Node, response any) (*string, map[string]any) {
 	return n.OnEmpty, value
 }
 
+// matchOption busca la opción que eligió el contacto: primero por su texto, que es lo que manda un botón, y
+// después por su número en la lista.
 func matchOption(n Node, input string) *Option {
 	text := strings.ToLower(trimSpace(input))
-	if text != "" && strings.Trim(text, "0123456789") == "" {
-		i, err := strconv.Atoi(text)
-		if err != nil || i < 1 || i > len(n.Options) {
-			return nil
-		}
-		return &n.Options[i-1]
-	}
 	for i := range n.Options {
 		if strings.ToLower(trimSpace(n.Options[i].Label)) == text {
 			return &n.Options[i]
 		}
 	}
-	return nil
+	if text == "" || strings.Trim(text, "0123456789") != "" {
+		return nil
+	}
+	i, err := strconv.Atoi(text)
+	if err != nil || i < 1 || i > len(n.Options) {
+		return nil
+	}
+	return &n.Options[i-1]
 }
 
 func copyVars(v map[string]any) map[string]any {
@@ -173,7 +175,7 @@ func Step(ctx context.Context, def Definition, state State, input string, caller
 				var value map[string]any
 				next, value = ApplyAPIResponse(n, response)
 				if value != nil {
-					variables[n.SaveAs] = value
+					variables[n.SaveAs] = limitValue(def, n.SaveAs, value)
 				}
 			}
 			trace = append(trace, req.Method+" "+req.Path+" → "+note)

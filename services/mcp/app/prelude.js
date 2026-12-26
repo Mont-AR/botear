@@ -314,27 +314,34 @@
       if (!added.length || !added.every((e) => isRecord(e) && typeof e.method === 'string' && typeof e.path === 'string')) {
         throw new BotearError('Pass the endpoints as [{ method, path, description?, responseExample? }].', 400, 'invalid');
       }
-      const current = request('apiConnections.list').connections.find((c) => c.id === connectionId);
-      if (!current) throw new BotearError('API connection not found.', 404, 'not_found');
-      // El servicio guarda la lista entera: los que ya estaban van tal como llegaron.
-      const all = (current.endpoints || []).slice();
-      for (const e of added) {
-        const method = e.method.trim().toUpperCase();
-        const path = e.path.trim();
-        const label = `${method} ${path}`;
-        if (all.some((item) => item.method === method && item.path === path)) {
-          throw new BotearError(`This connection already has ${label}. Nothing was saved.`, 409, 'conflict');
+      for (let left = 2; ; left--) {
+        const current = request('apiConnections.list').connections.find((c) => c.id === connectionId);
+        if (!current) throw new BotearError('API connection not found.', 404, 'not_found');
+        // El servicio guarda la lista entera: los que ya estaban van tal como llegaron.
+        const all = (current.endpoints || []).slice();
+        for (const e of added) {
+          const method = e.method.trim().toUpperCase();
+          const path = e.path.trim();
+          const label = `${method} ${path}`;
+          if (all.some((item) => item.method === method && item.path === path)) {
+            throw new BotearError(`This connection already has ${label}. Nothing was saved.`, 409, 'conflict');
+          }
+          all.push({
+            method,
+            path,
+            description: e.description === undefined || e.description === null ? '' : String(e.description),
+            source: 'manual',
+            addedBy: 'MCP',
+            response: inferResponse(e.responseExample, label),
+          });
         }
-        all.push({
-          method,
-          path,
-          description: e.description === undefined || e.description === null ? '' : String(e.description),
-          source: 'manual',
-          addedBy: 'MCP',
-          response: inferResponse(e.responseExample, label),
-        });
+        try {
+          return cleanApi(request('apiConnections.endpoints', connectionId, { endpoints: all, version: current.endpointsVersion }));
+        } catch (error) {
+          // Alguien cambió la lista mientras tanto: se vuelve a leer y se agregan a la nueva.
+          if (error.status !== 409 || left === 0) throw error;
+        }
       }
-      return cleanApi(request('apiConnections.endpoints', connectionId, { endpoints: all }));
     },
     ai() {
       return request('aiConnections.list').connections.map((c) => ({ id: c.id, name: c.name, provider: c.provider, model: c.model }));

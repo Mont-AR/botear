@@ -2,6 +2,8 @@ package flow
 
 import (
 	"math"
+	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -18,22 +20,27 @@ const (
 
 func ref(s string) *string { return &s }
 
-func validateAPINode(id string, n Node, add func(string)) {
-	path := n.Path
-	badPath := !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") ||
-		strings.ContainsFunc(path, func(r rune) bool { return unicode.IsSpace(r) || r == '\\' })
-	if !badPath {
-		for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '?' || r == '#' }) {
-			if part == ".." {
-				badPath = true
-			}
-		}
+// validPath sigue las mismas reglas que el servicio integrations: relativa a la conexión y sin salir de ella,
+// tampoco con los puntos o las barras codificados.
+func validPath(path string) bool {
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") ||
+		strings.ContainsFunc(path, func(r rune) bool { return unicode.IsSpace(r) || r == '\\' || r == '#' }) {
+		return false
 	}
+	path, _, _ = strings.Cut(path, "?")
+	decoded, err := url.PathUnescape(path)
+	return err == nil && !slices.Contains(strings.FieldsFunc(decoded, func(r rune) bool { return r == '/' || r == '\\' }), "..")
+}
+
+func validateAPINode(id string, n Node, add func(string)) {
 	if n.ConnectionID == "" {
 		add("Choose an API connection.")
 	}
-	if badPath {
+	if !validPath(n.Path) {
 		add("The path must start with / and stay on the connection’s server.")
+	}
+	if n.Method != "GET" && n.Method != "POST" {
+		add("Choose the method: GET or POST.")
 	}
 	if !namePattern.MatchString(n.SaveAs) {
 		add("The response variable needs a name with letters, numbers, or underscores.")
@@ -54,31 +61,27 @@ func validateAPINode(id string, n Node, add func(string)) {
 }
 
 // apiChain es el largo de la cadena más larga de llamadas seguidas desde un paso; infinito si hay un ciclo.
-func apiChain(def Definition, id string, seen map[string]bool) int {
+// known guarda lo ya calculado, para mirar cada paso una sola vez. Mientras se calcula un paso vale
+// infinito: si se vuelve a él, hay un ciclo.
+func apiChain(def Definition, id string, known map[string]int) int {
 	n, ok := def.Nodes[id]
 	if !ok || !n.IsAPI() {
 		return 0
 	}
-	if seen[id] {
-		return math.MaxInt
+	if length, ok := known[id]; ok {
+		return length
 	}
-	path := map[string]bool{id: true}
-	for k := range seen {
-		path[k] = true
-	}
+	known[id] = math.MaxInt
 	longest := 0
 	for _, p := range Ports(n) {
-		if p.Next == nil {
-			continue
-		}
-		if l := apiChain(def, *p.Next, path); l > longest {
-			longest = l
+		if p.Next != nil {
+			longest = max(longest, apiChain(def, *p.Next, known))
 		}
 	}
-	if longest == math.MaxInt {
-		return math.MaxInt
+	if longest < math.MaxInt {
+		known[id] = longest + 1
 	}
-	return 1 + longest
+	return known[id]
 }
 
 func exists(def Definition, next *string) bool {
@@ -122,6 +125,7 @@ func Validate(def Definition) []Issue {
 		}
 	}
 
+	chains := map[string]int{}
 	saved := map[string]bool{}
 	ids := make([]string, 0, len(def.Nodes))
 	for id, n := range def.Nodes {
@@ -137,6 +141,9 @@ func Validate(def Definition) []Issue {
 		n := def.Nodes[id]
 		add := func(message string) { issues = append(issues, Issue{NodeID: ref(id), Message: message}) }
 		var texts []string
+		if n.Kind != "" && n.Kind != "message" && !n.IsAPI() && !n.IsAI() && !n.IsGoto() {
+			add("This step has an unknown type.")
+		}
 		if n.IsAPI() {
 			validateAPINode(id, n, add)
 			for _, p := range Ports(n) {
@@ -144,7 +151,7 @@ func Validate(def Definition) []Issue {
 					add("“" + p.Label + "” has no next step.")
 				}
 			}
-			if apiChain(def, id, map[string]bool{}) > MaxAPIChain {
+			if apiChain(def, id, chains) > MaxAPIChain {
 				add("Send a message at least every " + itoa(MaxAPIChain) + " API calls.")
 			}
 			texts = []string{n.Path, n.Body}

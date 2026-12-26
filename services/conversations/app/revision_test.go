@@ -173,7 +173,7 @@ func TestDevolverPideEditar(t *testing.T) {
 	}
 }
 
-// Un reintento que llega mientras se atiende el mismo mensaje no espera ni lo atiende dos veces.
+// Un reintento que llega mientras se atiende el mismo mensaje se descarta: ya está guardado.
 func TestReintentoMientrasResponde(t *testing.T) {
 	h := newHarness(t, "webhook")
 	h.conn.queue = []Event{event("1", "5", "hola")}
@@ -189,7 +189,7 @@ func TestReintentoMientrasResponde(t *testing.T) {
 	first := make(chan int)
 	go func() { first <- post() }()
 	<-started
-	if code := post(); code != 503 {
+	if code := post(); code != 200 {
 		t.Errorf("reintento a la vez: %d", code)
 	}
 	close(release)

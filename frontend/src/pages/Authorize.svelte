@@ -22,8 +22,11 @@
 
   const orgOptions = $derived(organizations.map((org) => ({ value: org.id, label: org.name })));
 
-  const message = (failure: unknown) =>
-    failure instanceof ApiError ? failure.message : 'Something went wrong. Please try again.';
+  /** Si la sesión venció, pide entrar otra vez; al volver, el pedido sigue en la dirección. */
+  function message(failure: unknown): string {
+    if (failure instanceof ApiError && failure.code === 'unauthorized') store.leave();
+    return failure instanceof ApiError ? failure.message : 'Something went wrong. Please try again.';
+  }
 
   onMount(async () => {
     if (!request) return;
@@ -77,7 +80,7 @@
       {/if}
       <div class="notice"><p>
         After you decide, you go back to <strong>{info.redirectHost}</strong>. Approve only if you started this connection. You
-        can disconnect it any time in MCP access.
+        can disconnect it any time in MCP access{edition.organizations ? ' of that organization' : ''}.
       </p></div>
       <p class="hint">Signed in as {store.data.user.email}.</p>
       {#if error}<p class="notice warn" role="alert">{error}</p>{/if}

@@ -55,10 +55,16 @@ func family(model string) string {
 }
 
 // alwaysThinks dice si el modelo de Claude no permite apagar el pensamiento. La Models API no lo
-// informa, así que se sigue lo que publica Anthropic: Fable, Mythos y Opus 5.5 siempre piensan.
+// informa, así que se sigue lo que publica Anthropic: Fable, Mythos, Opus 5.5 y 5.6 y Sonnet 5.6
+// siempre piensan.
 func alwaysThinks(model string) bool {
 	model = family(model)
-	return strings.HasPrefix(model, "claude-fable-") || strings.HasPrefix(model, "claude-mythos-") || strings.HasPrefix(model, "claude-opus-5-5")
+	for _, prefix := range []string{"claude-fable-", "claude-mythos-", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6"} {
+		if strings.HasPrefix(model, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // thinksByDefault dice si el modelo de Claude piensa cuando no se le dice nada: desde la familia 5

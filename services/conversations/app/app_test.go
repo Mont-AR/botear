@@ -128,6 +128,7 @@ func (f *fakeConnector) server(t *testing.T) *httptest.Server {
 }
 
 type fakeDeps struct {
+	mu        sync.Mutex
 	bots      map[string]RuntimeBot
 	flows     map[string]bool
 	members   map[string]svc.Identity
@@ -151,6 +152,8 @@ func (d *fakeDeps) Member(_ context.Context, org, user string) (svc.Identity, er
 }
 
 func (d *fakeDeps) Bot(_ context.Context, id string) (RuntimeBot, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	b, ok := d.bots[id]
 	if !ok {
 		return b, &svc.CallError{Status: 404, Code: svc.CodeNotFound}
@@ -159,6 +162,8 @@ func (d *fakeDeps) Bot(_ context.Context, id string) (RuntimeBot, error) {
 }
 
 func (d *fakeDeps) PollingBots(context.Context) ([]RuntimeBot, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	out := []RuntimeBot{}
 	for _, b := range d.bots {
 		if b.Mode == "polling" && b.Connected {
@@ -326,12 +331,12 @@ func TestReintentoSiFallaElMotor(t *testing.T) {
 	}
 	var n int
 	_ = h.app.DB.QueryRow(context.Background(), `SELECT count(*) FROM messages`).Scan(&n)
-	if n != 0 {
-		t.Fatalf("guardó el mensaje sin responder: %d", n)
+	if n != 1 || len(h.conn.sent) != 0 {
+		t.Fatalf("tiene que quedar guardado y pendiente: %d, %+v", n, h.conn.sent)
 	}
 	h.app.Engine = svc.NewClient(fakeEngine(t).URL, "x")
 	h.app.PollOnce(context.Background())
-	if h.conn.cursors[1] != "" || len(h.conn.sent) != 1 {
+	if h.conn.cursors[1] == "" || len(h.conn.sent) != 1 {
 		t.Fatalf("no reintentó: %v %+v", h.conn.cursors, h.conn.sent)
 	}
 }

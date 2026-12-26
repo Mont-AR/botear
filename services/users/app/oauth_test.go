@@ -190,13 +190,16 @@ func TestOAuthDelMCP(t *testing.T) {
 	if tm.resolveToken(access) != 401 || tm.resolveToken(renewed["access_token"].(string)) != 200 {
 		t.Error("renovar no cambió el token de acceso")
 	}
-	// Si la respuesta se perdió y la app reintenta enseguida con el anterior, recibe tokens nuevos.
+	// Si la respuesta se perdió y la app reintenta enseguida con el anterior, recibe los mismos tokens.
 	status, retried := renew(refresh, client)
-	if status != 200 || tm.resolveToken(retried["access_token"].(string)) != 200 {
+	if status != 200 || retried["access_token"] != renewed["access_token"] || retried["refresh_token"] != renewed["refresh_token"] {
 		t.Fatalf("reintento dentro de la gracia: %d %v", status, retried)
 	}
-	// Pasado ese rato, que vuelva a llegar el anterior corta la conexión.
-	if _, err := tm.app.DB.Exec(context.Background(), `UPDATE oauth_grants SET rotated_at = now() - interval '2 minutes'`); err != nil {
+	// Pasado ese rato, que vuelva a llegar uno ya usado corta la conexión, aunque haya rotado más veces.
+	if status, retried = renew(retried["refresh_token"].(string), client); status != 200 {
+		t.Fatalf("segunda renovación: %d", status)
+	}
+	if _, err := tm.app.DB.Exec(context.Background(), `UPDATE oauth_used_refresh_tokens SET used_at = now() - interval '2 minutes'`); err != nil {
 		t.Fatal(err)
 	}
 	if status, _ := renew(refresh, client); status != 400 {

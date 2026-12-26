@@ -2,15 +2,22 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/Mont-AR/botear/services/engine/flow"
 )
 
-// MaxBodyBytes es el tamaño máximo de un pedido.
-const MaxBodyBytes = 1 << 20
+const (
+	// MaxBodyBytes es el tamaño máximo de un pedido: un flujo de hasta 1 MB y lo que guardó la conversación.
+	MaxBodyBytes = 8 << 20
+	// StepTimeout es lo máximo que tarda un paso con todas sus llamadas. Es menos de lo que espera
+	// conversations: al vencer, el flujo sigue por la salida de error y el contacto recibe una respuesta.
+	StepTimeout = 75 * time.Second
+)
 
 type validateRequest struct {
 	Flow flow.Definition `json:"flow"`
@@ -85,17 +92,21 @@ func New(remote *Remote) http.Handler {
 			writeError(w, http.StatusUnprocessableEntity, "unsupported_version", "This flow uses an unsupported format version.")
 			return
 		}
-		writeJSON(w, http.StatusOK, flow.Step(r.Context(), req.Flow, req.State, req.Input, caller, assistant))
+		ctx, cancel := context.WithTimeout(r.Context(), StepTimeout)
+		defer cancel()
+		writeJSON(w, http.StatusOK, flow.Step(ctx, req.Flow, req.State, req.Input, caller, assistant))
 	})
 	return mux
 }
 
 func decode(w http.ResponseWriter, r *http.Request, into any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
-	if err := json.NewDecoder(r.Body).Decode(into); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber() // un id largo no entra en un float64
+	if err := dec.Decode(into); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "The request is over 1 MB.")
+			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "The request is over 8 MB.")
 		} else {
 			writeError(w, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON.")
 		}

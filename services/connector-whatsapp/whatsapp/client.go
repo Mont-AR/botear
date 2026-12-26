@@ -8,7 +8,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -103,6 +105,13 @@ func apiError(status int, raw []byte, cred Credentials) *APIError {
 	return &APIError{Code: e.Code, Description: desc, Retryable: retryable[e.Code] || status == http.StatusTooManyRequests || status >= 500}
 }
 
+// repeatable dice si se puede repetir un pedido que falló por la red. Un POST, solo si no se llegó a
+// conectar: si no, Meta pudo recibirlo y el contacto vería el mensaje dos veces.
+func repeatable(method string, err error) bool {
+	var op *net.OpError
+	return method == http.MethodGet || errors.As(err, &op) && op.Op == "dial"
+}
+
 func (c *Client) call(ctx context.Context, cred Credentials, method, path string, query url.Values, payload, result any) error {
 	if query == nil {
 		query = url.Values{}
@@ -132,12 +141,12 @@ func (c *Client) call(ctx context.Context, cred Credentials, method, path string
 	res, err := c.HTTP.Do(req)
 	if err != nil {
 		// El error de red trae la URL: se reemplaza por uno genérico.
-		return &APIError{Description: "Could not reach Meta.", Retryable: true}
+		return &APIError{Description: "Could not reach Meta.", Retryable: repeatable(method, err)}
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return &APIError{Description: "Could not read Meta's response.", Retryable: true}
+		return &APIError{Description: "Could not read Meta's response.", Retryable: repeatable(method, err)}
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return apiError(res.StatusCode, raw, cred)

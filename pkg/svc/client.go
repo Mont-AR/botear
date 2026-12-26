@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"time"
 )
@@ -31,6 +33,8 @@ type CallError struct {
 	Message string
 	// Retryable: el conector avisa que la falla es pasajera, o el servicio no contestó.
 	Retryable bool
+	// NotSent: no se pudo ni conectar, así que el servicio no recibió el pedido.
+	NotSent bool
 }
 
 func (e *CallError) Error() string {
@@ -86,7 +90,9 @@ func (c *Client) Do(ctx context.Context, method, path string, id *Identity, body
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		return &CallError{Status: http.StatusBadGateway, Code: CodeUnavailable, Message: "A Botear service is not available.", Retryable: true}
+		var op *net.OpError
+		return &CallError{Status: http.StatusBadGateway, Code: CodeUnavailable, Message: "A Botear service is not available.", Retryable: true,
+			NotSent: errors.As(err, &op) && op.Op == "dial"}
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, MaxAnswerBytes+1))

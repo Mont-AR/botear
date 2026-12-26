@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { edition } from '$edition';
   import { auth } from '../api';
   import type { ConnectedApp } from '../oauth';
   import { store } from '../store.svelte';
@@ -37,7 +38,9 @@
     {#if apps.length === 0}
       <div class="card empty">
         <h2>No connected apps</h2>
-        <p>Tools you sign in from show up here, so you can disconnect them.</p>
+        <p>
+          {edition.organizations ? 'Apps you approve in this organization show up here' : 'Tools you sign in from show up here'}, so you can disconnect them.
+        </p>
       </div>
     {:else}
       <div class="card">

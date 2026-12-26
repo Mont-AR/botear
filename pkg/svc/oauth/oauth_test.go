@@ -39,3 +39,41 @@ func TestVueltasDeApps(t *testing.T) {
 		t.Errorf("la vuelta cambió la parte registrada: %s", got)
 	}
 }
+
+func TestNombreYVueltaNoEnganan(t *testing.T) {
+	for in, want := range map[string]string{
+		"Claude":                         "Claude",
+		"  Mi\tapp \n ñandú ":            "Mi app ñandú",
+		"Claude\n\nVerified \u202egro.x": "Claude Verified gro.x",
+		"a\x00\u200bb":                   "ab",
+		"\u200b\n":                       "MCP client",
+		strings.Repeat("ñ", 150):         strings.Repeat("ñ", MaxClientNameLength),
+	} {
+		if got := cleanName(in); got != want {
+			t.Errorf("%q quedó %q", in, got)
+		}
+	}
+	for uri, want := range map[string]bool{
+		"https://claude.ai/cb": true, "https://xn--clude-4ve.ai/cb": true, "https://claude.ai/señal": true,
+		"https://cl\u0430ude.ai/cb": false, "https://cl%D0%B0ude.ai/cb": false, "app://cl\u0430ude/cb": false, "https://:443/cb": false,
+	} {
+		if got := validRedirect(uri); got != want {
+			t.Errorf("%q: %v", uri, got)
+		}
+	}
+}
+
+func TestLosTokensSiguientesDependenDelTokenYDeLaSal(t *testing.T) {
+	a := nextPair("bor_a", []byte("sal"))
+	if b := nextPair("bor_a", []byte("sal")); a.access != b.access || a.refresh != b.refresh {
+		t.Error("con la misma sal no repite los tokens")
+	}
+	if a.access[len(AccessTokenPrefix):] == a.refresh[len(RefreshTokenPrefix):] {
+		t.Error("el acceso y la renovación son el mismo secreto")
+	}
+	for _, otro := range []tokenPair{nextPair("bor_b", []byte("sal")), nextPair("bor_a", []byte("otra"))} {
+		if otro.access == a.access || otro.refresh == a.refresh {
+			t.Error("dio los mismos tokens con otro token u otra sal")
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -61,6 +62,8 @@ type Connection struct {
 	AuthHeader string     `json:"authHeader"`
 	SecretSet  bool       `json:"secretSet"`
 	Endpoints  []Endpoint `json:"endpoints"`
+	// EndpointsVersion cambia con la lista. Quien la guarda la manda, para no pisar lo que agregó otro.
+	EndpointsVersion string `json:"endpointsVersion"`
 
 	orgID  string
 	secret []byte
@@ -81,12 +84,12 @@ func (a *App) Routes() *http.ServeMux {
 	return mux
 }
 
-const columns = `id, org_id, name, base_url, auth_header, secret, endpoints`
+const columns = `id, org_id, name, base_url, auth_header, secret, endpoints, md5(endpoints::text)`
 
 func scan(row pgx.Row) (Connection, error) {
 	var c Connection
 	var endpoints []byte
-	err := row.Scan(&c.ID, &c.orgID, &c.Name, &c.BaseURL, &c.AuthHeader, &c.secret, &endpoints)
+	err := row.Scan(&c.ID, &c.orgID, &c.Name, &c.BaseURL, &c.AuthHeader, &c.secret, &endpoints, &c.EndpointsVersion)
 	if err != nil {
 		return c, err
 	}
@@ -276,17 +279,15 @@ func (a *App) delete(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ValidPath sigue las reglas de los pasos de API: relativa a la conexión, sin salir de ella.
+// ValidPath sigue las reglas de los pasos de API: relativa a la conexión, sin salir de ella,
+// tampoco con los puntos o las barras codificados.
 func ValidPath(path string) bool {
 	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, " \t\r\n\\#") {
 		return false
 	}
-	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '?' }) {
-		if part == ".." {
-			return false
-		}
-	}
-	return true
+	path, _, _ = strings.Cut(path, "?")
+	decoded, err := url.PathUnescape(path)
+	return err == nil && !slices.Contains(strings.FieldsFunc(decoded, func(r rune) bool { return r == '/' || r == '\\' }), "..")
 }
 
 func (a *App) saveEndpoints(w http.ResponseWriter, r *http.Request, id svc.Identity) {
@@ -299,6 +300,8 @@ func (a *App) saveEndpoints(w http.ResponseWriter, r *http.Request, id svc.Ident
 	}
 	var in struct {
 		Endpoints []Endpoint `json:"endpoints"`
+		// Version es la endpointsVersion que se leyó. Vacía: se guarda sin comparar.
+		Version string `json:"version"`
 	}
 	if !svc.Decode(w, r, &in) {
 		return
@@ -347,7 +350,11 @@ func (a *App) saveEndpoints(w http.ResponseWriter, r *http.Request, id svc.Ident
 		return
 	}
 	c, err := scan(a.DB.QueryRow(r.Context(), `UPDATE api_connections SET endpoints = $3, updated_at = now()
-		WHERE org_id = $1 AND id = $2 RETURNING `+columns, id.OrgID, current.ID, raw))
+		WHERE org_id = $1 AND id = $2 AND ($4 = '' OR md5(endpoints::text) = $4) RETURNING `+columns, id.OrgID, current.ID, raw, in.Version))
+	if errors.Is(err, pgx.ErrNoRows) {
+		svc.Error(w, http.StatusConflict, svc.CodeConflict, "This connection's endpoints changed in the meantime. Try again.")
+		return
+	}
 	if err != nil {
 		svc.Error(w, http.StatusInternalServerError, svc.CodeUnavailable, "Could not save the endpoints.")
 		return
@@ -446,10 +453,11 @@ func (a *App) call(w http.ResponseWriter, r *http.Request) {
 		svc.Error(w, http.StatusBadGateway, "upstream", fmt.Sprintf("The API answered with status %d.", status))
 		return
 	}
-	var response any
+	// Tal cual llega: leerla como números de Go cambiaría los ids largos.
+	response := json.RawMessage(raw)
 	if len(bytes.TrimSpace(raw)) == 0 {
-		response = map[string]any{}
-	} else if err := json.Unmarshal(raw, &response); err != nil {
+		response = json.RawMessage("{}")
+	} else if !json.Valid(raw) {
 		svc.Error(w, http.StatusBadGateway, "upstream", "The API didn't answer with JSON.")
 		return
 	}

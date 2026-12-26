@@ -19,7 +19,7 @@ func revisionDueno(t *testing.T, h http.Handler) *svc.Identity {
 func TestNombreDeLaOrganizacion(t *testing.T) {
 	h := newApp(t, "local")
 	id := revisionDueno(t, h)
-	for caso, name := range map[string]string{"larguísimo": strings.Repeat("a", 50000), "con NUL": `a\u0000b`} {
+	for caso, name := range map[string]string{"larguísimo": strings.Repeat("a", 50000), "solo NUL": `\u0000`} {
 		if code, _ := do(t, h, "PUT", "/v1/organization", `{"name":"`+name+`","timeZone":"UTC"}`, id); code != 400 {
 			t.Errorf("nombre %s: %d", caso, code)
 		}
