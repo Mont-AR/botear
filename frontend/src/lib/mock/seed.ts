@@ -1,8 +1,10 @@
 import { inferSchema } from '../apiSchema';
+import { NO_TASKS } from '../aiTasks';
 import { extendSeed } from '$edition/demo';
 import { OWNER_ROLE } from '../types';
 import type {
   AiConnection,
+  AiTasks,
   ApiConnection,
   Bot,
   Conversation,
@@ -28,6 +30,7 @@ export interface MockDb {
   messages: Message[];
   apiConnections: ApiConnection[];
   aiConnections: AiConnection[];
+  aiTasks: AiTasks;
   templates: MessageTemplate[];
 }
 
@@ -528,6 +531,7 @@ export function createSeed(now = Date.now()): MockDb {
     conversations,
     messages,
     aiConnections: [],
+    aiTasks: { ...NO_TASKS },
     apiConnections: [
       {
         id: 'api-catalog',

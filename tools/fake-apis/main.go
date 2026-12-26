@@ -344,10 +344,7 @@ func Handler(key string) http.Handler {
 	// OpenCode sirve cada modelo por una de las dos formas, y su catálogo dice cuál.
 	mux.HandleFunc("GET /opencode/v1/models", s.openCodeModels)
 	mux.HandleFunc("POST /opencode/openai/v1/chat/completions", s.openai)
-	mux.HandleFunc("POST /opencode/anthropic/v1/messages", func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set("x-api-key", strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-		s.anthropic(w, r)
-	})
+	mux.HandleFunc("POST /opencode/anthropic/v1/messages", s.anthropic)
 	mux.HandleFunc("GET /test/calls", s.list)
 	return mux
 }

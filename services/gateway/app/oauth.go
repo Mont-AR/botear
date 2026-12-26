@@ -1,16 +1,18 @@
 package app
 
 import (
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/Mont-AR/botear/pkg/svc"
 )
 
-// OAuth del MCP en la nube. El gateway publica los metadatos (RFC 9728 y RFC 8414), manda a la
+// OAuth del MCP. El gateway publica los metadatos (RFC 9728 y RFC 8414), manda a la
 // persona a la pantalla de aprobar y pasa el registro y el endpoint de tokens a users, que guarda
-// todo. Los clientes (ChatGPT, Claude web y otros) llaman desde sus servidores o desde un
-// navegador: estas rutas no usan la cookie, así que aceptan pedidos de cualquier origen.
+// todo. Los clientes (OpenCode, Claude Code, ChatGPT y otros) llaman desde la computadora de la
+// persona, desde sus servidores o desde un navegador: estas rutas no usan la cookie, así que aceptan pedidos de cualquier origen.
 const (
 	oauthScope = "mcp"
 	// maxAuthorizeQuery acota lo que se pasa a la pantalla de aprobar.
@@ -21,14 +23,27 @@ const (
 	TokenBurst, TokenPerMinute       = 300, 300
 )
 
-// oauthOn dice si se ofrece OAuth: solo en la nube y con la dirección pública configurada.
-func (a *App) oauthOn() bool { return a.Mode == "cloud" && a.PublicURL != "" }
+// baseURL es la dirección con la que quien pide ve a esta instalación, y vacía si no se conoce: sin
+// ella no se ofrece OAuth. Las apps comprueban que los metadatos digan la misma dirección que ellas
+// usan. Por eso, en una instalación local, quien entra por esta computadora recibe esa dirección
+// (localhost o 127.0.0.1, con su puerto) aunque haya una pública. Del Host solo se aceptan esas:
+// otro nombre lo puede elegir cualquiera.
+func (a *App) baseURL(r *http.Request) string {
+	if a.Mode != "cloud" && loopbackHost(r.Host) {
+		return "http://" + strings.ToLower(r.Host)
+	}
+	return strings.TrimRight(a.PublicURL, "/")
+}
 
-func (a *App) publicURL() string { return strings.TrimRight(a.PublicURL, "/") }
-
-// resourceMetadataURL es donde el cliente encuentra cómo pedir acceso al MCP.
-func (a *App) resourceMetadataURL() string {
-	return a.publicURL() + "/.well-known/oauth-protected-resource/mcp"
+// loopbackHost dice si un Host es esta misma computadora.
+func loopbackHost(hostport string) bool {
+	u, err := url.Parse("http://" + hostport)
+	if err != nil || u.Host != hostport {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 func (a *App) oauthRoutes(mux *http.ServeMux) {
@@ -45,7 +60,7 @@ func (a *App) oauthRoutes(mux *http.ServeMux) {
 // cors deja que una app llame desde un navegador. Sin cookies ni credenciales: Allow-Origin *.
 func (a *App) cors(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.oauthOn() {
+		if a.baseURL(r) == "" {
 			svc.Error(w, http.StatusNotFound, svc.CodeNotFound, "Not found.")
 			return
 		}
@@ -75,10 +90,11 @@ func (a *App) protectedResource(w http.ResponseWriter, r *http.Request) {
 	if !onlyMethod(w, r, http.MethodGet) {
 		return
 	}
+	base := a.baseURL(r)
 	svc.JSON(w, http.StatusOK, map[string]any{
-		"resource":                 a.publicURL() + "/mcp",
+		"resource":                 base + "/mcp",
 		"resource_name":            "Botear",
-		"authorization_servers":    []string{a.publicURL()},
+		"authorization_servers":    []string{base},
 		"scopes_supported":         []string{oauthScope},
 		"bearer_methods_supported": []string{"header"},
 	})
@@ -88,7 +104,7 @@ func (a *App) authServerMetadata(w http.ResponseWriter, r *http.Request) {
 	if !onlyMethod(w, r, http.MethodGet) {
 		return
 	}
-	base := a.publicURL()
+	base := a.baseURL(r)
 	svc.JSON(w, http.StatusOK, map[string]any{
 		"issuer":                                         base,
 		"authorization_endpoint":                         base + "/oauth/authorize",
@@ -107,7 +123,7 @@ func (a *App) authServerMetadata(w http.ResponseWriter, r *http.Request) {
 // parte del frontend: ahí la persona entra si hace falta, ve qué app pide acceso y a qué sitio
 // vuelve, y elige la organización.
 func (a *App) authorize(w http.ResponseWriter, r *http.Request) {
-	if !a.oauthOn() {
+	if a.baseURL(r) == "" {
 		http.NotFound(w, r)
 		return
 	}

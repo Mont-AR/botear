@@ -198,7 +198,10 @@
                           {/if}
                         </td>
                         <td>
-                          <span class="badge" class:agent={endpoint.source === 'detected'}>{endpoint.source === 'detected' ? 'Detected' : 'Added by you'}</span>
+                          <span class="badge" class:agent={endpoint.source === 'detected' || endpoint.addedBy}>
+                            {endpoint.source === 'detected' ? 'Detected' : endpoint.addedBy ? 'Added by AI' : 'Added by you'}
+                          </span>
+                          {#if endpoint.addedBy}<span class="hint author">{endpoint.addedBy}</span>{/if}
                         </td>
                         <td class="end">
                           {#if store.isOwner}
@@ -334,6 +337,7 @@
 {/if}
 
 <style>
+  .author { display: block; max-width: 10rem; margin-top: 0.2rem; overflow-wrap: anywhere; }
   .intro { margin-bottom: 1rem; }
   .tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface-2); }
   .tabs button { padding: 0.35rem 0.5rem; border: 0; border-radius: 6px; background: none; color: var(--text-2); font: 500 0.82rem var(--body); cursor: pointer; }

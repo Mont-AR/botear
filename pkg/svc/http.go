@@ -29,6 +29,9 @@ const (
 	HeaderRole          = "X-Botear-Role"
 	HeaderAccess        = "X-Botear-Access"
 	HeaderInternalToken = "X-Botear-Internal-Token"
+	// HeaderBaseURL es la dirección con la que quien pide ve a esta instalación. Vacía si no se
+	// conoce: sin ella no hay OAuth.
+	HeaderBaseURL = "X-Botear-Base-URL"
 )
 
 // Env devuelve una variable de entorno o un valor por defecto.

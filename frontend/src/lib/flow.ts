@@ -105,9 +105,9 @@ function normalizeNode(node: FlowNode): FlowNode {
   return { ...node, message: node.message ?? '', options, position };
 }
 
-export const newAiNode = (position: FlowNode['position']): FlowNode => ({
+export const newAiNode = (position: FlowNode['position'], connectionId = ''): FlowNode => ({
   kind: 'ai',
-  connectionId: '',
+  connectionId,
   message: '',
   instructions: '',
   knowledge: '',

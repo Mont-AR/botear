@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/Mont-AR/botear/pkg/svc"
 	"github.com/Mont-AR/botear/services/users/app"
@@ -28,5 +29,13 @@ func main() {
 		os.Exit(1)
 	}
 	a := &app.App{DB: db, Mode: mode}
+	go func() {
+		for {
+			if err := a.OAuth().Cleanup(ctx); err != nil {
+				slog.Warn("limpieza", "error", err)
+			}
+			time.Sleep(time.Hour)
+		}
+	}()
 	svc.Serve("users", ":"+svc.Env("PORT", "8083"), svc.RequireInternalToken(os.Getenv("BOTEAR_INTERNAL_TOKEN"), a.Routes()))
 }

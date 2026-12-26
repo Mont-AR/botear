@@ -286,10 +286,7 @@ func openAIMessages(p Provider, model, system string, messages []ChatMessage) []
 
 // Chat hace un turno del asistente con herramientas.
 func Chat(ctx context.Context, out svc.Outbound, p Provider, baseURL, model, key string, opts Options, maxTokens int, in ChatRequest) (ChatAnswer, error) {
-	p, baseURL, err := route(ctx, out, p, baseURL, model)
-	if err != nil {
-		return ChatAnswer{}, err
-	}
+	p, baseURL = route(ctx, out, p, baseURL, model)
 	var (
 		path string
 		body map[string]any

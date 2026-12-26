@@ -23,15 +23,17 @@
 | `/api/ai-connections/...` | `ai` |
 | `POST` y `GET /webhooks/{botId}` | `conversations` (público; lo valida el conector) |
 | `POST /mcp` | `mcp`, con un token personal o de una app conectada por OAuth como `Authorization: Bearer` |
-| `GET /.well-known/oauth-protected-resource[/mcp]`, `GET /.well-known/oauth-authorization-server` | Nube: metadatos de OAuth (RFC 9728 y RFC 8414), los arma el gateway |
-| `GET /oauth/authorize` | Nube: lleva a la pantalla de aprobar del frontend (`/#/authorize?…`) con los mismos parámetros |
-| `POST /oauth/register`, `POST /oauth/token` | Nube: `users` (registro dinámico y tokens; públicos, sin cookie, con CORS abierto) |
+| `GET /.well-known/oauth-protected-resource[/mcp]`, `GET /.well-known/oauth-authorization-server` | Metadatos de OAuth (RFC 9728 y RFC 8414), los arma el gateway |
+| `GET /oauth/authorize` | Lleva a la pantalla de aprobar del frontend (`/#/authorize?…`) con los mismos parámetros |
+| `POST /oauth/register`, `POST /oauth/token` | `users` (registro dinámico y tokens; públicos, sin cookie, con CORS abierto) |
 | `POST /api/oauth/check`, `/api/oauth/approve`, `/api/oauth/deny` | `users`, con la sesión: la pantalla de aprobar |
 | Todo lo demás | archivos de `STATIC_DIR`, con `index.html` como respaldo |
 
-## OAuth del MCP (nube)
+## OAuth del MCP
 
-Con `BOTEAR_MODE=cloud` y `BOTEAR_PUBLIC_URL`, ChatGPT, Claude web y otras apps se conectan al MCP sin copiar un token: el 401 de `/mcp` trae `resource_metadata` en `WWW-Authenticate`, la app lee los metadatos, se registra sola, manda a la persona a aprobar y usa un token de acceso de una hora que se renueva. El registro tiene su propio límite por IP (ráfaga de 20 y 10 por minuto) y el endpoint de tokens otro más amplio (300 por minuto), porque lo llaman los servidores de cada app por muchas personas. En una instalación local estas rutas responden 404.
+OpenCode, Claude Code, ChatGPT, Claude web y otras apps se conectan al MCP sin copiar un token: el 401 de `/mcp` trae `resource_metadata` en `WWW-Authenticate`, la app lee los metadatos, se registra sola, manda a la persona a aprobar y usa un token de acceso de una hora que se renueva. El registro tiene su propio límite por IP (ráfaga de 20 y 10 por minuto) y el endpoint de tokens otro más amplio (300 por minuto), porque lo llaman los servidores de cada app por muchas personas.
+
+La dirección de los metadatos tiene que ser la que usa la app. En local, un pedido que entra por `localhost` o una dirección de loopback recibe esa misma, con su puerto, aunque haya una pública. Por cualquier otro nombre, y siempre en la nube, vale solo `BOTEAR_PUBLIC_URL`, porque el `Host` lo elige quien pide; sin ella, estas rutas responden 404. El gateway le pasa la dirección a `users` en `X-Botear-Base-URL`.
 
 ## Variables
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Check from '@lucide/svelte/icons/check';
   import ExternalLink from '@lucide/svelte/icons/external-link';
+  import History from '@lucide/svelte/icons/history';
   import KeyRound from '@lucide/svelte/icons/key-round';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import Sparkles from '@lucide/svelte/icons/sparkles';
@@ -14,6 +15,7 @@
   let thread = $state<HTMLDivElement>();
   let keys = $state<Record<number, string>>({});
   let savingKey = $state<number | null>(null);
+  let showChats = $state(false);
 
   const connections = $derived(store.data.aiConnections);
   const onFlow = $derived(router.segments[0] === 'flows' && !!router.segments[1]);
@@ -47,8 +49,18 @@
   });
 
   function send(text = input) {
-    if (assistant.send(text) && text === input) input = '';
+    if (!assistant.send(text)) return;
+    showChats = false;
+    if (text === input) input = '';
   }
+
+  function resume(chatId: string) {
+    assistant.resume(chatId);
+    showChats = false;
+  }
+
+  const when = (at: number) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const connectionName = (id: string) => connections.find((item) => item.id === id)?.name;
 
   function onkeydown(event: KeyboardEvent) {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -90,10 +102,36 @@
         {/each}
       </select>
     {/if}
-    <button class="btn small ghost" disabled={assistant.running || !assistant.started} onclick={() => assistant.reset()}>New chat</button>
+    {#if assistant.chats.length > 0}
+      <button
+        class="btn small ghost icon"
+        aria-label="Previous chats"
+        title="Previous chats"
+        aria-expanded={showChats}
+        disabled={assistant.running}
+        onclick={() => (showChats = !showChats)}><History size={16} /></button>
+    {/if}
+    <button class="btn small ghost" disabled={assistant.running || !assistant.started} onclick={() => { assistant.reset(); showChats = false; }}>New chat</button>
     <button class="btn small ghost icon" aria-label="Hide the assistant" title="Hide. I keep working." onclick={() => assistant.toggle()}><X size={16} /></button>
   </header>
 
+  {#if showChats && !assistant.running && assistant.chats.length > 0}
+    <div class="thread">
+      <h3>Previous chats</h3>
+      <ul class="chats">
+        {#each assistant.chats as chat (chat.id)}
+          <li>
+            <button onclick={() => resume(chat.id)}>
+              <span class="title">{chat.title}</span>
+              <span class="hint">{when(chat.at)}{#if connectionName(chat.connectionId)}{' · '}{connectionName(chat.connectionId)}{/if}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+      <p class="hint">Kept in this tab until you close it or sign out.</p>
+      <button class="btn small back" onclick={() => (showChats = false)}>Back to the chat</button>
+    </div>
+  {:else}
   <div class="thread" bind:this={thread} aria-live="polite">
     {#if !assistant.started}
       <p class="bubble from-assistant">{greeting}</p>
@@ -153,6 +191,7 @@
       <p class="working"><LoaderCircle size={14} class="spin" />Working…</p>
     {/if}
   </div>
+  {/if}
 
   <form class="compose" onsubmit={(event) => { event.preventDefault(); send(); }}>
     {#if assistant.tooLong}
@@ -192,6 +231,12 @@
   .bubble { margin: 0; padding: 0.55rem 0.75rem; border-radius: 10px; font-size: 0.875rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 92%; }
   .from-assistant { background: var(--surface-2); align-self: flex-start; }
   .from-user { background: var(--bubble-out); align-self: flex-end; }
+  h3 { margin: 0; font-size: 0.85rem; font-weight: 600; }
+  .chats { display: grid; gap: 0.35rem; margin: 0; padding: 0; list-style: none; }
+  .chats button { display: grid; gap: 0.15rem; width: 100%; padding: 0.55rem 0.7rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .chats button:hover { background: var(--surface-2); }
+  .chats .title { font-size: 0.875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .back { align-self: flex-start; }
   .suggestions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
   .step { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.78rem; color: var(--text-2); }
   .step :global(svg) { flex: none; color: var(--accent-text); }

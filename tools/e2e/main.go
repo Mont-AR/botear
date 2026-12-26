@@ -292,6 +292,7 @@ func crear() {
 	asistente(aiID)
 	importarFlujo(flowID)
 	mcpModoCodigo(flowID)
+	oauthLocal()
 	volverAlInicio()
 	guardadoConVersion()
 }
@@ -426,7 +427,7 @@ func mcpLlamar(token string, msg map[string]any) (int, map[string]any) {
 // mcpModoCodigo usa Botear desde un harness: crea un token, se conecta por MCP y con código
 // lista, exporta, importa y prueba un flujo.
 func mcpModoCodigo(flowID string) {
-	criterio("MCP en modo código: con un token, el harness lista, exporta, importa y prueba flujos", func() error {
+	criterio("MCP en modo código: con un token, el harness lista, exporta, importa y prueba flujos y agrega un endpoint a una API", func() error {
 		r := api("POST", "/me/tokens", map[string]any{"name": "e2e", "expiresInDays": 1})
 		if err := expect(r, 201, "POST /api/me/tokens"); err != nil {
 			return err
@@ -459,6 +460,8 @@ func mcpModoCodigo(flowID string) {
 			const file = botear.flows.export(%q);
 			const copy = botear.flows.import(file, { name: 'Desde MCP' });
 			const test = botear.flows.chat(copy.flow.id, []);
+			const api = botear.connections.api().find(c => c.name === 'Stock');
+			botear.connections.addEndpoints(api.id, [{ method: 'GET', path: '/desde-mcp', responseExample: { ok: true } }]);
 			return { names: botear.flows.list().map(f => f.name), copy: copy.flow.id, greeting: test.transcript[0].text };
 		`, flowID)
 		_, out = mcpLlamar(created.Value, map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call",
@@ -476,6 +479,24 @@ func mcpModoCodigo(flowID string) {
 		}
 		if err := json.Unmarshal([]byte(text), &got); err != nil || got.Copy == "" || !strings.HasPrefix(got.Greeting, saludo) || !strings.Contains(strings.Join(got.Names, "|"), "Desde MCP") {
 			return fmt.Errorf("execute devolvió %s", text)
+		}
+		var apis struct {
+			Connections []struct {
+				Name      string
+				Endpoints []struct{ ID, Path string }
+			}
+		}
+		api("GET", "/api-connections", nil).json(&apis)
+		paths := ""
+		for _, c := range apis.Connections {
+			for _, e := range c.Endpoints {
+				if c.Name == "Stock" && e.ID != "" {
+					paths += e.Path + " "
+				}
+			}
+		}
+		if paths != "/stock /desde-mcp " {
+			return fmt.Errorf("endpoints después de agregar uno por MCP: %q", paths)
 		}
 		if err := expect(api("DELETE", "/me/tokens/"+created.Token.ID, nil), 204, "DELETE /api/me/tokens/:id"); err != nil {
 			return err
@@ -598,6 +619,9 @@ func conectarIA() (claudeID string) {
 			if t.Reply != "Connection OK." {
 				return fmt.Errorf("%s respondió %q", c.provider, t.Reply)
 			}
+		}
+		if err := expect(api("PUT", "/ai-connections/tasks", map[string]any{"tasks": map[string]string{"assistant": claudeID}}), 200, "elegir la IA del asistente"); err != nil {
+			return err
 		}
 		if strings.Contains(string(api("GET", "/ai-connections", nil).Body), apiKey) {
 			return fmt.Errorf("la lista de conexiones a la IA devuelve la clave")
@@ -935,13 +959,18 @@ func verificar() {
 			}
 			var ia struct {
 				Connections []struct {
+					ID        string
 					Provider  string
 					SecretSet bool
 				}
+				Tasks map[string]string
 			}
 			api("GET", "/ai-connections", nil).json(&ia)
 			if len(ia.Connections) != 7 {
 				return fmt.Errorf("las conexiones a la IA no quedaron guardadas: %+v", ia.Connections)
+			}
+			if ia.Tasks["assistant"] != ia.Connections[0].ID {
+				return fmt.Errorf("la IA del asistente no quedó guardada: %+v", ia.Tasks)
 			}
 			for _, c := range ia.Connections {
 				if !c.SecretSet {

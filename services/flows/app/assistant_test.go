@@ -223,3 +223,23 @@ func TestAsistenteArmaVueltaAlInicio(t *testing.T) {
 		t.Fatalf("vuelta al inicio: %v", g)
 	}
 }
+
+func TestAsistenteUsaLaConexionDeRespuestas(t *testing.T) {
+	h := newHarness(t)
+	h.app.AIConnections = func(context.Context, string) ([]string, error) { return []string{"ai_ok", "ai_responde"}, nil }
+	h.app.Complete = func(_ context.Context, _, conn string, _ AIRequest) (string, error) {
+		if conn != "ai_ok" {
+			t.Fatalf("armó el flujo %s", conn)
+		}
+		return `{"reply":"Listo","name":"X","flow":{"start":"ia","nodes":{"ia":{"kind":"ai","message":"Hola","options":[]}}}}`, nil
+	}
+	in := map[string]any{"connectionId": "ai_ok", "repliesConnectionId": "ai_responde", "messages": user("hola")}
+	var out assistantReply
+	if code := h.do("POST", "/v1/flows/assistant", owner, in, &out); code != 200 || !strings.Contains(string(out.Definition), `"connectionId":"ai_responde"`) {
+		t.Fatalf("respuesta: %d %s", code, out.Definition)
+	}
+	in["repliesConnectionId"] = "ai_nada"
+	if code := h.do("POST", "/v1/flows/assistant", owner, in, nil); code != 404 {
+		t.Fatalf("conexión desconocida: %d", code)
+	}
+}

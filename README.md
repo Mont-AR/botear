@@ -82,8 +82,10 @@ Botear puede usar Claude, ChatGPT, DeepSeek, Gemini, Groq, OpenRouter, OpenCode 
 
 1. En **AI connections**, tocá **Add connection** y elegí el proveedor.
 2. Poné la clave de la API. La URL queda vacía, salvo para LM Studio.
-3. Elegí el modelo de la lista: Botear le pide al proveedor los modelos que ofrece con esa URL y esa clave. Si el proveedor no los lista, escribí el modelo tal como lo muestra (por ejemplo `claude-opus-5-5` o `deepseek-chat`).
+3. Elegí el modelo de la lista: Botear le pide al proveedor los modelos que ofrece con esa URL y esa clave. La lista llega tal como la da el proveedor, así que puede traer modelos que no chatean. Si el proveedor no los lista, escribí el modelo tal como lo muestra (por ejemplo `claude-opus-5-5` o `deepseek-chat`).
 4. Tocá **Test**: el modelo responde una frase corta si la clave y el modelo están bien.
+
+Con dos conexiones o más, en **What each AI does** elegís cuál hace cada tarea: conversar en la barra (**Assistant**), armar flujos (**Build flows**), conectar APIs y crear bots (**Connect APIs and bots**) y responder a los contactos (**Reply to customers**). Lo que no elijas lo hace la del asistente. Si los flujos o las conexiones tienen otra IA, el asistente le pasa ese trabajo y te cuenta qué hizo. La de responder es la que traen los pasos de IA nuevos; los que ya existen no cambian, y en cada paso podés poner otra.
 
 En **Advanced options** podés fijar el máximo de tokens por respuesta (hasta 16.000, pensamiento incluido; vacío, Botear elige según el uso) y, en los modelos que piensan, si piensa y con cuánto esfuerzo. Solo aparece lo que admite el modelo elegido:
 
@@ -92,7 +94,7 @@ En **Advanced options** podés fijar el máximo de tokens por respuesta (hasta 1
 - **Gemini, Groq, OpenRouter y OpenCode:** cada modelo piensa como lo hace por defecto; Botear todavía no lo deja cambiar.
 - **DeepSeek y LM Studio:** no dejan fijar el pensamiento; depende del modelo (por ejemplo, `deepseek-reasoner` piensa y `deepseek-chat` no).
 
-En **OpenCode**, la clave es la de su [consola](https://opencode.ai/console), y se cobra por uso. Se listan los modelos abiertos (GLM, Kimi, DeepSeek, Qwen…) y los de Claude. No aparecen los que Botear no puede usar: GPT, Grok y Gemini, que ahí se sirven por otra API, y los gratis, que solo andan dentro de su app. La suscripción OpenCode Go tampoco sirve: es para agentes de programación.
+En **OpenCode**, la clave es la de su [consola](https://opencode.ai/console), y se cobra por uso. OpenCode avisa que los gratuitos son para usar dentro de su app: si no acepta uno, la prueba muestra su motivo y hay que elegir uno pago.
 
 Si el proveedor rechaza una opción, la prueba muestra su motivo.
 
@@ -141,20 +143,33 @@ Cuando conectás una IA, aparece **Assistant** arriba a la derecha y se abre un 
 
 El asistente no borra nada, no activa ni pausa bots y no ve claves: cuando una API necesita clave, te muestra un campo para escribirla y se guarda directo en Botear. Antes de cambiar un flujo o un bot que está atendiendo contactos, te pide permiso. Usa la conexión de IA que elijas en la barra y solo lo puede usar el dueño.
 
+**New chat** empieza otra charla y guarda la que estaba: con el botón del reloj volvés a cualquiera de las últimas 20. Se guardan en esa pestaña del navegador, hasta que la cerrás o salís de tu cuenta.
+
+Los endpoints que agrega el asistente muestran qué IA los cargó, con la conexión y el modelo.
+
 ## Usar Botear desde tu harness (MCP)
 
-Botear tiene un servidor MCP en modo código: Claude Code, Gemini CLI, Codex, Cursor y otros pueden crear, editar, probar, importar y exportar flujos y manejar bots escribiendo JavaScript contra una API `botear`, en lugar de llamar a una herramienta por cada cosa.
+Botear tiene un servidor MCP en modo código: Claude Code, Gemini CLI, Codex, Cursor y otros pueden crear, editar, probar, importar y exportar flujos, manejar bots y agregar endpoints a tus conexiones a APIs escribiendo JavaScript contra una API `botear`, en lugar de llamar a una herramienta por cada cosa.
 
-1. En **Settings → MCP access**, tocá **Create token**. El token se ve una sola vez: copialo.
-2. En la misma pantalla está cómo conectar cada harness. Por ejemplo, en Claude Code:
+1. Agregá Botear a tu harness. Por ejemplo, en OpenCode:
 
    ```sh
-   claude mcp add --transport http botear http://localhost:8080/mcp --header "Authorization: Bearer <tu token>"
+   opencode mcp add botear --url http://localhost:8080/mcp --global
+   opencode mcp auth botear
    ```
 
+   O en Claude Code, y después `/mcp` adentro para entrar:
+
+   ```sh
+   claude mcp add --transport http botear http://localhost:8080/mcp
+   ```
+
+2. Se abre el navegador (si no, usá el enlace que muestra el harness): entrá con tu cuenta de Botear y tocá **Approve**. No hay ningún token para copiar.
 3. Pedile al harness lo que necesites ("armá un flujo de reservas y probalo"). Primero lee la herramienta `docs` y después corre código con `execute`.
 
-El token actúa como vos: borralo en la misma pantalla si ya no lo usás. El código corre en un sandbox sin red ni archivos, con límites de tiempo, de llamadas y de memoria, y no puede tocar las claves de las conexiones ni el token de Telegram. ChatGPT y Claude en la web necesitan una dirección pública con HTTPS y OAuth, que hoy no tiene Botear local. El detalle está en `contracts/mcp/v1.md`.
+En **Settings → MCP access** está cómo conectar cada harness y la lista de apps conectadas, para desconectar la que ya no uses. Si una herramienta no puede abrir el navegador (un script, un servidor), ahí mismo creás un token personal y lo mandás como `Authorization: Bearer <tu token>`. El token se ve una sola vez.
+
+Una app conectada y un token actúan como vos. El código corre en un sandbox sin red ni archivos, con límites de tiempo, de llamadas y de memoria, y no puede tocar las claves de las conexiones ni el token de Telegram. ChatGPT y Claude en la web necesitan llegar a tu Botear por una dirección pública con HTTPS, puesta en `BOTEAR_PUBLIC_URL`. El detalle está en `contracts/mcp/v1.md`.
 
 ## Prueba de punta a punta
 

@@ -28,6 +28,7 @@ const (
 	MaxEndpoints       = 200
 	MaxEndpointsBytes  = 256 << 10
 	MaxDescription     = 500
+	MaxAddedBy         = 300
 	MaxRequestBodySize = 64 << 10
 )
 
@@ -42,12 +43,14 @@ type App struct {
 
 // Endpoint es un endpoint del catálogo. El frontend infiere la forma de la respuesta.
 type Endpoint struct {
-	ID          string          `json:"id"`
-	Method      string          `json:"method"`
-	Path        string          `json:"path"`
-	Description string          `json:"description"`
-	Source      string          `json:"source"`
-	Response    json.RawMessage `json:"response"`
+	ID          string `json:"id"`
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	Description string `json:"description"`
+	Source      string `json:"source"`
+	// AddedBy es la conexión de IA y el modelo que lo agregaron. Vacío: una persona.
+	AddedBy  string          `json:"addedBy,omitempty"`
+	Response json.RawMessage `json:"response"`
 }
 
 // Connection es una conexión tal como la ve el frontend. El secreto nunca sale.
@@ -322,6 +325,9 @@ func (a *App) saveEndpoints(w http.ResponseWriter, r *http.Request, id svc.Ident
 			return
 		case utf8.RuneCountInString(e.Description) > MaxDescription:
 			svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, fmt.Sprintf("A description can have up to %d characters.", MaxDescription))
+			return
+		case utf8.RuneCountInString(e.AddedBy) > MaxAddedBy:
+			svc.Error(w, http.StatusBadRequest, svc.CodeInvalid, "The name of who added the endpoint is too long.")
 			return
 		case seen[key]:
 			svc.Error(w, http.StatusConflict, svc.CodeConflict, "This connection already has that endpoint.")

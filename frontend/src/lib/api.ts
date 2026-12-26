@@ -4,12 +4,15 @@ import type { DetectResult, OpenApiSource } from './apiEndpoints';
 import type { FlowImport } from './flowFile';
 import { REAL_API } from './config';
 import { backend } from './mock/backend';
+import { ApiError } from './errors';
+import type { AuthorizeInfo, AuthorizeRequest, ConnectedApp } from './oauth';
 import { auth as realAuth, realApi } from './realApi';
 import type {
   AiConnection,
   AiConnectionInput,
   AiModel,
   AiModelsInput,
+  AiTasks,
   ApiConnection,
   ApiEndpoint,
   ApiTestMode,
@@ -116,7 +119,9 @@ const mockApi = {
     connectionId: string,
     messages: FlowAssistantMessage[],
     definition: FlowDefinition | null,
-  ): Promise<FlowAssistantResult> => call(() => backend.flowAssistant(userId, connectionId, messages, definition)),
+    /** La conexión de los pasos de IA nuevos, si no es la que arma el flujo. */
+    repliesConnectionId?: string,
+  ): Promise<FlowAssistantResult> => call(() => backend.flowAssistant(userId, connectionId, messages, definition, repliesConnectionId)),
 
   /** POST /api/ai-connections/:id/chat. Un turno del asistente de la barra lateral, con herramientas. */
   assistantTurn: (
@@ -127,6 +132,8 @@ const mockApi = {
   /** POST /api/ai-connections o PUT /api/ai-connections/:id */
   saveAiConnection: (connectionId: string | null, input: AiConnectionInput): Promise<AiConnection> =>
     call(() => backend.saveAiConnection(userId, connectionId, input)),
+  /** PUT /api/ai-connections/tasks. Qué conexión hace cada tarea. */
+  saveAiTasks: (tasks: AiTasks): Promise<{ tasks: AiTasks }> => call(() => backend.saveAiTasks(userId, tasks)),
   /** DELETE /api/ai-connections/:id */
   deleteAiConnection: (connectionId: string) => call(() => backend.deleteAiConnection(userId, connectionId)),
   /** POST /api/ai-connections/models. Los modelos que ofrece el proveedor con esa URL y esa clave. */
@@ -146,14 +153,14 @@ const mockApi = {
   saveApiEndpoint: (
     connectionId: string,
     endpointId: string | null,
-    input: { method: ApiEndpoint['method']; path: string; description: string; responseExample: string },
+    input: { method: ApiEndpoint['method']; path: string; description: string; responseExample: string; addedBy?: string },
   ) => call(() => backend.saveApiEndpoint(userId, connectionId, endpointId, input)),
   /** DELETE /api/api-connections/:id/endpoints/:endpointId */
   deleteApiEndpoint: (connectionId: string, endpointId: string) =>
     call(() => backend.deleteApiEndpoint(userId, connectionId, endpointId)),
   /** POST /api/api-connections/:id/openapi busca el documento; la lista se guarda con PUT .../endpoints */
-  detectApiEndpoints: (connectionId: string, source: OpenApiSource): Promise<DetectResult> =>
-    call(() => backend.detectApiEndpoints(userId, connectionId, source)),
+  detectApiEndpoints: (connectionId: string, source: OpenApiSource, addedBy?: string): Promise<DetectResult> =>
+    call(() => backend.detectApiEndpoints(userId, connectionId, source, addedBy)),
 
   /** POST /api/bots */
   createBot: (input: { name: string; flowId: string; service: ServiceId }): Promise<Bot> =>
@@ -214,7 +221,11 @@ export interface SetupInput {
   timeZone: string;
 }
 
-/** Cuenta y sesión. En la demo no hay: siempre se entra. */
+const noServer = (): never => {
+  throw new ApiError('invalid', 'Connecting apps needs a Botear server. The demo has none.');
+};
+
+/** Cuenta, sesión y apps conectadas. En la demo no hay: siempre se entra. */
 export const auth = REAL_API
   ? realAuth
   : {
@@ -222,6 +233,11 @@ export const auth = REAL_API
       setup: async (_input: SetupInput) => undefined,
       login: async (_email: string, _password: string) => undefined,
       logout: async () => undefined,
+      checkAuthorization: async (_input: AuthorizeRequest): Promise<AuthorizeInfo> => noServer(),
+      approveAuthorization: async (_input: AuthorizeRequest & { orgId: string }): Promise<{ redirectTo: string }> => noServer(),
+      denyAuthorization: async (_input: AuthorizeRequest): Promise<{ redirectTo: string }> => noServer(),
+      connectedApps: async (): Promise<{ apps: ConnectedApp[]; available: boolean }> => ({ apps: [], available: false }),
+      disconnectApp: async (_appId: string): Promise<void> => noServer(),
     };
 
 /** En el producto real, los problemas los devuelve `POST /api/flows/validate`. */

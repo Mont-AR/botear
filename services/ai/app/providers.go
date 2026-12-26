@@ -146,10 +146,7 @@ func anthropicBody(model string, maxTokens int, system string, messages any, opt
 
 // Complete le pide una respuesta al proveedor.
 func Complete(ctx context.Context, out svc.Outbound, p Provider, baseURL, model, key string, opts Options, in CompleteRequest) (Answer, error) {
-	p, baseURL, err := route(ctx, out, p, baseURL, model)
-	if err != nil {
-		return Answer{}, err
-	}
+	p, baseURL = route(ctx, out, p, baseURL, model)
 	messages := normalize(in.Messages)
 	var (
 		path string
@@ -208,6 +205,12 @@ func send(ctx context.Context, out svc.Outbound, p Provider, baseURL, path, key 
 		return nil, &ProviderError{Message: "The provider didn't answer. Try again."}
 	}
 	if status < 200 || status > 299 {
+		// OpenCode contesta 403 o 429 cuando el modelo o el plan no permiten el pedido, y dice por qué.
+		if p.ID == "opencode" && (status == http.StatusForbidden || status == http.StatusTooManyRequests) {
+			if msg := providerMessage(resp, key); msg != "" {
+				return nil, &ProviderError{Status: status, Message: "OpenCode rejected the request: " + msg}
+			}
+		}
 		return nil, &ProviderError{Status: status, Message: statusMessage(status, resp, key)}
 	}
 	return resp, nil
@@ -223,7 +226,7 @@ func setHeaders(req *http.Request, p Provider, key string) {
 	if key == "" {
 		return
 	}
-	if p.format == "anthropic" && p.ID != "opencode" {
+	if p.format == "anthropic" {
 		req.Header.Set("x-api-key", key)
 	} else {
 		req.Header.Set("Authorization", "Bearer "+key)

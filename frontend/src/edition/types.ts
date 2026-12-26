@@ -32,6 +32,6 @@ export interface Edition {
   pages: EditionPage[];
   /** Quién entró, al pie del menú. Sin él, se muestra el nombre. */
   Account?: Component;
-  /** Las apps conectadas sin token, en MCP access. Avisa con `available` si se pueden conectar así. */
-  McpApps?: Component<{ available: boolean }, object, 'available'>;
+  /** Las organizaciones de la persona, para elegir cuál usa una app que se conecta. Sin él, hay una sola. */
+  organizations?: () => Promise<{ id: string; name: string; current: boolean }[]>;
 }

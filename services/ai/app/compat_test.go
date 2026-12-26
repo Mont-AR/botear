@@ -16,22 +16,23 @@ func ids(models []Model) string {
 	return strings.Join(out, ",")
 }
 
+// La lista llega entera: quien elige es la persona.
 func TestModelosDeGeminiGroqYOpenRouter(t *testing.T) {
 	cases := []struct{ provider, raw, want string }{
-		{"gemini", `{"data":[{"id":"models/gemini-3-flash"},{"id":"models/gemini-embedding-001"},{"id":"models/veo-3"},{"id":"models/gemini-3-flash-live"},{"id":"models/imagen-4"}]}`, "gemini-3-flash"},
-		{"groq", `{"data":[{"id":"openai/gpt-oss-120b"},{"id":"whisper-large-v3"},{"id":"meta-llama/llama-guard-4-12b"},{"id":"canopylabs/orpheus-v1-english"}]}`, "openai/gpt-oss-120b"},
+		{"gemini", `{"data":[{"id":"models/gemini-3-flash"},{"id":"models/gemini-embedding-001"},{"id":"models/veo-3"},{"id":"models/gemini-3-flash-live"},{"id":"models/imagen-4"}]}`, "gemini-3-flash,gemini-3-flash-live,gemini-embedding-001,imagen-4,veo-3"},
+		{"groq", `{"data":[{"id":"openai/gpt-oss-120b"},{"id":"whisper-large-v3"},{"id":"meta-llama/llama-guard-4-12b"},{"id":"canopylabs/orpheus-v1-english"}]}`, "canopylabs/orpheus-v1-english,meta-llama/llama-guard-4-12b,openai/gpt-oss-120b,whisper-large-v3"},
 		{"openrouter", `{"data":[
 			{"id":"z/chat","name":"Z: Chat","endpoints":["/api/v1/chat/completions"],"supported_parameters":["tools"]},
 			{"id":"z/chat:batch","endpoints":["/api/v1/batches"],"supported_parameters":["tools"]},
 			{"id":"z/sin-herramientas","endpoints":["/api/v1/chat/completions"],"supported_parameters":["max_tokens"]},
-			{"id":"a/sin-datos"}]}`, "a/sin-datos,z/chat"},
+			{"id":"a/sin-datos"}]}`, "a/sin-datos,z/chat,z/chat:batch,z/sin-herramientas"},
 	}
 	for _, c := range cases {
 		models, err := openAIModels(c.provider, []byte(c.raw))
 		if err != nil || ids(models) != c.want {
 			t.Errorf("%s: %v %s", c.provider, err, ids(models))
 		}
-		if c.provider == "openrouter" && len(models) == 2 && models[1].Name != "Z: Chat" {
+		if c.provider == "openrouter" && len(models) == 4 && models[1].Name != "Z: Chat" {
 			t.Errorf("nombre: %+v", models[1])
 		}
 	}

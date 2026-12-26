@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { edition } from '$edition';
   import { api } from '../lib/api';
   import { ApiError } from '../lib/errors';
   import Combobox from '../lib/components/Combobox.svelte';
+  import ConnectedApps from '../lib/components/ConnectedApps.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import { REAL_API } from '../lib/config';
-  import { mcpClients, mcpUrl, TOKEN_DAYS } from '../lib/mcpSetup';
+  import { mcpClients, mcpSignIn, mcpUrl, TOKEN_DAYS } from '../lib/mcpSetup';
   import { store } from '../lib/store.svelte';
   import type { ApiToken } from '../lib/types';
 
@@ -20,12 +20,12 @@
   let busy = $state(false);
   let clientId = $state('claude-code');
 
-  const clients = $derived(mcpClients(url, created?.value));
-  const client = $derived(clients.find((item) => item.id === clientId) ?? clients[0]);
+  // Si se puede entrar con la cuenta desde el harness. Null hasta que el servidor lo dice.
+  let signIn = $state<boolean | null>(null);
 
-  // ChatGPT, Claude web y otras apps se pueden conectar con OAuth, sin copiar un token, si la
-  // edición lo ofrece.
-  let oauth = $state(false);
+  const clients = $derived(signIn ? mcpSignIn(url) : mcpClients(url));
+  const client = $derived(clients.find((item) => item.id === clientId) ?? clients[0]);
+  const withToken = $derived(mcpClients(url, created?.value).find((item) => item.id === clientId)!);
 
   async function load() {
     const result = await store.run(() => api.listTokens());
@@ -95,9 +95,8 @@
   <div class="page-head">
     <div>
       <h1>MCP access</h1>
-      <p>Use Botear from Claude, ChatGPT, Gemini and other AI tools. They connect with a token that acts as you, with your permissions, to create, edit, test, import and export flows and manage bots.</p>
+      <p>Use Botear from Claude, ChatGPT, Gemini and other AI tools. They act as you, with your permissions, to create, edit, test, import and export flows and manage bots.</p>
     </div>
-    <button class="btn primary" disabled={busy} onclick={() => (creating = { name: '', days: '90' })}>Create token</button>
   </div>
 
   {#if !REAL_API}
@@ -108,29 +107,49 @@
     <div class="section-head"><h2>Server</h2></div>
     <div class="card">
       <div class="row">
-        <span class="row-text">MCP server URL<span class="hint">Streamable HTTP. Send the token as <code>Authorization: Bearer</code>.</span></span>
+        <span class="row-text">MCP server URL<span class="hint">Streamable HTTP.</span></span>
         <span class="row-control url">
           <code>{url}</code>
           <button class="btn small" onclick={() => copy(url)}>Copy</button>
         </span>
       </div>
-      {#if oauth}
-        <p class="hint pad">
-          In ChatGPT, Claude on the web and other apps that support it, add a custom connector with this URL. The app sends you
-          here to approve it, so you don't need a token. Tools that ask for a header, like Claude Code, use a token.
-        </p>
-      {:else}
-        <p class="hint pad">
-          The tool has to reach this address. With Botear on your computer, that works for tools that run there too, like Claude Code, Gemini CLI, Codex or Cursor. ChatGPT and Claude on the web need a public HTTPS address.
-        </p>
-      {/if}
+      <p class="hint pad">
+        The tool has to reach this address. With Botear on your computer, that works for tools that run there too, like Claude
+        Code, OpenCode, Gemini CLI, Codex or Cursor. ChatGPT and Claude on the web need a public HTTPS address.
+      </p>
     </div>
   </section>
 
-  {#if edition.McpApps}<edition.McpApps bind:available={oauth} />{/if}
+  {#if signIn !== null}
+    <section class="section">
+      <div class="section-head"><h2>Connect a tool</h2></div>
+      <div class="card setup">
+        {#if signIn}
+          <p class="lead">Add Botear to your tool. It opens your browser so you can sign in to Botear and approve it: there's no token to copy.</p>
+        {/if}
+        <div class="tabs" role="tablist">
+          {#each clients as item (item.id)}
+            <button role="tab" class="btn small" class:primary={item.id === clientId} aria-selected={item.id === clientId} onclick={() => (clientId = item.id)}>
+              {item.name}
+            </button>
+          {/each}
+        </div>
+        <p class="hint">{client.where}{signIn ? '' : ' Replace the marker with your token.'}</p>
+        <pre>{client.text}</pre>
+        {#if client.then}<p class="hint">{client.then}</p>{/if}
+        <div class="row-actions"><button class="btn small" onclick={() => copy(client.text)}>Copy</button></div>
+      </div>
+    </section>
+  {/if}
+
+  <ConnectedApps bind:available={signIn} />
 
   <section class="section">
-    <div class="section-head"><h2>Tokens</h2></div>
+    <div class="section-head">
+      <h2>Tokens</h2>
+      <button class="btn small" disabled={busy} onclick={() => (creating = { name: '', days: '90' })}>Create token</button>
+    </div>
+    {#if signIn}<p class="hint">For scripts and tools that can't open a browser.</p>{/if}
     {#if tokens === null}
       <p class="hint">Loading…</p>
     {:else if tokens.length === 0}
@@ -154,22 +173,6 @@
       </div>
     {/if}
     <p class="hint">A token acts as you: anyone who has it can change your flows and bots. Keep it like a password.</p>
-  </section>
-
-  <section class="section">
-    <div class="section-head"><h2>Connect a tool</h2></div>
-    <div class="card setup">
-      <div class="tabs" role="tablist">
-        {#each clients as item (item.id)}
-          <button role="tab" class="btn small" class:primary={item.id === clientId} aria-selected={item.id === clientId} onclick={() => (clientId = item.id)}>
-            {item.name}
-          </button>
-        {/each}
-      </div>
-      <p class="hint">{client.where}{created ? '' : ' Replace the marker with your token.'}</p>
-      <pre>{client.text}</pre>
-      <div class="row-actions"><button class="btn small" onclick={() => copy(client.text)}>Copy</button></div>
-    </div>
   </section>
 </div>
 
@@ -197,10 +200,10 @@
       <code class="secret">{created.value}</code>
       <button type="button" class="btn small" onclick={() => copy(created!.value)}>Copy</button>
     </div>
-    <p class="hint">{client.name}: {client.where}</p>
-    <pre>{client.text}</pre>
+    <p class="hint">{withToken.name}: {withToken.where}</p>
+    <pre>{withToken.text}</pre>
     {#snippet actions()}
-      <button type="button" class="btn" onclick={() => copy(client.text)}>Copy for {client.name}</button>
+      <button type="button" class="btn" onclick={() => copy(withToken.text)}>Copy for {withToken.name}</button>
       <button type="submit" class="btn primary" onclick={() => (created = null)}>Done</button>
     {/snippet}
   </Modal>
@@ -222,6 +225,7 @@
   .url { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
   .url code { overflow-wrap: anywhere; }
   .secret { padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; }
+  .lead { margin: 0; }
   .setup { padding: 1rem; display: grid; gap: 0.7rem; }
   .tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; }
   pre {

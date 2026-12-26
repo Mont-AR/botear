@@ -43,8 +43,8 @@ type App struct {
 	// TrustProxy es cuántos proxies de confianza hay adelante (0: ninguno). Con eso se toma la IP
 	// de quien pide de X-Forwarded-For.
 	TrustProxy int
-	// Mode es local o cloud. PublicURL es la dirección pública, sin barra al final. Con los dos
-	// (cloud y una dirección), el MCP acepta apps conectadas con OAuth.
+	// Mode es local o cloud. PublicURL es la dirección pública, sin barra al final. Las apps se
+	// conectan al MCP con OAuth por esa dirección y, en local, también por esta computadora.
 	Mode      string
 	PublicURL string
 
@@ -146,6 +146,9 @@ func (a *App) forward(w http.ResponseWriter, r *http.Request, service, upstreamP
 	if service == "users" {
 		// users limita los intentos de entrar por correo e IP.
 		out.Header.Set(svc.HeaderClientIP, limitKey(a.clientIP(r)))
+		if base := a.baseURL(r); base != "" {
+			out.Header.Set(svc.HeaderBaseURL, base)
+		}
 	}
 	if id != nil {
 		svc.SetIdentity(out.Header, *id)
@@ -328,9 +331,8 @@ func (a *App) switchOrganization(w http.ResponseWriter, r *http.Request) {
 }
 
 // mcp es el servidor MCP para usar Botear desde un harness (Claude, ChatGPT, Gemini y otros).
-// Se entra con un token personal o, en la nube, con uno de una app conectada por OAuth, como
-// Bearer y nunca con la cookie: así un sitio no puede usar
-// la sesión del navegador. Un pedido de un navegador de otro sitio (Origin distinto) se rechaza.
+// Se entra con el token de una app conectada por OAuth o con uno personal, como Bearer y
+// nunca con la cookie: así un sitio no puede usar la sesión del navegador. Un pedido de un navegador de otro sitio (Origin distinto) se rechaza.
 func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -344,15 +346,15 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	token = strings.TrimSpace(token)
 	if !strings.EqualFold(scheme, "Bearer") || token == "" {
-		w.Header().Set("WWW-Authenticate", a.bearerChallenge(""))
-		svc.Error(w, http.StatusUnauthorized, svc.CodeUnauthorized, "Send a Botear token as Authorization: Bearer <token>. Create one in Botear's settings.")
+		w.Header().Set("WWW-Authenticate", a.bearerChallenge(r, ""))
+		svc.Error(w, http.StatusUnauthorized, svc.CodeUnauthorized, "Sign in to Botear from your tool, or send a token from Botear's settings as Authorization: Bearer <token>.")
 		return
 	}
 	var id svc.Identity
 	if err := a.users.Do(r.Context(), http.MethodPost, "/internal/tokens/resolve", nil, map[string]string{"token": token}, &id); err != nil {
 		var call *svc.CallError
 		if errors.As(err, &call) && call.Status == http.StatusUnauthorized {
-			w.Header().Set("WWW-Authenticate", a.bearerChallenge("invalid_token"))
+			w.Header().Set("WWW-Authenticate", a.bearerChallenge(r, "invalid_token"))
 		}
 		svc.Pass(w, err)
 		return
@@ -363,13 +365,13 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 
 // bearerChallenge arma WWW-Authenticate. Con OAuth, dice dónde están los metadatos del recurso:
 // así una app encuentra sola cómo pedir acceso (RFC 9728 §5.1).
-func (a *App) bearerChallenge(errCode string) string {
+func (a *App) bearerChallenge(r *http.Request, errCode string) string {
 	v := `Bearer realm="Botear"`
 	if errCode != "" {
 		v += `, error="` + errCode + `"`
 	}
-	if a.oauthOn() {
-		v += `, resource_metadata="` + a.resourceMetadataURL() + `", scope="` + oauthScope + `"`
+	if base := a.baseURL(r); base != "" {
+		v += `, resource_metadata="` + base + `/.well-known/oauth-protected-resource/mcp", scope="` + oauthScope + `"`
 	}
 	return v
 }
