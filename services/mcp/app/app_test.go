@@ -28,6 +28,8 @@ type fake struct {
 	flows map[string]map[string]any
 	next  int
 	seen  []string
+	// endpoints son los de la conexión api1.
+	endpoints []map[string]any
 }
 
 const starter = `{"schemaVersion":1,"start":"a","nodes":{"a":{"message":"Hi","options":[{"label":"Ok","next":"b"}],"position":{"x":0,"y":0}},"b":{"message":"Bye","options":[],"position":{"x":0,"y":160}}}}`
@@ -140,7 +142,19 @@ func newFake(t *testing.T) (*fake, *httptest.Server) {
 			"connection": map[string]any{"webhookToken": "SECRET-WEBHOOK", "status": "connected"}}}})
 	}))
 	mux.HandleFunc("GET /v1/api-connections", ident(func(w http.ResponseWriter, _ *http.Request) {
-		svc.JSON(w, 200, map[string]any{"connections": []any{map[string]any{"id": "api1", "name": "CRM", "baseUrl": "https://crm.example", "authHeader": "X-Key", "secretSet": true, "endpoints": []any{}}}})
+		svc.JSON(w, 200, map[string]any{"connections": []any{map[string]any{"id": "api1", "name": "CRM", "baseUrl": "https://crm.example", "authHeader": "X-Key", "secretSet": true, "endpoints": f.endpoints}}})
+	}))
+	mux.HandleFunc("PUT /v1/api-connections/{id}/endpoints", ident(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Endpoints []map[string]any }
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if req.Endpoints[len(req.Endpoints)-1]["method"] == "PUT" {
+			svc.Error(w, 400, svc.CodeInvalid, "Flows can only call GET and POST endpoints.")
+			return
+		}
+		f.endpoints = req.Endpoints
+		svc.JSON(w, 200, map[string]any{"id": r.PathValue("id"), "name": "CRM", "baseUrl": "https://crm.example", "authHeader": "X-Key", "secretSet": true, "endpoints": f.endpoints})
 	}))
 	mux.HandleFunc("GET /v1/ai-connections", ident(func(w http.ResponseWriter, _ *http.Request) {
 		svc.JSON(w, 200, map[string]any{"connections": []any{map[string]any{"id": "ai1", "name": "Claude", "provider": "anthropic", "model": "claude-opus-5-5", "baseUrl": "", "secretSet": true}}})
@@ -365,6 +379,39 @@ func TestGuardarProbarYBots(t *testing.T) {
 	out, _ = execute(t, h, `return botear.conversations.list({ messages: 0 })[0].messages.length`)
 	if out != "0" {
 		t.Fatalf("sin mensajes: %s", out)
+	}
+}
+
+func TestAgregarEndpoints(t *testing.T) {
+	f, h := newApp(t, Limits{})
+	f.endpoints = []map[string]any{{"id": "ep_1", "method": "GET", "path": "/viejo", "description": "d", "source": "detected", "addedBy": "Gemini", "response": map[string]any{"type": "string"}}}
+	out, failed := execute(t, h, `
+		const saved = botear.connections.addEndpoints('api1', [
+			{ method: 'get', path: ' /turnos ', description: 'Turnos', responseExample: [{ id: 1, nota: null }, { id: 2, nota: 'SECRETO', extra: true }] },
+			{ method: 'POST', path: '/turnos', responseExample: '{"ok":true}' },
+		]);
+		botear.connections.addEndpoints('api1', { method: 'GET', path: '/suelto' });
+		const errors = [];
+		for (const [id, list] of [
+			['api1', [{ method: 'GET', path: '/nuevo' }, { method: 'GET', path: '/viejo' }]],
+			['api1', [{ method: 'GET', path: '/a' }, { method: 'GET', path: '/a' }]],
+			['api1', [{ method: 'GET', path: '/b', responseExample: '{mal' }]],
+			['api1', [{ method: 'PUT', path: '/c' }]],
+			['otra', [{ method: 'GET', path: '/d' }]],
+			['api1', []], ['api1', [{ path: '/e' }]], ['api1', undefined],
+		]) try { botear.connections.addEndpoints(id, list); errors.push('ok'); } catch (e) { errors.push(e.status); }
+		return { saved, errors: errors.join() };
+	`)
+	if failed || !strings.Contains(out, `"errors": "409,409,400,400,404,400,400,400"`) || strings.Contains(out, "X-Key") || strings.Contains(out, "secretSet") {
+		t.Fatalf("salida: %s", out)
+	}
+	raw, _ := json.Marshal(f.endpoints)
+	want := `[{"addedBy":"Gemini","description":"d","id":"ep_1","method":"GET","path":"/viejo","response":{"type":"string"},"source":"detected"},` +
+		`{"addedBy":"MCP","description":"Turnos","method":"GET","path":"/turnos","response":{"items":{"fields":[{"name":"id","schema":{"type":"number"}},{"name":"nota","schema":{"type":"string"}},{"name":"extra","schema":{"type":"boolean"}}],"type":"object"},"type":"array"},"source":"manual"},` +
+		`{"addedBy":"MCP","description":"","method":"POST","path":"/turnos","response":{"fields":[{"name":"ok","schema":{"type":"boolean"}}],"type":"object"},"source":"manual"},` +
+		`{"addedBy":"MCP","description":"","method":"GET","path":"/suelto","response":null,"source":"manual"}]`
+	if string(raw) != want {
+		t.Fatalf("guardado:\n%s\nquería:\n%s", raw, want)
 	}
 }
 

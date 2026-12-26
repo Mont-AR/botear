@@ -48,7 +48,12 @@ declare const botear: {
   };
   connections: {
     /** External APIs for API steps. Keys are never shown. */
-    api(): { id: string; name: string; baseUrl: string; endpoints: { method: string; path: string; description: string }[] }[];
+    api(): ApiConnection[];
+    /** Adds endpoints to an API connection that already exists, so API steps can use them. Only the
+     *  owner can. All or nothing: if one is wrong or repeated, none is saved. path is relative to
+     *  baseUrl. From responseExample (a value or JSON text) only the field names and types are
+     *  kept. If you have the API's OpenAPI document or its docs, add the endpoints it lists. */
+    addEndpoints(connectionId: string, endpoints: { method: 'GET' | 'POST'; path: string; description?: string; responseExample?: unknown }[]): ApiConnection;
     /** AI models for AI steps. Keys are never shown. */
     ai(): { id: string; name: string; provider: string; model: string }[];
   };
@@ -65,11 +70,12 @@ interface FlowSummary { id: string; name: string; description: string; isExample
 interface Flow extends FlowSummary { definition: FlowDefinition; createdBy: string | null }
 interface FlowFile { format: 'botear-flow'; version: 1; name: string; description: string; definition: FlowDefinition;
   connections: Record<string, { kind: 'api' | 'ai'; name: string }> }
+interface ApiConnection { id: string; name: string; baseUrl: string; endpoints: { method: string; path: string; description: string }[] }
 interface Bot { id: string; name: string; service: string; flowId: string; status: 'active' | 'paused' | string;
   connection: { status: string; values: Record<string, string>; secretsSet: string[]; address: string | null; mode: string | null } }
 ```
 
-Not available here, on purpose: connecting a bot to its channel (the Telegram token goes in Botear's screen, never through a chat), creating or editing API and AI connections (they hold keys), and replying to contacts.
+Not available here, on purpose: connecting a bot to its channel (the Telegram token goes in Botear's screen, never through a chat), creating API and AI connections or changing their URL or key, editing or removing endpoints, and replying to contacts.
 
 ## Flow format (version 1)
 
@@ -122,6 +128,15 @@ Export a flow and import a copy:
 const [first] = botear.flows.list().filter((f) => !f.isExample);
 const file = botear.flows.export(first.id);
 return botear.flows.import(file, { name: first.name + ' (copy)' });
+```
+
+Add endpoints to an API connection:
+
+```js
+const api = botear.connections.api().find((c) => c.name === 'Shop');
+return botear.connections.addEndpoints(api.id, [
+  { method: 'GET', path: '/products', description: 'Lists the products', responseExample: [{ name: 'Bread', price: 10 }] },
+]);
 ```
 
 Change one step and put a bot on the flow:

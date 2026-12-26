@@ -251,16 +251,90 @@
     },
   };
 
-  // ---- Conexiones y conversaciones (solo lectura) ----
+  // ---- Conexiones: solo lectura, salvo los endpoints de una API ----
+
+  const cleanApi = (c) => ({
+    id: c.id,
+    name: c.name,
+    baseUrl: c.baseUrl,
+    endpoints: (c.endpoints || []).map((e) => ({ method: e.method, path: e.path, description: e.description })),
+  });
+
+  // La forma de una respuesta de ejemplo, con las reglas de frontend/src/lib/apiSchema.ts. Los
+  // valores del ejemplo no se guardan.
+  const UNKNOWN = { type: 'unknown' };
+  const MAX_FIELDS = 100;
+
+  function mergeSchemas(a, b) {
+    if (a.type === 'null') return b;
+    if (b.type === 'null') return a;
+    if (a.type === 'object' && b.type === 'object') {
+      const fields = a.fields.map(({ name, schema }) => {
+        const other = b.fields.find((field) => field.name === name);
+        return { name, schema: other ? mergeSchemas(schema, other.schema) : schema };
+      });
+      for (const field of b.fields) {
+        if (fields.length < MAX_FIELDS && !fields.some((item) => item.name === field.name)) fields.push(field);
+      }
+      return { type: 'object', fields };
+    }
+    if (a.type === 'array' && b.type === 'array') return { type: 'array', items: mergeSchemas(a.items, b.items) };
+    return a.type === b.type ? a : UNKNOWN;
+  }
+
+  function inferSchema(value, depth) {
+    if (value === null) return { type: 'null' };
+    if (depth >= 8) return UNKNOWN;
+    if (Array.isArray(value)) {
+      const items = value.slice(0, 20).map((item) => inferSchema(item, depth + 1));
+      return { type: 'array', items: items.length ? items.reduce(mergeSchemas) : UNKNOWN };
+    }
+    if (typeof value === 'object') {
+      return { type: 'object', fields: Object.entries(value).slice(0, MAX_FIELDS).map(([name, item]) => ({ name, schema: inferSchema(item, depth + 1) })) };
+    }
+    return ['string', 'number', 'boolean'].includes(typeof value) ? { type: typeof value } : UNKNOWN;
+  }
+
+  function inferResponse(example, label) {
+    if (example === undefined || example === null || (typeof example === 'string' && !example.trim())) return null;
+    try {
+      return inferSchema(JSON.parse(typeof example === 'string' ? example : JSON.stringify(example)), 0);
+    } catch (_) {
+      throw new BotearError(`${label}: responseExample must be valid JSON.`, 400, 'invalid');
+    }
+  }
 
   const connections = {
     api() {
-      return request('apiConnections.list').connections.map((c) => ({
-        id: c.id,
-        name: c.name,
-        baseUrl: c.baseUrl,
-        endpoints: (c.endpoints || []).map((e) => ({ method: e.method, path: e.path, description: e.description })),
-      }));
+      return request('apiConnections.list').connections.map(cleanApi);
+    },
+    addEndpoints(connectionId, endpoints) {
+      needID(connectionId, 'API connection');
+      const added = Array.isArray(endpoints) ? endpoints : [endpoints];
+      if (!added.length || !added.every((e) => isRecord(e) && typeof e.method === 'string' && typeof e.path === 'string')) {
+        throw new BotearError('Pass the endpoints as [{ method, path, description?, responseExample? }].', 400, 'invalid');
+      }
+      const current = request('apiConnections.list').connections.find((c) => c.id === connectionId);
+      if (!current) throw new BotearError('API connection not found.', 404, 'not_found');
+      // El servicio guarda la lista entera: los que ya estaban van tal como llegaron.
+      const all = (current.endpoints || []).slice();
+      for (const e of added) {
+        const method = e.method.trim().toUpperCase();
+        const path = e.path.trim();
+        const label = `${method} ${path}`;
+        if (all.some((item) => item.method === method && item.path === path)) {
+          throw new BotearError(`This connection already has ${label}. Nothing was saved.`, 409, 'conflict');
+        }
+        all.push({
+          method,
+          path,
+          description: e.description === undefined || e.description === null ? '' : String(e.description),
+          source: 'manual',
+          addedBy: 'MCP',
+          response: inferResponse(e.responseExample, label),
+        });
+      }
+      return cleanApi(request('apiConnections.endpoints', connectionId, { endpoints: all }));
     },
     ai() {
       return request('aiConnections.list').connections.map((c) => ({ id: c.id, name: c.name, provider: c.provider, model: c.model }));
