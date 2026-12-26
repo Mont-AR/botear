@@ -11,7 +11,7 @@ import type { AiConnection, AiTasks, ApiConnection, ApiEndpoint, Bot, Conversati
 const BASE = '/api';
 
 type ErrorCode = ApiError['code'];
-const CODES: ErrorCode[] = ['forbidden', 'not_found', 'invalid', 'conflict', 'unauthorized', 'unavailable', 'rate_limited', 'unverified'];
+const CODES: ErrorCode[] = ['forbidden', 'not_found', 'invalid', 'conflict', 'unauthorized', 'unavailable', 'rate_limited', 'unverified', 'upstream'];
 
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -176,6 +176,7 @@ export const realApi: Api = {
   },
   assistantTurn: (connectionId, input) => request('POST', `/ai-connections/${id(connectionId)}/chat`, input),
   testAiConnection: (connectionId) => request('POST', `/ai-connections/${id(connectionId)}/test`),
+  testAiDraft: (connectionId, input) => request('POST', '/ai-connections/test', { ...input, id: connectionId ?? '' }),
   listAiModels: (input) => request('POST', '/ai-connections/models', { ...input, id: input.id ?? '' }),
 
   saveApiConnection: (connectionId, input) =>

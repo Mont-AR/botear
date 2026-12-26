@@ -424,7 +424,7 @@ func (a *App) call(w http.ResponseWriter, r *http.Request) {
 		secrets, err := a.Sealer.Open(c.ID, c.secret)
 		if err != nil {
 			slog.Error("integrations: no se pudo descifrar el secreto", "connection", c.ID)
-			svc.Error(w, http.StatusBadGateway, "upstream", "The connection's secret can't be read. Enter it again.")
+			svc.Upstream(w, "The connection's secret can't be read. Enter it again.")
 			return
 		}
 		req.Header.Set(c.AuthHeader, secrets["secret"])
@@ -438,19 +438,19 @@ func (a *App) call(w http.ResponseWriter, r *http.Request) {
 			err = urlErr.Err
 		}
 		slog.Warn("integrations: la llamada falló", "connection", c.ID, "error", err)
-		svc.Error(w, http.StatusBadGateway, "upstream", "The API didn't answer.")
+		svc.Upstream(w, "The API didn't answer.")
 		return
 	}
 	if status < 200 || status > 299 {
 		slog.Warn("integrations: la API respondió con error", "connection", c.ID, "status", status)
-		svc.Error(w, http.StatusBadGateway, "upstream", fmt.Sprintf("The API answered with status %d.", status))
+		svc.Upstream(w, fmt.Sprintf("The API answered with status %d.", status))
 		return
 	}
 	var response any
 	if len(bytes.TrimSpace(raw)) == 0 {
 		response = map[string]any{}
 	} else if err := json.Unmarshal(raw, &response); err != nil {
-		svc.Error(w, http.StatusBadGateway, "upstream", "The API didn't answer with JSON.")
+		svc.Upstream(w, "The API didn't answer with JSON.")
 		return
 	}
 	slog.Info("integrations: llamada", "connection", c.ID, "method", in.Method, "status", status, "ms", time.Since(start).Milliseconds())

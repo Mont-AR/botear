@@ -23,7 +23,7 @@ func TestLive(t *testing.T) {
 	integrations := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotToken, gotPath = r.Header.Get("X-Botear-Internal-Token"), r.URL.Path
 		if fail {
-			w.WriteHeader(http.StatusBadGateway)
+			w.WriteHeader(http.StatusFailedDependency)
 			_, _ = w.Write([]byte(`{"error":{"code":"upstream","message":"The API didn't answer."}}`))
 			return
 		}
@@ -73,7 +73,7 @@ func TestLiveAI(t *testing.T) {
 		gotPath = r.URL.Path
 		_ = json.NewDecoder(r.Body).Decode(&got)
 		if fail {
-			w.WriteHeader(http.StatusBadGateway)
+			w.WriteHeader(http.StatusFailedDependency)
 			_, _ = w.Write([]byte(`{"error":{"code":"upstream","message":"The provider rejected the API key."}}`))
 			return
 		}

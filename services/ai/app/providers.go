@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -233,6 +234,9 @@ func setHeaders(req *http.Request, p Provider, key string) {
 	}
 }
 
+// helpLink es una frase que termina en un enlace ("For more information, head to: https://…").
+var helpLink = regexp.MustCompile(`[^.*]*https?://\S+`)
+
 // MaxProviderMessage es lo más que se muestra del mensaje de error del proveedor.
 const MaxProviderMessage = 300
 
@@ -253,6 +257,12 @@ func providerMessage(raw []byte, key string) string {
 		r = list[0]
 	}
 	msg := strings.Join(strings.Fields(r.Error.Message), " ")
+	// Si no entra, primero se van los enlaces de ayuda: Gemini los pone antes de decir qué límite se pasó.
+	if utf8.RuneCountInString(msg) > MaxProviderMessage {
+		if short := strings.Fields(helpLink.ReplaceAllString(msg, " ")); len(short) > 0 {
+			msg = strings.Join(short, " ")
+		}
+	}
 	if key != "" {
 		msg = strings.ReplaceAll(msg, key, "…")
 	}
@@ -269,18 +279,25 @@ func badKey(status int, raw []byte) bool {
 }
 
 func statusMessage(status int, raw []byte, key string) string {
+	msg := providerMessage(raw, key)
+	// Un 403 con motivo puede ser del modelo, la región o los permisos de la clave.
+	if status == http.StatusForbidden && msg != "" {
+		return "The provider rejected the API key or its permissions: " + msg
+	}
 	if badKey(status, raw) {
 		return "The provider rejected the API key."
 	}
 	// Un pedido rechazado trae el motivo, por ejemplo una opción que el modelo no acepta.
 	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
-		if msg := providerMessage(raw, key); msg != "" {
+		if msg != "" {
 			return "The provider rejected the request: " + msg
 		}
 	}
 	switch {
 	case status == http.StatusNotFound:
 		return "The provider doesn't know this model, or the URL is wrong."
+	case status == http.StatusTooManyRequests && msg != "":
+		return "The provider is limiting requests or the account has no credit: " + msg
 	case status == http.StatusTooManyRequests:
 		return "The provider is limiting requests or the account has no credit. Try again later."
 	case status == http.StatusPaymentRequired:

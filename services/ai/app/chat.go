@@ -469,12 +469,12 @@ func (a *App) chat(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 	}
 	p, ok := FindProvider(c.Provider)
 	if !ok {
-		svc.Error(w, http.StatusBadGateway, "upstream", "This connection's provider isn't available.")
+		svc.Upstream(w, "This connection's provider isn't available.")
 		return
 	}
 	key, err := a.key(c)
 	if err != nil {
-		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
+		svc.Upstream(w, err.Error())
 		return
 	}
 	opts := Options{Thinking: c.Thinking, Effort: c.Effort}
@@ -489,7 +489,7 @@ func (a *App) chat(w http.ResponseWriter, r *http.Request, id svc.Identity) {
 		if pe, ok := err.(*ProviderError); ok {
 			logProviderError(c, pe)
 		}
-		svc.Error(w, http.StatusBadGateway, "upstream", err.Error())
+		svc.Upstream(w, err.Error())
 		return
 	}
 	logAnswer(c, start, fmt.Sprintf("chat, %d herramientas", len(answer.ToolCalls)))

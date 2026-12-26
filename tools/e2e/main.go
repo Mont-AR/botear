@@ -626,19 +626,23 @@ func conectarIA() (claudeID string) {
 		if strings.Contains(string(api("GET", "/ai-connections", nil).Body), apiKey) {
 			return fmt.Errorf("la lista de conexiones a la IA devuelve la clave")
 		}
-		// Una clave equivocada da un error claro y no rompe nada.
-		r := api("POST", "/ai-connections", map[string]any{"name": "Clave mala", "provider": "openai", "model": "gpt", "baseUrl": apisURL + "/openai/v1", "secret": "mala"})
+		// Una clave equivocada da un error claro y no rompe nada, también al probar sin guardar.
+		mal := map[string]any{"name": "Clave mala", "provider": "openai", "model": "gpt", "baseUrl": apisURL + "/openai/v1", "secret": "mala"}
+		if r := api("POST", "/ai-connections/test", mal); r.Code != 424 || !strings.Contains(string(r.Body), "rejected the API key") {
+			return fmt.Errorf("probar sin guardar con una clave mala: %d %s", r.Code, r.Body)
+		}
+		r := api("POST", "/ai-connections", mal)
 		var mala struct{ ID string }
 		r.json(&mala)
 		r = api("POST", "/ai-connections/"+mala.ID+"/test", nil)
-		if r.Code != 502 || !strings.Contains(string(r.Body), "rejected the API key") {
-			return fmt.Errorf("con una clave mala se esperaba 502 con un mensaje claro: %d %s", r.Code, r.Body)
+		if r.Code != 424 || !strings.Contains(string(r.Body), "rejected the API key") {
+			return fmt.Errorf("con una clave mala se esperaba 424 con un mensaje claro: %d %s", r.Code, r.Body)
 		}
 		if err := expect(api("DELETE", "/ai-connections/"+mala.ID, nil), 204, "borrar la conexión"); err != nil {
 			return err
 		}
-		if n := llamadas("/anthropic/v1/messages") + llamadas("/openai/v1/chat/completions") + llamadas("/opencode/anthropic/v1/messages") + llamadas("/opencode/openai/v1/chat/completions"); n != len(conexiones)+1 {
-			return fmt.Errorf("los modelos recibieron %d pedidos y se esperaban %d, uno por conexión y el de la clave mala", n, len(conexiones)+1)
+		if n := llamadas("/anthropic/v1/messages") + llamadas("/openai/v1/chat/completions") + llamadas("/opencode/anthropic/v1/messages") + llamadas("/opencode/openai/v1/chat/completions"); n != len(conexiones)+2 {
+			return fmt.Errorf("los modelos recibieron %d pedidos y se esperaban %d, uno por conexión y los dos de la clave mala", n, len(conexiones)+2)
 		}
 		return nil
 	})

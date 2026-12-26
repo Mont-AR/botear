@@ -179,6 +179,15 @@ function apiConnectionInput(input: { name: string; baseUrl: string; authHeader: 
 }
 
 /** Mismas reglas que el servicio ai, salvo la revisión de direcciones, que hace el servidor. */
+/** Otro proveedor u otra URL no recibe la clave guardada: hay que cargarla de nuevo. */
+function aiConnectionValues(existing: AiConnection | null, input: AiConnectionInput): Omit<AiConnection, 'id'> {
+  const values = aiConnectionInput(input, !!existing?.secretSet);
+  if (existing?.secretSet && !input.secret.trim() && (existing.baseUrl !== values.baseUrl || existing.provider !== values.provider)) {
+    throw new ApiError('invalid', 'Enter the API key again to use it with the new provider or URL.');
+  }
+  return values;
+}
+
 function aiConnectionInput(input: AiConnectionInput, hadSecret: boolean): Omit<AiConnection, 'id'> {
   const name = input.name.trim();
   const model = input.model.trim();
@@ -447,11 +456,7 @@ export const backend = {
   saveAiConnection(userId: string, connectionId: string | null, input: AiConnectionInput): AiConnection {
     requireOwner(userId);
     const existing = connectionId ? getAiConnection(connectionId) : null;
-    const values = aiConnectionInput(input, !!existing?.secretSet);
-    // Otro servidor no recibe la clave del anterior: hay que cargarla de nuevo.
-    if (existing?.secretSet && existing.baseUrl !== values.baseUrl && !input.secret.trim()) {
-      throw new ApiError('invalid', 'Enter the API key again to use it with the new URL.');
-    }
+    const values = aiConnectionValues(existing, input);
     if (existing) {
       Object.assign(existing, values);
       persist();
@@ -545,6 +550,12 @@ export const backend = {
     const models = DEMO_MODELS[input.provider];
     if (!models) throw new ApiError('invalid', "The demo doesn't call AI providers, so it can't list these models. Write the model name.");
     return { models };
+  },
+
+  testAiDraft(userId: string, connectionId: string | null, input: AiConnectionInput): { reply: string } {
+    requireOwner(userId);
+    aiConnectionValues(connectionId ? getAiConnection(connectionId) : null, input);
+    throw new ApiError('upstream', "The demo doesn't call AI providers. Install Botear to test the connection.");
   },
 
   testAiConnection(userId: string, connectionId: string): { reply: string } {

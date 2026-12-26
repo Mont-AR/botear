@@ -132,17 +132,20 @@ describe('realApi', () => {
       'POST /api/ai-connections': { status: 201, body: { id: 'ai_1' } },
       'PUT /api/ai-connections/ai_1': { body: { id: 'ai_1' } },
       'POST /api/ai-connections/ai_1/test': { body: { reply: 'Hola' } },
+      'POST /api/ai-connections/test': { status: 424, body: { error: { code: 'upstream', message: 'limit: 0' } } },
       'DELETE /api/ai-connections/ai_1': { status: 204 },
     });
     const input = { name: 'Asistente', provider: 'openai' as const, model: 'm', baseUrl: '', secret: 'k' };
     await realApi.saveAiConnection(null, input);
     await realApi.saveAiConnection('ai_1', input);
     expect(await realApi.testAiConnection('ai_1')).toEqual({ reply: 'Hola' });
+    await expect(realApi.testAiDraft(null, input)).rejects.toMatchObject({ code: 'upstream', message: 'limit: 0' });
     await realApi.deleteAiConnection('ai_1');
     expect(calls.map((call) => `${call.init.method} ${call.url}`)).toEqual([
       'POST /api/ai-connections',
       'PUT /api/ai-connections/ai_1',
       'POST /api/ai-connections/ai_1/test',
+      'POST /api/ai-connections/test',
       'DELETE /api/ai-connections/ai_1',
     ]);
   });

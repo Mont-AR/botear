@@ -204,10 +204,10 @@ func TestLlamar(t *testing.T) {
 	if code != 200 || res.Response["turnos"] == nil || gotHeader != "clave" || gotBody != `{"a":1}` {
 		t.Fatalf("llamada: %d %s header=%q body=%q", code, body, gotHeader, gotBody)
 	}
-	if code, _ := h.do("POST", callPath, nil, CallRequest{Method: "GET", Path: "/nada"}, nil); code != 502 {
+	if code, _ := h.do("POST", callPath, nil, CallRequest{Method: "GET", Path: "/nada"}, nil); code != svc.StatusUpstream {
 		t.Fatalf("404 de la API: %d", code)
 	}
-	if code, _ := h.do("POST", callPath, nil, CallRequest{Method: "GET", Path: "/redirige"}, nil); code != 502 {
+	if code, _ := h.do("POST", callPath, nil, CallRequest{Method: "GET", Path: "/redirige"}, nil); code != svc.StatusUpstream {
 		t.Fatalf("redirección: %d", code)
 	}
 	if code, _ := h.do("POST", callPath, nil, CallRequest{Method: "GET", Path: "//evil.example.com"}, nil); code != 400 {

@@ -104,7 +104,7 @@ func (a *App) assistant(w http.ResponseWriter, r *http.Request, id svc.Identity)
 		if err != nil {
 			var aiErr *AIError
 			if errors.As(err, &aiErr) {
-				svc.Error(w, http.StatusBadGateway, "upstream", aiErr.Message)
+				svc.Upstream(w, aiErr.Message)
 				return
 			}
 			svc.Pass(w, err)

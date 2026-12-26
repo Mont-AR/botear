@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/Mont-AR/botear/pkg/svc"
 )
 
 const openCodeList = `{"data":[
@@ -76,7 +78,7 @@ func TestOpenCodeListaTodosSusModelos(t *testing.T) {
 		}
 	}
 	code, body := h.do("POST", "/v1/ai-connections/models", owner, map[string]string{"provider": "opencode", "baseUrl": url + "/inference", "secret": "mala"}, nil)
-	if code != 502 || !strings.Contains(body, "rejected the API key") {
+	if code != svc.StatusUpstream || !strings.Contains(body, "rejected the API key") {
 		t.Fatalf("clave mala: %d %s", code, body)
 	}
 }
@@ -115,7 +117,7 @@ func TestOpenCodeMuestraPorQueRechazaUnModelo(t *testing.T) {
 	f := &openCodeFake{}
 	conn := h.create(map[string]string{"name": "Gratis", "provider": "opencode", "model": "gratis-limitado", "baseUrl": f.server(t) + "/inference", "secret": "sk"})
 	code, body := h.do("POST", "/v1/ai-connections/"+conn.ID+"/test", owner, nil, nil)
-	if code != 502 || !strings.Contains(body, "OpenCode rejected the request: Free models work in OpenCode") || strings.Contains(body, "(sk)") {
+	if code != svc.StatusUpstream || !strings.Contains(body, "OpenCode rejected the request: Free models work in OpenCode") || strings.Contains(body, "(sk)") {
 		t.Fatalf("%d %s", code, body)
 	}
 }
