@@ -4,6 +4,8 @@ name: botear
 
 x-go-service: &go-service
   restart: unless-stopped
+  # Lo que un servicio espera a los pedidos en curso (25 s) y un poco más.
+  stop_grace_period: 30s
   environment: &service-env
     BOTEAR_MODE: ${BOTEAR_MODE:-local}
     BOTEAR_INTERNAL_TOKEN: ${BOTEAR_INTERNAL_TOKEN:?run make up}

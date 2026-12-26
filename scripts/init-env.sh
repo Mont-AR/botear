@@ -2,6 +2,8 @@
 # Crea .env (u otro archivo, si se pasa como argumento) con claves aleatorias si todavía no existe.
 # Si ya existe no lo pisa: solo agrega las claves de servicios nuevos que le falten.
 set -eu
+# El archivo tiene las claves: solo lo lee quien lo crea.
+umask 077
 cd "$(dirname "$0")/.."
 out=${1:-.env}
 random() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
@@ -10,6 +12,7 @@ random() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 db_passwords="USERS FLOWS BOTS CONVERSATIONS INTEGRATIONS AI"
 
 if [ -f "$out" ]; then
+  chmod 600 "$out"
   for name in $db_passwords; do
     if ! grep -q "^${name}_DB_PASSWORD=" "$out"; then
       echo "${name}_DB_PASSWORD=$(random 16)" >> "$out"
